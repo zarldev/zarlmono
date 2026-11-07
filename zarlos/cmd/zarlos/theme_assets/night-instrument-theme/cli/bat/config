@@ -1,0 +1,4 @@
+# Night Instrument — bat config (managed by the ricing profile).
+--theme="night-instrument"
+--style="numbers,changes,header"
+--italic-text=always

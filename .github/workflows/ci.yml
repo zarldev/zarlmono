@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: ["examples", "zkit", "zarlcode", "swebench-eval"]
+        module: ["examples", "zkit", "zarlcode", "swebench-eval", "zarlos", "zarlos/apps/zarlchat", "zarlos/apps/zarlplayer"]
     steps:
       - uses: actions/checkout@v7
 
@@ -34,19 +34,33 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: install player native build dependencies
+        if: matrix.module == 'zarlos/apps/zarlplayer'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libasound2-dev libogg-dev libvorbis-dev libflac-dev libmpg123-dev dbus-daemon
+
       - name: verify standalone module graph
         env:
           GOWORK: "off"
         run: go -C "${{ matrix.module }}" mod verify
 
       - name: build through workspace
-        run: go build -C "${{ matrix.module }}" ./...
+        run: go build -C "${{ matrix.module }}" -o /dev/null ./...
 
       - name: vet through workspace
         run: go vet -C "${{ matrix.module }}" ./...
 
       - name: test through workspace
         run: go test -C "${{ matrix.module }}" -count=1 ./...
+
+      - name: player terminal rendering and search regression
+        if: matrix.module == 'zarlos/apps/zarlplayer'
+        run: |
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          go build -C "${{ matrix.module }}" -o "$smoke_dir/zarlplayer" .
+          python3 "${{ matrix.module }}/scripts/smoke_terminal.py" "$smoke_dir/zarlplayer"
 
   repository-tools:
     name: repository tools and policy
@@ -136,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: ["zarlcode", "swebench-eval"]
+        module: ["zarlcode", "swebench-eval", "zarlos"]
     steps:
       - uses: actions/checkout@v7
 
@@ -145,6 +159,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: install player native build dependencies
+        if: matrix.module == 'zarlos'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libasound2-dev libogg-dev libvorbis-dev libflac-dev libmpg123-dev dbus-daemon
 
       # Application owners coordinate turns, UI events, durable writes, and
       # evaluation workers beyond the shared runner's lifecycle.
@@ -175,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [".", "examples", "zkit", "zarlcode", "swebench-eval"]
+        module: [".", "examples", "zkit", "zarlcode", "swebench-eval", "zarlos", "zarlos/apps/zarlchat", "zarlos/apps/zarlplayer"]
     steps:
       - uses: actions/checkout@v7
 
@@ -184,6 +204,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: install player native build dependencies
+        if: matrix.module == 'zarlos/apps/zarlplayer'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libasound2-dev libogg-dev libvorbis-dev libflac-dev libmpg123-dev dbus-daemon
 
       - uses: golangci/golangci-lint-action@v9
         with:

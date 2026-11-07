@@ -1,0 +1,68 @@
+package pulse
+
+// scripts/test_pulse_regression.py compiles this source template in an owned
+// temporary copy of the pinned upstream package. It is not a zarlplayer package;
+// the regression must share the upstream namespace to exercise its private run
+// loop. No dependency-cache file or Pulse server/audio device is opened.
+import (
+	"testing"
+	"time"
+
+	"github.com/jfreymuth/pulse/proto"
+)
+
+type zarlampBufferReader struct{ sizes chan int }
+
+func (r *zarlampBufferReader) Format() byte                 { return proto.FormatFloat32LE }
+func (r *zarlampBufferReader) Read(dst []byte) (int, error) { r.sizes <- len(dst); return 0, EndOfData }
+
+func TestZarlampReportedPlaybackBufferOverflow(t *testing.T) {
+	const oldCapacity = 4194304
+	const serverRequest = 4320192
+	front, back := ensurePlaybackBuffers(make([]byte, oldCapacity), make([]byte, oldCapacity), serverRequest)
+	if cap(front) < serverRequest || cap(back) < serverRequest {
+		t.Fatal("both alternating buffers must grow before slicing")
+	}
+	_ = front[:serverRequest]
+	_ = back[:serverRequest]
+
+	reader := &zarlampBufferReader{sizes: make(chan int, 2)}
+	p := &PlaybackStream{r: reader, state: newStateMachine(), request: make(chan int), createReply: proto.CreatePlaybackStreamReply{BufferMaxLength: oldCapacity}}
+	p.state.set(running)
+	done := make(chan struct{})
+	go func() { defer close(done); p.run() }()
+	defer func() {
+		close(p.request)
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("playback worker did not exit")
+		}
+	}()
+	p.request <- serverRequest
+	select {
+	case size := <-reader.sizes:
+		if size != serverRequest {
+			t.Fatalf("reader buffer %d, want %d", size, serverRequest)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("oversized request did not reach reader")
+	}
+	deadline := time.Now().Add(time.Second)
+	for !p.state.is(idle) {
+		if time.Now().After(deadline) {
+			t.Fatal("EndOfData did not stop playback")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	p.state.set(running)
+	p.request <- 128
+	select {
+	case size := <-reader.sizes:
+		if size != 128 {
+			t.Fatalf("stale request bytes carried over after idle: %d", size)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("resumed request did not reach reader")
+	}
+}
