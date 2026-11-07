@@ -12,3 +12,5 @@ use (
 	./zarlos/apps/zarlplayer
 	./zkit
 )
+
+replace github.com/securego/gosec/v2 => ./third_party/gosec
