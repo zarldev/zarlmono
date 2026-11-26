@@ -23,7 +23,7 @@ func (s *Store) CommitCompletedTurnWithAccountingBatchVersioned(ctx context.Cont
 		return SessionContentVersion{}, err
 	}
 	accounting = accounting.clone()
-	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
+	return s.writeSettledSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
 		if err := tx.updateActiveTranscriptTx(ctx, update, &record, nil, history); err != nil {
 			return err
 		}
@@ -58,7 +58,7 @@ func (s *Store) CommitCheckpointTurnWithAccountingBatchVersioned(ctx context.Con
 		return SessionContentVersion{}, err
 	}
 	accounting = accounting.clone()
-	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
+	return s.writeSettledSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
 		if err := tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history); err != nil {
 			return err
 		}
