@@ -35,7 +35,16 @@ func TestSettlementWriterDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var defaultTimeout int
+			if err := f.store.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&defaultTimeout); err != nil {
+				t.Fatal(err)
+			}
+			const originalTimeout = 23007
 			if _, err := f.store.DB().ExecContext(ctx, "PRAGMA busy_timeout = 23007"); err != nil {
+				t.Fatal(err)
+			}
+			// A TEMP table identifies the physical connection, not the Store.
+			if _, err := f.store.DB().ExecContext(ctx, "CREATE TEMP TABLE settlement_writer_marker (id INTEGER)"); err != nil {
 				t.Fatal(err)
 			}
 			other, err := db.Open(ctx, f.path)
@@ -83,9 +92,22 @@ func TestSettlementWriterDeadline(t *testing.T) {
 			if deadline := errors.Is(tc.want, context.DeadlineExceeded); lockStillHeld != deadline || deadline && elapsed > budget+time.Second {
 				t.Fatalf("save returned at the wrong point relative to writer release: %s, lock held=%t", elapsed, lockStillHeld)
 			}
+			var reused bool
+			if err := f.store.DB().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'settlement_writer_marker')").Scan(&reused); err != nil {
+				t.Fatal(err)
+			}
+			wantTimeout := originalTimeout
+			if !reused {
+				if !errors.Is(tc.want, context.DeadlineExceeded) {
+					t.Fatal("writer connection replaced without cancellation")
+				}
+				// Cancellation may race rollback. A discarded connection's
+				// successor must have the Store's normal busy policy.
+				wantTimeout = defaultTimeout
+			}
 			var restored int
-			if err := f.store.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&restored); err != nil || restored != 23007 {
-				t.Fatalf("writer timeout = %d, error = %v; want 23007", restored, err)
+			if err := f.store.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&restored); err != nil || restored != wantTimeout {
+				t.Fatalf("writer reused=%t, timeout=%d, error=%v; want timeout %d", reused, restored, err, wantTimeout)
 			}
 			if !errors.Is(saveErr, tc.want) {
 				t.Fatalf("save error = %v; want %v", saveErr, tc.want)
