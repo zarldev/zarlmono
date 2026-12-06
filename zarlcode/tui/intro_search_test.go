@@ -127,3 +127,50 @@ func TestSessionPickerDoesNotTreatUnknownWorkspaceAsLocal(t *testing.T) {
 		t.Fatalf("picker treated an unknown workspace as local:\n%s", out)
 	}
 }
+
+func TestSessionPickerKeepsWorkspaceNameAndDraftVisibleOnResize(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	workspace := filepath.Join(root, "archived-workspaces", strings.Repeat("nested-", 10), "東京-project")
+	store, err := db.Open(ctx, filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveSession(ctx, db.SessionRecord{
+		ID: "draft", Workspace: workspace, Label: "Review changes", Model: strings.Repeat("long-model-", 6),
+		PendingJSON: []byte(`"draft"`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ui := tui.New()
+	ui.SetSettings(engine.NewSettings(store, nil, nil, root))
+	ui.ActivateIntro(ctx)
+	sessionRow := func() string {
+		for row := range strings.SplitSeq(ansi.Strip(ui.View().Content), "\n") {
+			if strings.Contains(row, "Review changes") {
+				return row
+			}
+		}
+		return ""
+	}
+	ui.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	if row := sessionRow(); !strings.Contains(row, "東京-project") || !strings.Contains(row, "Draft") || strings.Contains(row, "archived-workspaces") {
+		t.Fatalf("narrow picker should show the workspace suffix and draft status: %q", row)
+	}
+
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	ui.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	for _, r := range "archived-workspaces" {
+		ui.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if row := sessionRow(); !strings.Contains(row, "東京-project") {
+		t.Fatalf("search should still match the hidden part of the workspace path: %q", row)
+	}
+
+	ui.Update(tea.WindowSizeMsg{Width: 300, Height: 40})
+	if row := sessionRow(); !strings.Contains(row, workspace) || !strings.Contains(row, "Draft") {
+		t.Fatalf("wide picker should show the full workspace path and draft status: %q", row)
+	}
+}

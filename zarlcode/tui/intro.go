@@ -389,7 +389,7 @@ func (p *introPane) draw(scr uv.Screen, area uv.Rectangle, planMode bool) {
 		infoBlock = append(infoBlock, m)
 	}
 	infoBlock = append(infoBlock, "")
-	infoBlock = append(infoBlock, p.sessionLines()...)
+	infoBlock = append(infoBlock, p.sessionLines(w)...)
 	infoBlock = append(infoBlock, "")
 	infoBlock = append(infoBlock, p.footer())
 	drawSplash(scr, area, logoCol, infoBlock)
@@ -508,7 +508,7 @@ func padStyled(s string, width int) string {
 	return s
 }
 
-func (p *introPane) sessionLines() []string {
+func (p *introPane) sessionLines(width int) []string {
 	head := "sessions · all workspaces"
 	if p.renaming {
 		head = "rename session"
@@ -531,6 +531,9 @@ func (p *introPane) sessionLines() []string {
 	}
 	end := min(start+introVisibleSessions, len(p.matches))
 	style := terminalChrome()
+	markerWidth := ansi.StringWidth(style.Marker(false, false))
+	labelWidth := min(42, max(1, (width-markerWidth)/3))
+	metadataWidth := width - markerWidth - labelWidth - 2
 	for displayIndex := start; displayIndex < end; displayIndex++ {
 		s := p.sessions[p.matches[displayIndex]]
 		label := introSessionDisplayLabel(s)
@@ -544,44 +547,77 @@ func (p *introPane) sessionLines() []string {
 		if s.Pinned {
 			label = "★ " + label
 		}
-		label = truncateRunes(label, 42)
-
-		metadata := introSessionMetadata(s)
-		row := fmt.Sprintf("%-42s  %s", label, metadata)
-		out = append(out, listRow(style, row, "", ansi.StringWidth(row)+2, displayIndex == p.cursor))
+		row := ansi.Truncate(label, labelWidth, "…")
+		if metadata := introSessionMetadata(s, metadataWidth); metadata != "" {
+			row = padStyled(row, labelWidth) + "  " + metadata
+		}
+		out = append(out, listRow(style, row, "", min(width, ansi.StringWidth(row)+markerWidth), displayIndex == p.cursor))
 	}
 	return out
 }
 
-func introSessionMetadata(session sessionSummary) string {
-	parts := make([]string, 0, 7)
-	if session.Workspace == "" {
-		parts = append(parts, "unknown workspace")
-	} else {
-		parts = append(parts, strconv.QuoteToGraphic(shortenHome(session.Workspace)))
+func introSessionMetadata(session sessionSummary, width int) string {
+	if width <= 0 {
+		return ""
 	}
+	const sep = " · "
+	prefix := ""
+	if session.HasDraft {
+		prefix = "Draft" + sep
+		if width <= ansi.StringWidth(prefix) {
+			return ansi.Truncate("Draft", width, "")
+		}
+	}
+	available := width - ansi.StringWidth(prefix)
+	parts := make([]string, 0, 6)
 	if !session.SavedAt.IsZero() {
 		parts = append(parts, formatAgo(time.Since(session.SavedAt)))
 	} else {
 		parts = append(parts, "saved")
 	}
+	parts = append(parts, fmt.Sprintf("%d msgs", session.Messages))
+	// Reserve space for recency and message count, but let the workspace use
+	// at least two thirds of the available space. Extra fields yield to it.
+	detailsWidth := ansi.StringWidth(sep + strings.Join(parts, sep))
+	pathWidth := available - min(detailsWidth, available/3)
 	if session.AgentName != "" {
 		parts = append(parts, session.AgentName)
 	}
 	if session.Model != "" {
 		parts = append(parts, session.Model)
 	}
-	if session.HasDraft {
-		parts = append(parts, "Draft")
-	}
-	parts = append(parts, fmt.Sprintf("%d msgs", session.Messages))
 	if session.PlanTotalCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d/%d plan", session.PlanCompletedCount, session.PlanTotalCount))
 	}
 	if session.ChangedFileCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d files", session.ChangedFileCount))
 	}
-	return strings.Join(parts, " · ")
+
+	workspace := "unknown workspace"
+	if session.Workspace != "" {
+		workspace = strconv.QuoteToGraphic(shortenHome(session.Workspace))
+		if cells := ansi.StringWidth(workspace); cells > pathWidth {
+			if pathWidth < 4 {
+				workspace = "…"
+			} else {
+				workspace = ansi.TruncateLeft(workspace, cells-pathWidth+2, `"…`)
+			}
+		}
+	} else {
+		workspace = ansi.Truncate(workspace, available, "…")
+	}
+	remaining := available - ansi.StringWidth(workspace)
+	var metadata strings.Builder
+	metadata.WriteString(prefix)
+	metadata.WriteString(workspace)
+	for _, part := range parts {
+		if cells := ansi.StringWidth(sep) + ansi.StringWidth(part); cells <= remaining {
+			metadata.WriteString(sep)
+			metadata.WriteString(part)
+			remaining -= cells
+		}
+	}
+	return metadata.String()
 }
 
 func (p *introPane) selectedSession() (sessionSummary, bool) {
