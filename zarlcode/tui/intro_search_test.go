@@ -80,6 +80,14 @@ func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *test
 		t.Fatalf("picker did not show sessions and workspace across directories:\n%s", out)
 	}
 	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if out := view(); !strings.Contains(out, "Other workspace — open zarlcode there") || strings.Contains(out, "enter resume") || strings.Contains(out, "inspect/recover") || strings.Contains(out, "ctrl+n rename") || strings.Contains(out, "p unpin") {
+		t.Fatalf("foreign selection advertised local controls:\n%s", out)
+	}
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if out := view(); !strings.Contains(out, "enter resume") || !strings.Contains(out, "p pin") || !strings.Contains(out, "v inspect/recover") || !strings.Contains(out, "ctrl+n rename") {
+		t.Fatalf("local selection did not restore its controls:\n%s", out)
+	}
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	for _, key := range []tea.KeyPressMsg{{Code: 'p'}, {Code: 'n', Mod: tea.ModCtrl}, {Code: 'v'}, {Code: tea.KeyDelete}} {
 		_, cmd := ui.Update(key)
 		if cmd != nil || !strings.Contains(view(), "Open zarlcode from") {
@@ -94,6 +102,9 @@ func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *test
 	}
 	if out := view(); strings.Contains(out, "Local review") || !strings.Contains(out, "Foreign review") {
 		t.Fatalf("search did not match by original workspace:\n%s", out)
+	}
+	if out := view(); !strings.Contains(out, "esc end search") || strings.Contains(out, "/ search") || strings.Contains(out, "enter resume") {
+		t.Fatalf("foreign search result advertised unavailable controls:\n%s", out)
 	}
 	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if out := view(); cmd != nil || !strings.Contains(out, "Open zarlcode from") || !strings.Contains(out, "Foreign review") {
@@ -122,6 +133,9 @@ func TestSessionPickerDoesNotTreatUnknownWorkspaceAsLocal(t *testing.T) {
 		t.Fatalf("picker did not identify the workspace-less draft:\n%s", out)
 	}
 	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if out := ansi.Strip(ui.View().Content); !strings.Contains(out, "Original workspace unknown") || strings.Contains(out, "enter resume") {
+		t.Fatalf("missing unknown-workspace hint before any action:\n%s", out)
+	}
 	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if out := ansi.Strip(ui.View().Content); cmd != nil || !strings.Contains(out, "The original workspace for this session is unknown.") {
 		t.Fatalf("picker treated an unknown workspace as local:\n%s", out)

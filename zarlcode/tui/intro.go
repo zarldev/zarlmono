@@ -631,6 +631,10 @@ func (p *introPane) selectedSession() (sessionSummary, bool) {
 	return p.sessions[index], true
 }
 
+func (p *introPane) ownsSession(session sessionSummary) bool {
+	return session.Workspace != "" && session.Workspace == p.wsRoot
+}
+
 // Foreign sessions are visible for discovery, but the running application is
 // bound to its launch workspace. Never dispatch picker actions against another.
 func (p *introPane) selectedLocalSession() (sessionSummary, bool) {
@@ -638,7 +642,7 @@ func (p *introPane) selectedLocalSession() (sessionSummary, bool) {
 	if !ok {
 		return sessionSummary{}, false
 	}
-	if session.Workspace != "" && session.Workspace == p.wsRoot {
+	if p.ownsSession(session) {
 		return session, true
 	}
 	if session.Workspace == "" {
@@ -704,10 +708,43 @@ func (p *introPane) footer() string {
 	key := func(k string) string { return palette.Subtle.On(k) }
 	mut := func(s string) string { return palette.Muted.On(s) }
 	if p.focus == introFocusSessions {
+		enterBlocked := p.setupRequired && p.setupBlocked
 		if p.renaming {
+			if enterBlocked {
+				return key("esc") + mut(" cancel")
+			}
 			return key("enter") + mut(" save name") + mut("    ") + key("esc") + mut(" cancel")
 		}
-		return key("↑↓") + mut(" pick") + mut("    ") + key("enter") + mut(" resume") + mut("    ") + key("v") + mut(" inspect/recover") + mut("    ") + key("p") + mut(" pin") + mut("    ") + key("/") + mut(" search") + mut("    ") + key("ctrl+n") + mut(" rename") + mut("    ") + key("tab") + mut(" prompt")
+		hint := func(k, action string) string { return key(k) + mut(" "+action) }
+		var hints []string
+		session, selected := p.selectedSession()
+		local := selected && p.ownsSession(session)
+		if selected && !local {
+			if session.Workspace == "" {
+				hints = append(hints, mut("Original workspace unknown"))
+			} else {
+				hints = append(hints, mut("Other workspace — open zarlcode there"))
+			}
+		}
+		if len(p.matches) > 1 {
+			hints = append(hints, hint("↑↓", "pick"))
+		}
+		if local && !enterBlocked {
+			hints = append(hints, hint("enter", "resume"))
+		}
+		if p.searching {
+			hints = append(hints, hint("esc", "end search"))
+		} else {
+			if local {
+				pin := "pin"
+				if session.Pinned {
+					pin = "unpin"
+				}
+				hints = append(hints, hint("v", "inspect/recover"), hint("p", pin), hint("ctrl+n", "rename"))
+			}
+			hints = append(hints, hint("/", "search"), hint("tab", "prompt"))
+		}
+		return strings.Join(hints, "    ")
 	}
 	if p.setupRequired {
 		if p.setupBlocked {
