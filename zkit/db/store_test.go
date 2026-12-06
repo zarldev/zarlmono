@@ -414,6 +414,34 @@ func TestStore_ListSessionSummariesOmitsLargeBlobs(t *testing.T) {
 	}
 }
 
+func TestStoreListAllSessionSummariesKeepsWorkspaceAndOmitsPayloads(t *testing.T) {
+	t.Parallel()
+	s := openTempStore(t)
+	ctx := t.Context()
+	mustSave(t, s, db.SessionRecord{ID: "local", Workspace: "/project/local", UpdatedAt: time.Unix(200, 0)})
+	mustSave(t, s, db.SessionRecord{
+		ID: "foreign", Workspace: "/project/foreign", UpdatedAt: time.Unix(100, 0),
+		PendingJSON: []byte(`[{"text":"draft"}]`), ContextJSON: []byte(`[{}]`), DiffBodiesJSON: []byte(`{"file":"diff"}`),
+	})
+	if err := s.SetSessionPinned(ctx, "foreign", true, time.Unix(300, 0)); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListAllSessionSummaries(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("global summary count = %d, err = %v", len(all), err)
+	}
+	if row := all[0]; row.ID != "foreign" || row.Workspace != "/project/foreign" || !row.Pinned || !row.HasDraft || len(row.PendingJSON)+len(row.ContextJSON)+len(row.DiffBodiesJSON) != 0 {
+		t.Fatal("global pinned draft summary did not preserve its metadata or omit its payloads")
+	}
+	if all[1].ID != "local" || all[1].Workspace != "/project/local" {
+		t.Fatal("global summaries did not include the local session")
+	}
+	local, err := s.ListSessionSummaries(ctx, "/project/local")
+	if err != nil || len(local) != 1 || local[0].ID != "local" || local[0].Workspace != "/project/local" {
+		t.Fatalf("workspace summary no longer scopes to the requested directory: count=%d, err=%v", len(local), err)
+	}
+}
+
 func TestStore_SettingsWorkspaceFallback(t *testing.T) {
 	t.Parallel()
 	s := openTempStore(t)

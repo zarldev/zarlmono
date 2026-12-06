@@ -171,6 +171,7 @@ func (s *Store) ListAPIKeyProviders(ctx context.Context, workspace string) ([]st
 func sessionSummaryRowToRecord(r gen.ListSessionSummariesByWorkspaceRow) SessionRecord {
 	return SessionRecord{
 		ID:                 r.ID,
+		Workspace:          r.Workspace,
 		Label:              r.Label,
 		Provider:           r.Provider,
 		Model:              r.Model,

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -94,7 +95,7 @@ func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		return p.handleRenameKey(m, msg)
 	}
 	if msg.String() == "ctrl+n" {
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			p.focus = introFocusSessions
 			p.renaming = true
 			p.prompt = []rune(session.Label)
@@ -185,20 +186,20 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	case "p":
 		return p.toggleSelectedSessionPin(m)
 	case "ctrl+n":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			p.renaming = true
 			p.prompt = []rune(session.Label)
 			p.pos = len(p.prompt)
 			p.err = ""
 		}
 	case "v":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			if err := m.OpenSavedSessionInspection(m.appContext(), session.ID); err != nil {
 				p.err = err.Error()
 			}
 		}
 	case "enter":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			return m.resumeIntroSession(session.ID)
 		}
 	case "esc":
@@ -224,7 +225,7 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 			p.cursor = 0
 		}
 	case "d", "delete":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			m.overlay.push(newDeleteSessionConfirmDialog(session.ID, introSessionDisplayLabel(session)))
 		}
 	case "pgdown", "ctrl+d":
@@ -239,7 +240,7 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (p *introPane) toggleSelectedSessionPin(m *UI) tea.Cmd {
-	session, ok := p.selectedSession()
+	session, ok := p.selectedLocalSession()
 	if !ok {
 		return nil
 	}
@@ -300,7 +301,7 @@ func (p *introPane) handleSearchKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		p.searchQuery = nil
 		p.refreshMatches("")
 	case "enter":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			return m.resumeIntroSession(session.ID)
 		}
 	case "up":
@@ -395,7 +396,7 @@ func (p *introPane) draw(scr uv.Screen, area uv.Rectangle, planMode bool) {
 }
 
 func (p *introPane) activeLine() string {
-	return palette.Muted.On("workspace  ") + palette.Subtle.On(p.wsRoot)
+	return palette.Muted.On("workspace  ") + palette.Subtle.On(shortenHome(p.wsRoot))
 }
 
 func (p *introPane) modelLine() string {
@@ -508,7 +509,7 @@ func padStyled(s string, width int) string {
 }
 
 func (p *introPane) sessionLines() []string {
-	head := "sessions"
+	head := "sessions · all workspaces"
 	if p.renaming {
 		head = "rename session"
 	} else if p.searching {
@@ -553,7 +554,12 @@ func (p *introPane) sessionLines() []string {
 }
 
 func introSessionMetadata(session sessionSummary) string {
-	parts := make([]string, 0, 6)
+	parts := make([]string, 0, 7)
+	if session.Workspace == "" {
+		parts = append(parts, "unknown workspace")
+	} else {
+		parts = append(parts, strconv.QuoteToGraphic(shortenHome(session.Workspace)))
+	}
 	if !session.SavedAt.IsZero() {
 		parts = append(parts, formatAgo(time.Since(session.SavedAt)))
 	} else {
@@ -589,6 +595,24 @@ func (p *introPane) selectedSession() (sessionSummary, bool) {
 	return p.sessions[index], true
 }
 
+// Foreign sessions are visible for discovery, but the running application is
+// bound to its launch workspace. Never dispatch picker actions against another.
+func (p *introPane) selectedLocalSession() (sessionSummary, bool) {
+	session, ok := p.selectedSession()
+	if !ok {
+		return sessionSummary{}, false
+	}
+	if session.Workspace != "" && session.Workspace == p.wsRoot {
+		return session, true
+	}
+	if session.Workspace == "" {
+		p.err = "The original workspace for this session is unknown."
+	} else {
+		p.err = "Open zarlcode from " + strconv.QuoteToGraphic(session.Workspace) + " to manage this session."
+	}
+	return sessionSummary{}, false
+}
+
 func (p *introPane) refreshMatches(query string) {
 	selectedID := ""
 	if selected, ok := p.selectedSession(); ok {
@@ -600,7 +624,7 @@ func (p *introPane) refreshMatches(query string) {
 func (p *introPane) refreshMatchesPreserving(query, selectedID string) {
 	documents := make([]searchDocument, len(p.sessions))
 	for index, session := range p.sessions {
-		documents[index] = searchDocument{ID: session.ID, Fields: []string{session.Label, session.AgentName, session.Model, session.ID}}
+		documents[index] = searchDocument{ID: session.ID, Fields: []string{session.Label, session.AgentName, session.Model, session.ID, session.Workspace}}
 	}
 	p.matches = searchDocuments(documents, query)
 	p.cursor = preserveSearchSelection(documents, p.matches, selectedID)

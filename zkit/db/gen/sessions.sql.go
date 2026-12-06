@@ -102,8 +102,78 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 	return i, err
 }
 
+const listAllSessionSummaries = `-- name: ListAllSessionSummaries :many
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+       pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
+       CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
+       CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
+FROM sessions
+ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC
+`
+
+type ListAllSessionSummariesRow struct {
+	ID                 string
+	Workspace          string
+	Label              string
+	LabelManual        int64
+	AgentName          string
+	Provider           string
+	Model              string
+	CreatedAt          int64
+	UpdatedAt          int64
+	MessageCount       int64
+	Pinned             int64
+	PinnedAt           sql.NullInt64
+	ChangedFileCount   int64
+	PlanCompletedCount int64
+	PlanTotalCount     int64
+	HasDraft           int64
+	HasTranscript      int64
+}
+
+func (q *Queries) ListAllSessionSummaries(ctx context.Context) ([]ListAllSessionSummariesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllSessionSummaries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllSessionSummariesRow{}
+	for rows.Next() {
+		var i ListAllSessionSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Workspace,
+			&i.Label,
+			&i.LabelManual,
+			&i.AgentName,
+			&i.Provider,
+			&i.Model,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MessageCount,
+			&i.Pinned,
+			&i.PinnedAt,
+			&i.ChangedFileCount,
+			&i.PlanCompletedCount,
+			&i.PlanTotalCount,
+			&i.HasDraft,
+			&i.HasTranscript,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionSummariesByWorkspace = `-- name: ListSessionSummariesByWorkspace :many
-SELECT id, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
        pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
        CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
        CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
@@ -114,6 +184,7 @@ ORDER BY pinned DESC, pinned_at DESC, updated_at DESC
 
 type ListSessionSummariesByWorkspaceRow struct {
 	ID                 string
+	Workspace          string
 	Label              string
 	LabelManual        int64
 	AgentName          string
@@ -142,6 +213,7 @@ func (q *Queries) ListSessionSummariesByWorkspace(ctx context.Context, workspace
 		var i ListSessionSummariesByWorkspaceRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Workspace,
 			&i.Label,
 			&i.LabelManual,
 			&i.AgentName,

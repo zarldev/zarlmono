@@ -97,13 +97,28 @@ func listSavedSessions(ctx context.Context, store *db.Store, wsRoot string) ([]s
 	if err != nil {
 		return nil, err
 	}
+	return resumableSessionSummaries(rows), nil
+}
+
+func listPickerSessions(ctx context.Context, store *db.Store) ([]sessionSummary, error) {
+	if store == nil {
+		return nil, nil
+	}
+	rows, err := store.ListAllSessionSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return resumableSessionSummaries(rows), nil
+}
+
+func resumableSessionSummaries(rows []db.SessionRecord) []sessionSummary {
 	out := make([]sessionSummary, 0, len(rows))
 	for _, r := range rows {
 		if r.HasTranscript || r.HasDraft {
 			out = append(out, savedSessionSummary(r))
 		}
 	}
-	return out, nil
+	return out
 }
 
 func savedSessionSummary(rec db.SessionRecord) sessionSummary {
@@ -417,8 +432,8 @@ func (m *UI) ActivateIntro(ctx context.Context) {
 		m.intro = newIntroPane(m.session.Workspace, nil, "", "")
 		return
 	}
-	sessions, err := listSavedSessions(ctx, m.settings.Store, m.settings.WorkspaceRoot())
-	m.intro = newIntroPane(shortenHome(m.settings.WorkspaceRoot()), sessions, m.session.Provider, m.session.Model)
+	sessions, err := listPickerSessions(ctx, m.settings.Store)
+	m.intro = newIntroPane(m.settings.WorkspaceRoot(), sessions, m.session.Provider, m.session.Model)
 	if err != nil {
 		m.intro.err = err.Error()
 	}

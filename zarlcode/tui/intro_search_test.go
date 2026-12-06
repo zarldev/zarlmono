@@ -46,3 +46,84 @@ func TestSavedSessionSearchAcceptsLetterP(t *testing.T) {
 		t.Fatalf("typing p in search unexpectedly pinned the session:\n%s", out)
 	}
 }
+
+func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *testing.T) {
+	ctx := t.Context()
+	local := filepath.Join(t.TempDir(), "current-project")
+	foreign := filepath.Join(t.TempDir(), "other-project")
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, session := range []struct{ id, workspace, label string }{
+		{"local", local, "Local review"},
+		{"foreign", foreign, "Foreign review"},
+	} {
+		if err := store.UpdateActiveTranscript(ctx, db.TranscriptUpdate{
+			SessionID: session.id, Workspace: session.workspace, Label: session.label, Revision: 1, CreatedAt: time.Now(),
+			Entries: []db.TranscriptEntry{{Sequence: 1, EntryID: "entry", Kind: "user_message", PayloadJSON: []byte(`{"Text":"prompt"}`), Revision: 1}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetSessionPinned(ctx, "foreign", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	ui := tui.New()
+	ui.SetSettings(engine.NewSettings(store, nil, nil, local))
+	ui.ActivateIntro(ctx)
+	ui.Update(tea.WindowSizeMsg{Width: 180, Height: 40})
+	view := func() string { return ansi.Strip(ui.View().Content) }
+	if out := view(); !strings.Contains(out, "Local review") || !strings.Contains(out, "Foreign review") || !strings.Contains(out, "other-project") {
+		t.Fatalf("picker did not show sessions and workspace across directories:\n%s", out)
+	}
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, key := range []tea.KeyPressMsg{{Code: 'p'}, {Code: 'n', Mod: tea.ModCtrl}, {Code: 'v'}, {Code: tea.KeyDelete}} {
+		_, cmd := ui.Update(key)
+		if cmd != nil || !strings.Contains(view(), "Open zarlcode from") {
+			t.Fatalf("foreign action %q was not blocked with workspace guidance", key.String())
+		}
+		ui.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	ui.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	for _, r := range "other-project" {
+		ui.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if out := view(); strings.Contains(out, "Local review") || !strings.Contains(out, "Foreign review") {
+		t.Fatalf("search did not match by original workspace:\n%s", out)
+	}
+	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if out := view(); cmd != nil || !strings.Contains(out, "Open zarlcode from") || !strings.Contains(out, "Foreign review") {
+		t.Fatalf("picker did not retain foreign selection with launch guidance:\n%s", out)
+	}
+}
+
+func TestSessionPickerDoesNotTreatUnknownWorkspaceAsLocal(t *testing.T) {
+	ctx := t.Context()
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveSession(ctx, db.SessionRecord{
+		ID: "legacy", Label: "Legacy draft", PendingJSON: []byte(`"draft"`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ui := tui.New()
+	ui.SetSettings(engine.NewSettings(store, nil, nil, ""))
+	ui.ActivateIntro(ctx)
+	ui.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if out := ansi.Strip(ui.View().Content); !strings.Contains(out, "Legacy draft") || !strings.Contains(out, "unknown workspace") {
+		t.Fatalf("picker did not identify the workspace-less draft:\n%s", out)
+	}
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if out := ansi.Strip(ui.View().Content); cmd != nil || !strings.Contains(out, "The original workspace for this session is unknown.") {
+		t.Fatalf("picker treated an unknown workspace as local:\n%s", out)
+	}
+}

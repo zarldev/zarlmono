@@ -9,13 +9,21 @@ WHERE workspace = ?
 ORDER BY updated_at DESC;
 
 -- name: ListSessionSummariesByWorkspace :many
-SELECT id, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
        pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
        CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
        CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
 FROM sessions
 WHERE workspace = ?
 ORDER BY pinned DESC, pinned_at DESC, updated_at DESC;
+
+-- name: ListAllSessionSummaries :many
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+       pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
+       CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
+       CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
+FROM sessions
+ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC;
 
 -- name: UpsertSession :exec
 INSERT INTO sessions (
