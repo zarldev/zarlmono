@@ -1026,18 +1026,6 @@ func (m *UI) clearContextAndTimeline() tea.Cmd {
 		generation: m.transcriptGeneration, oldID: oldID, sourceObserved: source, sourceErr: sourceErr, guarded: true}))
 }
 
-func clearPersistedSession(ctx context.Context, settings *engine.Settings, oldID string) error {
-	if settings == nil {
-		return nil
-	}
-	if oldID != "" && settings.Store != nil {
-		if e := settings.Store.DeleteSession(ctx, oldID); e != nil {
-			return fmt.Errorf("delete session: %w", e)
-		}
-	}
-	return clearActiveSession(ctx, settings, oldID)
-}
-
 func clearActiveSession(ctx context.Context, settings *engine.Settings, oldID string) error {
 	if settings == nil {
 		return nil

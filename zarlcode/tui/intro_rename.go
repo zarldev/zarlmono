@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,8 @@ type introSessionRenamedMsg struct {
 }
 
 type introSessionDeletedMsg struct{ ID string }
+
+type introDeleteConflictMsg struct{}
 
 type introSessionDeleteFailedMsg struct{ Error string }
 
@@ -59,22 +62,57 @@ func (m *UI) renameIntroSession(id, label string) tea.Cmd {
 	}
 }
 
-func (m *UI) deleteIntroSession(id string) tea.Cmd {
-	if m.settings == nil || m.settings.Store == nil {
-		return func() tea.Msg { return introSessionDeleteFailedMsg{Error: "session store unavailable"} }
+func (m *UI) openIntroDeleteConfirmation(id string) {
+	record, version, err := m.settings.Store.GetSessionWithVersion(m.appContext(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		m.refreshDeleteConflict()
+		return
 	}
-	store := m.settings.Store
+	if err != nil {
+		m.intro.err = err.Error()
+		return
+	}
+	if record.Workspace == "" || record.Workspace != m.settings.WorkspaceRoot() {
+		m.refreshDeleteConflict()
+		return
+	}
+	label := introSessionDisplayLabel(savedSessionSummary(record))
+	m.overlay.push(newDeleteSessionConfirmDialog(actionDeleteSession{id: id, version: version}, label))
+}
+
+func (m *UI) refreshDeleteConflict() {
+	p := m.intro
+	if p == nil {
+		return
+	}
+	p.err = "Session changed or disappeared. Nothing was deleted. Review the session list before trying again."
+	sessions, err := listPickerSessions(m.appContext(), m.settings.Store)
+	if err != nil {
+		p.err += " Refresh: " + err.Error()
+		return
+	}
+	selected, _ := p.selectedSession()
+	p.sessions = sessions
+	p.rebuildSessionSearch(selected.ID, p.cursor)
+	if len(sessions) == 0 {
+		p.focusPrompt()
+	}
+}
+
+func (m *UI) deleteIntroSession(confirmed actionDeleteSession) tea.Cmd {
 	ctx := m.appContext()
 	settings := m.settings
-	workspace := settings.WorkspaceRoot()
 	return func() tea.Msg {
-		if err := ensureSessionWorkspace(ctx, store, id, workspace); err != nil {
+		if err := settings.Store.DeleteSessionVersioned(ctx, confirmed.id, confirmed.version); err != nil {
+			if errors.Is(err, db.ErrCheckpointConflict) {
+				return introDeleteConflictMsg{}
+			}
 			return introSessionDeleteFailedMsg{Error: err.Error()}
 		}
-		if err := clearPersistedSession(ctx, settings, id); err != nil {
+		if err := clearActiveSession(ctx, settings, confirmed.id); err != nil {
 			return introSessionDeleteFailedMsg{Error: err.Error()}
 		}
-		return introSessionDeletedMsg{ID: id}
+		return introSessionDeletedMsg{ID: confirmed.id}
 	}
 }
 

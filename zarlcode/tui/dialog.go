@@ -12,6 +12,7 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/askpass"
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
+	"github.com/zarldev/zarlmono/zkit/db"
 	"github.com/zarldev/zarlmono/zkit/tui/theme"
 )
 
@@ -51,7 +52,10 @@ type actionSetSessionLabel struct{ label string }
 func (actionSetSessionLabel) isAction() {}
 
 // actionDeleteSession permanently deletes one saved session after confirmation.
-type actionDeleteSession struct{ id string }
+type actionDeleteSession struct {
+	id      string
+	version db.SessionContentVersion
+}
 
 func (actionDeleteSession) isAction() {}
 
@@ -295,7 +299,7 @@ func (m *UI) handleAction(a action) tea.Cmd {
 		return entry.run(m)
 	case actionDeleteSession:
 		m.overlay.pop()
-		return m.deleteIntroSession(a.id)
+		return m.deleteIntroSession(a)
 	case actionFileViewerEntries:
 		return fileViewerEntriesCmd(a)
 	case actionFileViewerPreview:
@@ -712,18 +716,18 @@ func (clearContextConfirmDialog) draw(scr uv.Screen, area uv.Rectangle) {
 
 // deleteSessionConfirmDialog asks before permanently deleting a saved session.
 type deleteSessionConfirmDialog struct {
-	id    string
-	label string
+	confirmed actionDeleteSession
+	label     string
 }
 
-func newDeleteSessionConfirmDialog(id, label string) *deleteSessionConfirmDialog {
-	return &deleteSessionConfirmDialog{id: id, label: label}
+func newDeleteSessionConfirmDialog(confirmed actionDeleteSession, label string) *deleteSessionConfirmDialog {
+	return &deleteSessionConfirmDialog{confirmed: confirmed, label: label}
 }
 
 func (d deleteSessionConfirmDialog) handleKey(msg tea.KeyPressMsg) action {
 	switch msg.String() {
 	case "y", "Y", "enter":
-		return actionDeleteSession{id: d.id}
+		return d.confirmed
 	default:
 		return actionClose{}
 	}

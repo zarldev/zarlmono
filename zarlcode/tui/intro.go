@@ -215,7 +215,7 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		p.selectMatch(p.cursor - introVisibleSessions)
 	case "d", "delete":
 		if session, ok := p.selectedLocalSession(); ok {
-			m.overlay.push(newDeleteSessionConfirmDialog(session.ID, introSessionDisplayLabel(session)))
+			m.openIntroDeleteConfirmation(session.ID)
 		}
 	case "pgdown", "ctrl+d":
 		p.selectMatch(p.cursor + introVisibleSessions)

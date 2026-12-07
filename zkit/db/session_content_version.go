@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/zarldev/zarlmono/zkit/db/gen"
 )
 
 // SessionContentVersion is an opaque equality token for all stored session-row
@@ -25,6 +27,27 @@ func (s *Store) SessionVersion(ctx context.Context, id string) (SessionContentVe
 	if err != nil {
 		return SessionContentVersion{}, fmt.Errorf("observe session content: %w", err)
 	}
+	return sessionRowVersion(row)
+}
+
+// GetSessionWithVersion returns the session and the version of that same row
+// for a later guarded mutation. A missing session returns ErrNotFound.
+func (s *Store) GetSessionWithVersion(ctx context.Context, id string) (SessionRecord, SessionContentVersion, error) {
+	row, err := s.read.GetSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionRecord{}, SessionContentVersion{}, ErrNotFound
+	}
+	if err != nil {
+		return SessionRecord{}, SessionContentVersion{}, fmt.Errorf("observe session %q: %w", id, err)
+	}
+	version, err := sessionRowVersion(row)
+	if err != nil {
+		return SessionRecord{}, SessionContentVersion{}, err
+	}
+	return toSessionRecord(row), version, nil
+}
+
+func sessionRowVersion(row gen.GetSessionRow) (SessionContentVersion, error) {
 	// This is a process-local equality fingerprint, not a JSON wire format.
 	// Include the complete generated row automatically as its schema evolves.
 	data, err := json.Marshal(row) //nolint:musttag // generated storage fields intentionally define this opaque fingerprint

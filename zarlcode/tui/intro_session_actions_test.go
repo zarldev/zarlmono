@@ -1,7 +1,9 @@
 package tui_test
 
 import (
+	"bytes"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,48 @@ import (
 
 	"github.com/zarldev/zarlmono/zkit/db"
 )
+
+func TestSessionPickerStaleDeletePreservesNewerDraft(t *testing.T) {
+	ui, store := localDraftPicker(t)
+	ctx := t.Context()
+	record, err := store.GetSession(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := db.Open(ctx, filepath.Join(record.Workspace, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	record.PendingJSON = []byte(`"updated while confirmation open"`)
+	if err := writer.SaveSessionDraft(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	confirm := func() {
+		t.Helper()
+		_, cmd := ui.Update(tea.KeyPressMsg{Code: 'y'})
+		if cmd == nil {
+			t.Fatal("missing confirmed delete command")
+		}
+		ui.Update(cmd())
+	}
+	confirm()
+	got, err := writer.GetSession(ctx, record.ID)
+	if err != nil || !bytes.Equal(got.PendingJSON, record.PendingJSON) {
+		t.Fatalf("stale confirmation did not preserve the newer draft: err=%v", err)
+	}
+	if out := ansi.Strip(ui.View().Content); !strings.Contains(out, "Nothing was deleted") {
+		t.Fatalf("no visible conflict notice:\n%s", out)
+	}
+	// Reopen confirmation after explicitly reviewing the refreshed list.
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	confirm()
+	if _, err := writer.GetSession(ctx, record.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("expected fresh confirmation to delete the unchanged row, got %v", err)
+	}
+}
 
 func TestSessionPickerPendingDeleteKeepsSelectedSession(t *testing.T) {
 	ui, store := localDraftPicker(t)
