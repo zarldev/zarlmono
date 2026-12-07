@@ -353,11 +353,9 @@ func decodeSavedSession(rec db.SessionRecord) (*savedSession, error) {
 		exactHead = &state
 		contextCache = state.Context
 	} else if len(rec.ContextJSON) > 0 {
-		if err := json.Unmarshal(rec.ContextJSON, &contextCache); err != nil {
+		contextCache, err = rewind.DecodeLegacyContext(rec.ContextJSON, rec.Provider)
+		if err != nil {
 			return nil, fmt.Errorf("decode context cache: %w", err)
-		}
-		if err := rewind.ValidateLegacyContext(contextCache, rec.Provider); err != nil {
-			return nil, fmt.Errorf("validate context cache: %w", err)
 		}
 	}
 	s := &savedSession{
@@ -663,7 +661,8 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 
 	thread := m.timeline.transcriptThread()
 	target := m.live.RunTarget()
-	contextJSON, err := json.Marshal(contextCache)
+	var contextJSON []byte
+	var err error
 	if m.exactResume {
 		// Admission checks the entire retained history, not just this turn's
 		// delta. Serialize only the independently owned validated snapshot.
@@ -676,6 +675,8 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 			return nil, err
 		}
 		contextJSON, err = rewind.EncodeResume(checkpoint.Revision(), contextCache, rewindTarget(target), turnID, watermark, initial)
+	} else {
+		contextJSON, err = rewind.EncodeLegacyContext(contextCache)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("encode context cache: %w", err)

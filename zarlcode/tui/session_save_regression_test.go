@@ -59,3 +59,47 @@ func TestSaveSessionAfterTranscriptAlreadyPersisted(t *testing.T) {
 		t.Fatalf("turn-end usage not saved: %s", record.LastUsageJSON)
 	}
 }
+
+func TestOrdinarySessionSavePreservesMessage117Bytes(t *testing.T) {
+	workspace, err := code.NewWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newUI := func() (*tui.UI, *engine.LiveRunner) {
+		live := engine.NewLiveRunner(nil, workspace, "test-model")
+		ui := tui.New()
+		ui.SetLiveRunner(live)
+		ui.SetSettings(engine.NewSettings(store, nil, nil, workspace.Root()))
+		return ui, live
+	}
+	messages := make([]llm.Message, 117)
+	for i := range messages {
+		messages[i] = llm.Message{Role: llm.RoleUser, Content: "日本語 — café"}
+	}
+	messages[116].Content = "~zarl-history-bytes: naïve\xff\x00終"
+	ui, live := newUI()
+	live.RestoreContext(messages)
+	ui.SetSessionIdentity("roundtrip", "", false, time.Now())
+	ui.AddPartialTranscript("turn", "prompt", "answer")
+	if err := ui.SaveSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resumed, restored := newUI()
+	if err := resumed.ResumeSavedSession(t.Context(), "roundtrip"); err != nil {
+		t.Fatal(err)
+	}
+	got := restored.ContextSnapshot()
+	if len(got) != len(messages) {
+		t.Fatalf("got %d messages; want %d", len(got), len(messages))
+	}
+	for i := range messages {
+		if got[i].Content != messages[i].Content {
+			t.Fatalf("save/resume changed message %d bytes: got %x, want %x", i+1, got[i].Content, messages[i].Content)
+		}
+	}
+}

@@ -1,6 +1,8 @@
 package rewind_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -64,5 +66,30 @@ func TestLegacyContextStillRejectsMalformedReplay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLegacyContextKeepsPlainUTF8Format(t *testing.T) {
+	messages := []llm.Message{{Role: llm.RoleUser, Content: "~zarl-history-bytes:世界"}}
+	plain, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := rewind.EncodeLegacyContext(messages)
+	if err != nil || !bytes.Equal(encoded, plain) {
+		t.Fatalf("ordinary UTF-8 representation changed: %v", err)
+	}
+}
+
+func TestLegacyContextRejectsInvalidByteEnvelope(t *testing.T) {
+	for _, input := range []string{
+		`[{"encoding":"unknown", "value":{}}]`,
+		`[{"encoding":"byte-strings.v1", "value":{"message":{"role":"user","content":"~zarl-history-bytes:!bad-base64"}}}]`,
+		`[{"encoding":"byte-strings.v1", "value":{"interrupted":true,"message":{"role":"user","content":"partial"}}}]`,
+		`[{"encoding":"byte-strings.v1", "value":{"message":{"role":"tool","tool_call_id":"missing","content":"orphan"}}}]`,
+	} {
+		if _, err := rewind.DecodeLegacyContext([]byte(input), ""); !errors.Is(err, rewind.ErrInvalid) {
+			t.Errorf("invalid envelope: got %v; want ErrInvalid", err)
+		}
 	}
 }
