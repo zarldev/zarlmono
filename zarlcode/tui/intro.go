@@ -15,6 +15,7 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
 
+	"github.com/zarldev/zarlmono/zkit/db"
 	"github.com/zarldev/zarlmono/zkit/tui/theme"
 )
 
@@ -34,25 +35,26 @@ const (
 )
 
 type introPane struct {
-	wsRoot        string
-	sessions      []sessionSummary
-	cursor        int
-	focus         introFocus
-	searching     bool
-	searchQuery   []rune
-	matches       []int
-	documents     []searchDocument // normalized search text, in sessions order
-	renameID      string
-	renameInput   composer
-	blockedID     string // session whose workspace guidance was requested
-	prompt        []rune
-	pos           int
-	err           string
-	provider      string
-	model         string
-	setupRequired bool
-	setupBlocked  bool
-	setupError    string
+	wsRoot         string
+	sessions       []sessionSummary
+	cursor         int
+	focus          introFocus
+	searching      bool
+	searchQuery    []rune
+	matches        []int
+	documents      []searchDocument // normalized search text, in sessions order
+	renameID       string
+	renameObserved db.SessionLabel
+	renameInput    composer
+	blockedID      string // session whose workspace guidance was requested
+	prompt         []rune
+	pos            int
+	err            string
+	provider       string
+	model          string
+	setupRequired  bool
+	setupBlocked   bool
+	setupError     string
 }
 
 func newIntroPane(wsRoot string, sessions []sessionSummary, provider, model string) *introPane {
@@ -101,6 +103,7 @@ func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		if session, ok := p.selectedLocalSession(); ok {
 			p.focus = introFocusSessions
 			p.renameID = session.ID
+			p.renameObserved = db.SessionLabel{Text: session.Label, Manual: session.LabelManual}
 			p.renameInput.setText(session.Label)
 			p.err = ""
 		}
@@ -229,11 +232,12 @@ func (p *introPane) toggleSelectedSessionPin(m *UI) tea.Cmd {
 		return nil
 	}
 	p.err = ""
-	return m.setIntroSessionPinned(session.ID, !session.Pinned)
+	return m.setIntroSessionPinned(session.ID, db.SessionPin{Pinned: session.Pinned, At: session.PinnedAt})
 }
 
 func (p *introPane) endRename() {
 	p.renameID = ""
+	p.renameObserved = db.SessionLabel{}
 	p.renameInput = composer{}
 }
 
@@ -260,9 +264,9 @@ func (p *introPane) handleRenameKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "ctrl+c", "ctrl+n":
 		p.endRename()
 	case "enter":
-		id, name := p.renameID, p.renameInput.text()
+		id, observed, name := p.renameID, p.renameObserved, p.renameInput.text()
 		p.endRename()
-		return m.renameIntroSession(id, name)
+		return m.renameIntroSession(id, observed, name)
 	case "backspace":
 		p.renameInput.backspace()
 	case "delete":

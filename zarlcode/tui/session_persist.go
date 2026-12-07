@@ -1026,22 +1026,6 @@ func (m *UI) clearContextAndTimeline() tea.Cmd {
 		generation: m.transcriptGeneration, oldID: oldID, sourceObserved: source, sourceErr: sourceErr, guarded: true}))
 }
 
-func clearActiveSession(ctx context.Context, settings *engine.Settings, oldID string) error {
-	if settings == nil {
-		return nil
-	}
-	if settings.Svc != nil {
-		active, activeErr := settings.Svc.GetSetting(ctx, prefs.ScopeWorkspace, activeSessionKey)
-		if activeErr == nil && active.Value == oldID {
-			activeErr = settings.Svc.DeleteSetting(ctx, prefs.ScopeWorkspace, activeSessionKey)
-		}
-		if activeErr != nil && !errors.Is(activeErr, prefs.ErrNotFound) {
-			return fmt.Errorf("clear active session: %w", activeErr)
-		}
-	}
-	return nil
-}
-
 func formatAgo(d time.Duration) string {
 	if d < time.Minute {
 		return "just now"

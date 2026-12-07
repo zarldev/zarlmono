@@ -86,7 +86,20 @@ DELETE FROM sessions WHERE id = ?;
 -- name: ClearMatchingSessionSelection :exec
 DELETE FROM settings
 WHERE key = sqlc.arg(setting_key) AND value = sqlc.arg(session_id)
-  AND workspace = (SELECT workspace FROM sessions WHERE id = sqlc.arg(session_id) AND workspace <> '');
+  AND workspace = sqlc.arg(workspace) AND workspace <> '';
+
+-- name: DeleteWorkspaceSession :execrows
+DELETE FROM sessions WHERE id = ? AND workspace = ? AND workspace <> '';
+
+-- name: RenameSessionIfUnchanged :execrows
+UPDATE sessions SET label = sqlc.arg(new_label), label_manual = 1
+WHERE id = sqlc.arg(id) AND workspace = sqlc.arg(workspace) AND workspace <> ''
+  AND label = sqlc.arg(old_label) AND label_manual = sqlc.arg(old_manual);
+
+-- name: SetSessionPinIfUnchanged :execrows
+UPDATE sessions SET pinned = sqlc.arg(new_pin), pinned_at = sqlc.narg(new_time)
+WHERE id = sqlc.arg(id) AND workspace = sqlc.arg(workspace) AND workspace <> ''
+  AND pinned = sqlc.arg(old_pin) AND COALESCE(pinned_at, 0) = CAST(sqlc.arg(old_time) AS INTEGER);
 
 -- name: DeleteEmptySession :exec
 -- Empty == default context/pending. Used to clean up a draft-only session

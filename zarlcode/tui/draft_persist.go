@@ -472,12 +472,10 @@ func executeSessionPersist(ctx context.Context, settings *engine.Settings, op *s
 		}
 		return saveSessionSnapshot(ctx, settings, op.snapshot)
 	case sessionPersistDelete:
-		if op.oldID != "" && settings != nil && settings.Store != nil {
-			if err := settings.Store.DeleteSessionVersioned(ctx, op.oldID, op.sourceObserved.expected()); err != nil {
-				return err
-			}
+		if op.oldID == "" || settings == nil || settings.Store == nil {
+			return nil
 		}
-		return clearActiveSession(ctx, settings, op.oldID)
+		return settings.Store.DeleteSessionAndClearActiveVersioned(ctx, settings.WorkspaceRoot(), op.oldID, op.sourceObserved.expected())
 	default:
 		return nil
 	}

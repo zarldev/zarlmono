@@ -90,6 +90,42 @@ func TestShutdownRejectsWriterAfterLastReceipt(t *testing.T) {
 	})
 }
 
+func TestQueuedDeleteRollsBackOnCleanupError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newBeforeFixture(t)
+		f.ui.SetStartupReady(true)
+		f.provider.check = func(context.Context) {}
+		settleRewindTurn(t, f, "first")
+		ctx := t.Context()
+		id, err := f.store.GetSettingExact(ctx, f.ws.Root(), "active_session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := f.store.GetSessionResumeState(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.DB().ExecContext(ctx, `CREATE TRIGGER reject_clear BEFORE DELETE ON settings
+			WHEN OLD.key = 'active_session' BEGIN SELECT RAISE(ABORT, 'reject clear'); END`); err != nil {
+			t.Fatal(err)
+		}
+		f.ui.Update(tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl})
+		f.ui.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+		_, remove := f.ui.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		if remove == nil {
+			t.Fatal("delete was not queued")
+		}
+		driveBeforeCommand(f, remove)
+		after, err := f.store.GetSessionResumeState(ctx, id)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("clear lost saved session: %v", err)
+		}
+		if active, err := f.store.GetSettingExact(ctx, f.ws.Root(), "active_session"); err != nil || active != id {
+			t.Fatalf("clear changed selection: %q, %v", active, err)
+		}
+	})
+}
+
 func TestQueuedDeleteRejectsCompetingWriter(t *testing.T) {
 	for _, shutdown := range []bool{false, true} {
 		t.Run(map[bool]string{false: "command", true: "shutdown"}[shutdown], func(t *testing.T) {

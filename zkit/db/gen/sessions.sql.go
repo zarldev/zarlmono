@@ -13,16 +13,17 @@ import (
 const clearMatchingSessionSelection = `-- name: ClearMatchingSessionSelection :exec
 DELETE FROM settings
 WHERE key = ?1 AND value = ?2
-  AND workspace = (SELECT workspace FROM sessions WHERE id = ?2 AND workspace <> '')
+  AND workspace = ?3 AND workspace <> ''
 `
 
 type ClearMatchingSessionSelectionParams struct {
 	SettingKey string
 	SessionID  string
+	Workspace  string
 }
 
 func (q *Queries) ClearMatchingSessionSelection(ctx context.Context, arg ClearMatchingSessionSelectionParams) error {
-	_, err := q.db.ExecContext(ctx, clearMatchingSessionSelection, arg.SettingKey, arg.SessionID)
+	_, err := q.db.ExecContext(ctx, clearMatchingSessionSelection, arg.SettingKey, arg.SessionID, arg.Workspace)
 	return err
 }
 
@@ -58,6 +59,23 @@ DELETE FROM sessions WHERE id = ?
 func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteSession, id)
 	return err
+}
+
+const deleteWorkspaceSession = `-- name: DeleteWorkspaceSession :execrows
+DELETE FROM sessions WHERE id = ? AND workspace = ? AND workspace <> ''
+`
+
+type DeleteWorkspaceSessionParams struct {
+	ID        string
+	Workspace string
+}
+
+func (q *Queries) DeleteWorkspaceSession(ctx context.Context, arg DeleteWorkspaceSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteWorkspaceSession, arg.ID, arg.Workspace)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getSession = `-- name: GetSession :one
@@ -351,6 +369,34 @@ func (q *Queries) RenameSession(ctx context.Context, arg RenameSessionParams) er
 	return err
 }
 
+const renameSessionIfUnchanged = `-- name: RenameSessionIfUnchanged :execrows
+UPDATE sessions SET label = ?1, label_manual = 1
+WHERE id = ?2 AND workspace = ?3 AND workspace <> ''
+  AND label = ?4 AND label_manual = ?5
+`
+
+type RenameSessionIfUnchangedParams struct {
+	NewLabel  string
+	ID        string
+	Workspace string
+	OldLabel  string
+	OldManual int64
+}
+
+func (q *Queries) RenameSessionIfUnchanged(ctx context.Context, arg RenameSessionIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameSessionIfUnchanged,
+		arg.NewLabel,
+		arg.ID,
+		arg.Workspace,
+		arg.OldLabel,
+		arg.OldManual,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const saveSessionDraft = `-- name: SaveSessionDraft :exec
 INSERT INTO sessions (
     id, workspace, label, label_manual, agent_name, provider, model,
@@ -392,6 +438,36 @@ func (q *Queries) SaveSessionDraft(ctx context.Context, arg SaveSessionDraftPara
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const setSessionPinIfUnchanged = `-- name: SetSessionPinIfUnchanged :execrows
+UPDATE sessions SET pinned = ?1, pinned_at = ?2
+WHERE id = ?3 AND workspace = ?4 AND workspace <> ''
+  AND pinned = ?5 AND COALESCE(pinned_at, 0) = CAST(?6 AS INTEGER)
+`
+
+type SetSessionPinIfUnchangedParams struct {
+	NewPin    int64
+	NewTime   sql.NullInt64
+	ID        string
+	Workspace string
+	OldPin    int64
+	OldTime   int64
+}
+
+func (q *Queries) SetSessionPinIfUnchanged(ctx context.Context, arg SetSessionPinIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionPinIfUnchanged,
+		arg.NewPin,
+		arg.NewTime,
+		arg.ID,
+		arg.Workspace,
+		arg.OldPin,
+		arg.OldTime,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setSessionPinned = `-- name: SetSessionPinned :exec

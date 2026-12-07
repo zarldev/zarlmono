@@ -124,7 +124,8 @@ func TestSessionPickerWorkspaceHintFollowsSelectionWithoutHidingStoreError(t *te
 	ui.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	ui.Update(tea.PasteMsg{Content: "Old"})
 	ui.Update(tea.KeyPressMsg{Code: tea.KeyEscape}) // Keep the selected local result.
-	if err := store.DeleteSession(ctx, "local"); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `CREATE TRIGGER reject_pin BEFORE UPDATE OF pinned ON sessions
+		BEGIN SELECT RAISE(ABORT, 'pin storage unavailable'); END`); err != nil {
 		t.Fatal(err)
 	}
 	_, cmd := ui.Update(tea.KeyPressMsg{Code: 'p'})
@@ -135,7 +136,7 @@ func TestSessionPickerWorkspaceHintFollowsSelectionWithoutHidingStoreError(t *te
 	check := func(wantHint bool) {
 		t.Helper()
 		out := ansi.Strip(ui.View().Content)
-		if !strings.Contains(out, db.ErrNotFound.Error()) || strings.Contains(out, "Open zarlcode from") != wantHint {
+		if !strings.Contains(out, "pin storage unavailable") || strings.Contains(out, "Open zarlcode from") != wantHint {
 			t.Fatalf("expected storage error and workspace hint=%t:\n%s", wantHint, out)
 		}
 	}

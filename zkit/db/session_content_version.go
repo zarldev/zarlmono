@@ -127,19 +127,30 @@ func (s *Store) DeleteSessionVersioned(ctx context.Context, id string, expected 
 	return err
 }
 
-// DeleteSessionAndClearActiveVersioned atomically deletes the unchanged session
-// and clears its workspace's active selection only if it still names that session.
-// A version conflict or a storage error leaves both untouched.
-func (s *Store) DeleteSessionAndClearActiveVersioned(ctx context.Context, id string, expected SessionContentVersion) error {
-	_, err := s.writeSessionVersioned(ctx, id, expected, func(tx *Store) error {
+// DeleteSessionAndClearActiveVersioned deletes an unchanged workspace session and
+// clears only its matching active selection in the same transaction. If absence
+// was observed and the row is still absent, it only cleans up the stale selection.
+func (s *Store) DeleteSessionAndClearActiveVersioned(ctx context.Context, workspace, id string, expected SessionContentVersion) error {
+	return s.WithTx(ctx, func(tx *Store) error {
+		if err := tx.checkSessionVersion(ctx, id, expected); err != nil {
+			return err
+		}
+		if expected != (SessionContentVersion{}) {
+			n, err := tx.q.DeleteWorkspaceSession(ctx, gen.DeleteWorkspaceSessionParams{Workspace: workspace, ID: id})
+			if err != nil {
+				return fmt.Errorf("delete workspace session: %w", err)
+			}
+			if n == 0 {
+				return ErrCheckpointConflict
+			}
+		}
 		if err := tx.q.ClearMatchingSessionSelection(ctx, gen.ClearMatchingSessionSelectionParams{
-			SettingKey: activeSessionSettingKey, SessionID: id,
+			SettingKey: activeSessionSettingKey, SessionID: id, Workspace: workspace,
 		}); err != nil {
 			return fmt.Errorf("clear active session: %w", err)
 		}
-		return tx.DeleteSession(ctx, id)
+		return nil
 	})
-	return err
 }
 
 // RenameSessionVersioned changes only the label of an unchanged row and returns
