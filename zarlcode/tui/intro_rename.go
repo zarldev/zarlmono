@@ -125,10 +125,7 @@ func (m *UI) applyIntroSessionDeleted(msg introSessionDeletedMsg) {
 		}
 		m.intro.sessions = append(m.intro.sessions[:index], m.intro.sessions[index+1:]...)
 		if len(m.intro.sessions) == 0 {
-			m.intro.cursor = 0
-			m.intro.focus = introFocusPrompt
-		} else if m.intro.cursor >= len(m.intro.sessions) {
-			m.intro.cursor = len(m.intro.sessions) - 1
+			m.intro.focusPrompt()
 		}
 		break
 	}

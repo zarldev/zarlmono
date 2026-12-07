@@ -236,7 +236,7 @@ func (m *UI) confirmSavedRecovery(selection savedRecoverySelection) tea.Cmd {
 	m.intro.refreshMatches("")
 	for i, index := range m.intro.matches {
 		if m.intro.sessions[index].ID == id {
-			m.intro.cursor = i
+			m.intro.selectMatch(i)
 			break
 		}
 	}
