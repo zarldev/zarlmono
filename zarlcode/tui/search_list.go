@@ -3,8 +3,12 @@ package tui
 import "strings"
 
 type searchDocument struct {
-	ID     string
-	Fields []string
+	id   string
+	text string
+}
+
+func newSearchDocument(id string, fields ...string) searchDocument {
+	return searchDocument{id: id, text: strings.ToLower(strings.Join(fields, " "))}
 }
 
 // searchDocuments returns indexes whose fields contain every normalized query
@@ -13,10 +17,9 @@ func searchDocuments(documents []searchDocument, query string) []int {
 	tokens := strings.Fields(strings.ToLower(query))
 	matches := make([]int, 0, len(documents))
 	for index, document := range documents {
-		haystack := strings.ToLower(strings.Join(document.Fields, " "))
 		matched := true
 		for _, token := range tokens {
-			if !strings.Contains(haystack, token) {
+			if !strings.Contains(document.text, token) {
 				matched = false
 				break
 			}
@@ -28,14 +31,11 @@ func searchDocuments(documents []searchDocument, query string) []int {
 	return matches
 }
 
-func preserveSearchSelection(documents []searchDocument, matches []int, selectedID string) int {
+func preserveSearchSelection(documents []searchDocument, matches []int, selectedID string, fallback int) int {
 	for cursor, sourceIndex := range matches {
-		if documents[sourceIndex].ID == selectedID {
+		if documents[sourceIndex].id == selectedID {
 			return cursor
 		}
 	}
-	if len(matches) == 0 {
-		return 0
-	}
-	return 0
+	return fallback
 }

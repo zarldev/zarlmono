@@ -41,6 +41,7 @@ type introPane struct {
 	searching     bool
 	searchQuery   []rune
 	matches       []int
+	documents     []searchDocument // normalized search text, in sessions order
 	renameID      string
 	renameInput   composer
 	blockedID     string // session whose workspace guidance was requested
@@ -68,7 +69,7 @@ func newIntroPane(wsRoot string, sessions []sessionSummary, provider, model stri
 
 func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	if p.setupRequired && p.setupBlocked {
-		if msg.String() == "enter" {
+		if msg.String() == "enter" && p.renameID == "" {
 			p.err = "configure a usable provider before starting; v inspects saved history"
 			return nil
 		}
@@ -527,20 +528,33 @@ func (p *introPane) sessionLines(width int) []string {
 	metadataWidth := width - markerWidth - labelWidth - 2
 	for displayIndex := start; displayIndex < end; displayIndex++ {
 		s := p.sessions[p.matches[displayIndex]]
-		label := introSessionDisplayLabel(s)
-		if p.renameID != "" && s.ID == p.renameID {
-			label = string(p.renameInput.value[:p.renameInput.cursor]) + "▏" + string(p.renameInput.value[p.renameInput.cursor:])
-		}
+		prefix := ""
 		if s.Pinned {
-			label = "★ " + label
+			prefix = "★ "
 		}
-		row := ansi.Truncate(label, labelWidth, "…")
+		row := ansi.Truncate(prefix+introSessionDisplayLabel(s), labelWidth, "…")
+		if p.renameID != "" && s.ID == p.renameID {
+			row = renameWindow(p.renameInput, prefix, labelWidth)
+		}
 		if metadata := introSessionMetadata(s, metadataWidth); metadata != "" {
 			row = padStyled(row, labelWidth) + "  " + metadata
 		}
 		out = append(out, listRow(style, row, "", min(width, ansi.StringWidth(row)+markerWidth), displayIndex == p.cursor))
 	}
 	return out
+}
+
+// renameWindow reserves a cell for the caret before clipping either side.
+func renameWindow(input composer, prefix string, width int) string {
+	if width <= 1 {
+		return "▏"
+	}
+	left := prefix + string(input.value[:input.cursor])
+	if cells := ansi.StringWidth(left); cells >= width {
+		left = "…" + ansi.Cut(left, cells-(width-2), cells)
+	}
+	right := ansi.Truncate(string(input.value[input.cursor:]), width-1-ansi.StringWidth(left), "")
+	return left + "▏" + right
 }
 
 func introSessionMetadata(session sessionSummary, width int) string {
@@ -659,20 +673,22 @@ func (p *introPane) selectMatch(index int) {
 }
 
 func (p *introPane) refreshMatches(query string) {
-	selectedID := ""
-	if selected, ok := p.selectedSession(); ok {
-		selectedID = selected.ID
-	}
-	p.refreshMatchesPreserving(query, selectedID)
+	selected, _ := p.selectedSession()
+	p.filterSessions(query, selected.ID, 0)
 }
 
-func (p *introPane) refreshMatchesPreserving(query, selectedID string) {
-	documents := make([]searchDocument, len(p.sessions))
-	for index, session := range p.sessions {
-		documents[index] = searchDocument{ID: session.ID, Fields: []string{session.Label, session.AgentName, session.Model, session.ID, session.Workspace}}
+// Rebuild only when rows or their order change, not on every keystroke.
+func (p *introPane) rebuildSessionSearch(selectedID string, fallback int) {
+	p.documents = make([]searchDocument, len(p.sessions))
+	for i, s := range p.sessions {
+		p.documents[i] = newSearchDocument(s.ID, s.Label, s.AgentName, s.Model, s.ID, s.Workspace)
 	}
-	p.matches = searchDocuments(documents, query)
-	p.selectMatch(preserveSearchSelection(documents, p.matches, selectedID))
+	p.filterSessions(string(p.searchQuery), selectedID, fallback)
+}
+
+func (p *introPane) filterSessions(query, selectedID string, fallback int) {
+	p.matches = searchDocuments(p.documents, query)
+	p.selectMatch(preserveSearchSelection(p.documents, p.matches, selectedID, fallback))
 }
 
 func (p *introPane) sortSessions() {
@@ -690,7 +706,7 @@ func (p *introPane) sortSessions() {
 		}
 		return left.SavedAt.After(right.SavedAt)
 	})
-	p.refreshMatchesPreserving(string(p.searchQuery), selectedID)
+	p.rebuildSessionSearch(selectedID, 0)
 }
 
 func (p *introPane) insertSearch(text string) {
@@ -715,9 +731,6 @@ func (p *introPane) footer() string {
 	if p.focus == introFocusSessions {
 		enterBlocked := p.setupRequired && p.setupBlocked
 		if p.renameID != "" {
-			if enterBlocked {
-				return key("esc") + mut(" cancel    ") + key("tab") + mut(" cancel to prompt")
-			}
 			return key("enter") + mut(" save name    ") + key("esc") + mut(" cancel    ") + key("tab") + mut(" cancel to prompt")
 		}
 		hint := func(k, action string) string { return key(k) + mut(" "+action) }

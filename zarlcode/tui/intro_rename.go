@@ -112,25 +112,28 @@ func (m *UI) applyIntroSessionRenamed(msg introSessionRenamedMsg) {
 		}
 	}
 	m.intro.err = ""
-	m.intro.refreshMatches(string(m.intro.searchQuery))
+	selected, _ := m.intro.selectedSession()
+	m.intro.rebuildSessionSearch(selected.ID, 0)
 }
 
 func (m *UI) applyIntroSessionDeleted(msg introSessionDeletedMsg) {
 	if m.intro == nil {
 		return
 	}
+	selected, _ := m.intro.selectedSession()
+	fallback := m.intro.cursor
 	for index := range m.intro.sessions {
 		if m.intro.sessions[index].ID != msg.ID {
 			continue
 		}
 		m.intro.sessions = append(m.intro.sessions[:index], m.intro.sessions[index+1:]...)
-		if len(m.intro.sessions) == 0 {
-			m.intro.focusPrompt()
-		}
 		break
 	}
 	m.intro.err = ""
-	m.intro.refreshMatches(string(m.intro.searchQuery))
+	m.intro.rebuildSessionSearch(selected.ID, fallback)
+	if len(m.intro.sessions) == 0 {
+		m.intro.focusPrompt()
+	}
 }
 
 func (m *UI) applyIntroSessionPinned(msg introSessionPinnedMsg) {

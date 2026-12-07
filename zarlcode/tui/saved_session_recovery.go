@@ -233,13 +233,9 @@ func (m *UI) confirmSavedRecovery(selection savedRecoverySelection) tea.Cmd {
 	}
 	m.intro.sessions = sessions
 	m.intro.focus = introFocusSessions
-	m.intro.refreshMatches("")
-	for i, index := range m.intro.matches {
-		if m.intro.sessions[index].ID == id {
-			m.intro.selectMatch(i)
-			break
-		}
-	}
+	m.intro.searching = false
+	m.intro.searchQuery = nil
+	m.intro.rebuildSessionSearch(id, 0)
 	return nil
 }
 
