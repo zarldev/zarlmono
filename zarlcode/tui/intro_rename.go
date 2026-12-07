@@ -101,15 +101,12 @@ func (m *UI) refreshDeleteConflict() {
 
 func (m *UI) deleteIntroSession(confirmed actionDeleteSession) tea.Cmd {
 	ctx := m.appContext()
-	settings := m.settings
+	store := m.settings.Store
 	return func() tea.Msg {
-		if err := settings.Store.DeleteSessionVersioned(ctx, confirmed.id, confirmed.version); err != nil {
+		if err := store.DeleteSessionAndClearActiveVersioned(ctx, confirmed.id, confirmed.version); err != nil {
 			if errors.Is(err, db.ErrCheckpointConflict) {
 				return introDeleteConflictMsg{}
 			}
-			return introSessionDeleteFailedMsg{Error: err.Error()}
-		}
-		if err := clearActiveSession(ctx, settings, confirmed.id); err != nil {
 			return introSessionDeleteFailedMsg{Error: err.Error()}
 		}
 		return introSessionDeletedMsg{ID: confirmed.id}

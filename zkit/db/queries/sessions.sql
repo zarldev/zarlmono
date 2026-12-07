@@ -83,6 +83,11 @@ WHERE id = ?;
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = ?;
 
+-- name: ClearMatchingSessionSelection :exec
+DELETE FROM settings
+WHERE key = sqlc.arg(setting_key) AND value = sqlc.arg(session_id)
+  AND workspace = (SELECT workspace FROM sessions WHERE id = sqlc.arg(session_id) AND workspace <> '');
+
 -- name: DeleteEmptySession :exec
 -- Empty == default context/pending. Used to clean up a draft-only session
 -- whose composer content was cleared before any canonical turn was persisted.

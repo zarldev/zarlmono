@@ -10,6 +10,22 @@ import (
 	"database/sql"
 )
 
+const clearMatchingSessionSelection = `-- name: ClearMatchingSessionSelection :exec
+DELETE FROM settings
+WHERE key = ?1 AND value = ?2
+  AND workspace = (SELECT workspace FROM sessions WHERE id = ?2 AND workspace <> '')
+`
+
+type ClearMatchingSessionSelectionParams struct {
+	SettingKey string
+	SessionID  string
+}
+
+func (q *Queries) ClearMatchingSessionSelection(ctx context.Context, arg ClearMatchingSessionSelectionParams) error {
+	_, err := q.db.ExecContext(ctx, clearMatchingSessionSelection, arg.SettingKey, arg.SessionID)
+	return err
+}
+
 const clearSessionDraft = `-- name: ClearSessionDraft :exec
 UPDATE sessions SET pending_json = '[]' WHERE id = ?
 `
