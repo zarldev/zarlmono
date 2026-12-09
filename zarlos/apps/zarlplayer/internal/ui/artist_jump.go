@@ -93,6 +93,7 @@ func (m *model) openArtist(a music.Artist) tea.Cmd {
 		m.status = "no verified credited artist for this track"
 		return nil
 	}
+	m.cancelSearchNavigation()
 	if m.page == pageArtist && m.artistID == a.URI {
 		m.overlay = ""
 		return nil

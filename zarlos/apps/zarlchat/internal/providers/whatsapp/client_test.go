@@ -40,6 +40,9 @@ func TestRefusesInsecureProfileWithoutNetwork(t *testing.T) {
 	if err := c.Connect(t.Context()); err == nil {
 		t.Fatal("accepted public profile")
 	}
+	if c.Snapshot().Busy {
+		t.Fatal("failed connection retained busy state")
+	}
 	if _, err := os.Stat(filepath.Join(dir, "session.db")); !os.IsNotExist(err) {
 		t.Fatal("session created")
 	}

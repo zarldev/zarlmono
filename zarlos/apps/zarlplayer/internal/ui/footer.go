@@ -83,18 +83,22 @@ func (m *model) requestStatusDetails(now time.Time) string {
 	return text
 }
 
-// enqueueStatus uses the dispatched track, not the current selection (which may
+// queueStatus uses the dispatched track, not the current selection (which may
 // have moved by the time the action completes). The bottom bar clips long text.
-func enqueueStatus(track music.Track) string {
-	title := strings.TrimSpace(tableText(track.Title))
-	artist := strings.TrimSpace(tableText(track.Artist))
+func queueStatus(action music.Action) string {
+	status := "enqueued"
+	if action.Kind == playNextAction {
+		status = "queued next"
+	}
+	title := strings.TrimSpace(tableText(action.Track.Title))
+	artist := strings.TrimSpace(tableText(action.Track.Artist))
 	if title == "" {
-		return "enqueued"
+		return status
 	}
 	if artist == "" {
-		return "enqueued: " + title
+		return status + ": " + title
 	}
-	return "enqueued: " + artist + " — " + title
+	return status + ": " + artist + " — " + title
 }
 
 func (m *model) footerStatus(now time.Time) (string, theme.Color) {

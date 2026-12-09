@@ -11,6 +11,7 @@ import (
 
 func TestCatalogCachedRefreshProblemKeepsHitsAndPausesPaging(t *testing.T) {
 	s := &retrievalUIService{}
+	catalogLocalMiss(s)
 	s.set(music.COLLECTION, music.CatalogSearchID, music.Result{
 		Value: music.CatalogPage{Artists: []music.CatalogItem{{Ref: music.Ref{ID: "artist-one"}, Name: "Cached Singer"}}, NextOffset: 10},
 		State: music.ReadState{State: music.Stale, RefreshProblem: &music.Problem{HTTPStatus: 429, Status: "secret raw response body", Operation: "secret operation"}},
@@ -40,6 +41,7 @@ func TestCatalogFirstMissAuthorizationAndRawErrorAreSafe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &retrievalUIService{}
+			catalogLocalMiss(s)
 			s.set(music.COLLECTION, music.CatalogSearchID, music.Result{})
 			s.mu.Lock()
 			s.snapshots[music.COLLECTION][music.CatalogSearchID] = retrievalSnapshot{err: tc.err}
@@ -61,6 +63,9 @@ type duplicateCatalogService struct {
 }
 
 func (s *duplicateCatalogService) Get(ctx context.Context, kind music.Kind, id string, q music.Query) (music.Result, error) {
+	if kind == music.COLLECTION && id == "search" {
+		return music.Result{Value: music.CollectionDetails{}, State: music.ReadState{State: music.Ready, Parts: music.Metadata}}, nil
+	}
 	if kind != music.COLLECTION || id != music.CatalogSearchID {
 		return s.retrievalUIService.Get(ctx, kind, id, q)
 	}

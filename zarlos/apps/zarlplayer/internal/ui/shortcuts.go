@@ -52,11 +52,14 @@ func (m *model) handleViewKey(key string) (tea.Cmd, bool) {
 	origin := m.overlay
 	switch key {
 	case "l":
+		m.cancelSearchNavigation()
 		m.openLibrary()
 		m.overlay, m.interactionReturnOverlay = "", ""
 	case "c":
+		m.cancelSearchNavigation()
 		m.jumpToPlaying()
 	case "q":
+		m.cancelSearchNavigation()
 		m.openQueue()
 	case "f":
 		if origin == artworkOverlayName {
@@ -71,17 +74,8 @@ func (m *model) handleViewKey(key string) (tea.Cmd, bool) {
 		m.openMenu(origin)
 	case "d":
 		return m.toggleLogs(), true
-	case "/":
-		m.openCatalogSearch(origin)
-	case "s":
-		m.interactionReturnOverlay = origin
-		m.overlay = searchName
-		m.resetInteractionScroll()
-		m.searchHome = m.page == libraryPageName
-		m.input = ""
-		if m.searchHome {
-			m.input = m.homeQuery
-		}
+	case "s", "/":
+		m.openSearch(origin)
 	default:
 		return nil, false
 	}
@@ -127,4 +121,18 @@ func (m *model) openLibrary() {
 	m.page = libraryPageName
 	m.albumPane = albumPaneState{}
 	m.selected = 0
+}
+
+// queueTrack changes only upcoming additions, never the currently playing track.
+func (m *model) queueTrack(next bool) tea.Cmd {
+	kind, prompt := "enqueue", "select a track to enqueue"
+	if next {
+		kind, prompt = playNextAction, "select a track to queue next"
+	}
+	track, ok := m.currentTrack()
+	if !ok {
+		m.status = prompt
+		return nil
+	}
+	return m.action(music.Action{Kind: kind, Track: track})
 }

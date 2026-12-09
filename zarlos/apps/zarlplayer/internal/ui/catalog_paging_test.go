@@ -19,6 +19,9 @@ type catalogPagingService struct {
 }
 
 func (s *catalogPagingService) Get(ctx context.Context, kind music.Kind, id string, q music.Query) (music.Result, error) {
+	if kind == music.COLLECTION && id == "search" {
+		return music.Result{Value: music.CollectionDetails{}, State: music.ReadState{State: music.Ready, Parts: music.Metadata}}, nil
+	}
 	if kind != music.COLLECTION || id != music.CatalogSearchID {
 		return s.retrievalUIService.Get(ctx, kind, id, q)
 	}
@@ -82,8 +85,14 @@ func TestCatalogSearchStaleBackAndAccount(t *testing.T) {
 	if pending == nil {
 		t.Fatal("missing search command")
 	}
+	// Preserve coverage of cancellation of the provider command itself, now
+	// scheduled only after the local cache has honestly reported no matches.
+	provider := d.send(pending())
+	if provider == nil {
+		t.Fatal("missing catalog fallback command")
+	}
 	d.key("backspace")
-	d.send(pending())
+	d.send(provider())
 	if len(s.requests(music.COLLECTION, music.CatalogSearchID)) != 0 {
 		t.Fatal("canceled search issued a request")
 	}

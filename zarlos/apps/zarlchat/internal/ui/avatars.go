@@ -43,6 +43,11 @@ func (m *Model) senderIdentity(msg chat.Message) string {
 func (m *Model) sidebarWindow(height int) (int, int) {
 	count := max(1, (height-2)/3)
 	start := max(0, m.selected-count+1)
+	if m.sidebarScrolled {
+		capacity := max(1, (height-1)/3)
+		m.sidebarStart = max(0, min(m.sidebarStart, max(0, len(m.chats)-capacity)))
+		start = m.sidebarStart
+	}
 	end := start
 	for end < len(m.chats) && (end-start)*3+3 < height {
 		end++

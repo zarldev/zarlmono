@@ -20,6 +20,7 @@ func (s *catalogPlayService) PlayEntity(_ context.Context, kind music.Kind, uri 
 }
 func TestCatalogSearchTrackPlaybackContext(t *testing.T) {
 	s := &catalogPlayService{}
+	catalogLocalMiss(&s.retrievalUIService)
 	s.set(music.COLLECTION, music.CatalogSearchID, music.Result{Value: music.CatalogPage{
 		Tracks: []music.Track{{URI: "spotify:track:first", Title: "First hit"}, {URI: "spotify:track:second", Title: "Second hit"}}, Complete: true, NextOffset: -1,
 	}})

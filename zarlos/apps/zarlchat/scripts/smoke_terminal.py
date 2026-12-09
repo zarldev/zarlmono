@@ -26,7 +26,7 @@ def cleaned(data):
     return re.sub(rb"\s+", b"", data).lower()
 
 
-def run(native, demo=True):
+def run(native, demo=True, photo_cell=None):
     master, slave = pty.openpty()
     child = None
     output, phase = bytearray(), bytearray()
@@ -75,10 +75,36 @@ def run(native, demo=True):
             wait(b"conversations")
             if demo:
                 wait(b"alex")
+                wait("👍2".encode())
+                wait(b"conversations[active]")
                 settle(0.8)  # finish local full-photo and avatar preparation
                 if native:
                     assert b"a=t" in output and b"a=p,i=" in output, "inline native media missing"
                     assert len(set(re.findall(rb"a=t[^;]*,i=(\d+)", bytes(output)))) >= 4, "chat/sender avatars not uploaded"
+                for mode in (1002, 1006):
+                    pattern = rb"\x1b\[\?(?:\d+;)*" + str(mode).encode() + rb"(?:;\d+)*h"
+                    assert re.search(pattern, bytes(output)), f"mouse reporting mode {mode} missing"
+                # SGR wheel-up over history while keyboard focus remains on chats.
+                send(b"\x1b[<64;80;15M" * 12)
+                wait(b"foundtheperfectspot")
+                send(b"\x1b[<0;80;14M\x1b[<0;80;14m")  # click history text, no media activation
+                wait(b"messages[active]")
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 110, 1100, 320))
+                os.kill(child.pid, signal.SIGWINCH)
+                settle()
+                # Only two conversation cards fit; hover-scroll reveals the third,
+                # without selecting it or moving focus away from history.
+                send(b"\x1b[<65;2;4M" * 8)
+                wait(b"weekendplans")
+                send(b"\x1b[<0;8;7M\x1b[<0;8;7m")  # click the scrolled Weekend conversation
+                wait(b"seeyousaturday")
+                send(b"\x1b[<64;2;4M" * 8)
+                settle()
+                send(b"\x1b[<0;8;4M\x1b[<0;8;4m")  # click Alex; keyboard focus is now chats
+                wait(b"bringyourcamera")
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 1100, 640))
+                os.kill(child.pid, signal.SIGWINCH)
+                settle()
                 send(b"\tkk")  # timeline, select the photo
                 settle()
                 send(b"\r")  # Enter on photo opens composer, never media
@@ -86,7 +112,21 @@ def run(native, demo=True):
                 assert b"640" not in cleaned(bytes(phase)), "Enter opened photo"
                 send(b"\x1b")  # Escape returns to history
                 settle()
-                send(b"i")  # explicit photo action
+                if native:
+                    placements = re.findall(
+                        rb"\x1b7\x1b\[(\d+);(\d+)H\x1b_Ga=p,i=\d+,p=1,x=\d+,y=\d+,w=\d+,h=\d+,c=(\d+),r=(\d+),",
+                        bytes(output),
+                    )
+                    photos = [p for p in placements if int(p[2]) > 4]
+                    assert photos, "inline photo placement missing"
+                    row, col, _, _ = photos[-1]
+                    photo_cell = (col, row)
+                # Both modes have identical layout and inputs. Reuse the native
+                # placement in fallback mode, sending exactly one click: probing
+                # multiple rows would now open and immediately close the viewer.
+                assert photo_cell is not None, "inline photo coordinates missing"
+                col, row = photo_cell
+                send(b"\x1b[<0;" + col + b";" + row + b"M\x1b[<0;" + col + b";" + row + b"m")
                 if native:
                     wait(b"a=p,i=", raw=True)
                     assert b"d=A" not in output, "global image deletion"
@@ -105,8 +145,10 @@ def run(native, demo=True):
                     wait(b"a=t,", raw=True)
                 else:
                     settle()
-                send(b"\x1b")
+                send(b"\x1b[<0;60;4M\x1b[<0;60;4m")  # close fullscreen, no click-through
+                wait(b"thesamephoto,sharedagain")
                 settle()
+                assert b"640" not in cleaned(bytes(phase)), "close click reopened viewer"
                 if native:
                     send(b"?")
                     settle()
@@ -140,9 +182,10 @@ def run(native, demo=True):
                     child.wait()
             os.close(master)
             os.close(slave)
+    return photo_cell
 
 
-run(True)
-run(False)
+photo_cell = run(True)
+run(False, photo_cell=photo_cell)
 run(False, demo=False)
-print("PASS: native images, fallback, resize, compose, disconnected consent and clean exit")
+print("PASS: clicks, reactions, pane focus, hover wheel, native images, fallback, resize, compose, disconnected consent and clean exit")

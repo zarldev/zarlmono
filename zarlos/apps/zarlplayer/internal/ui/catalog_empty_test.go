@@ -8,6 +8,7 @@ import (
 
 func TestCatalogSearchEmptyAndRequestError(t *testing.T) {
 	s := &retrievalUIService{}
+	catalogLocalMiss(s)
 	s.set(music.COLLECTION, music.CatalogSearchID, music.Result{Value: music.CatalogPage{Complete: true, NextOffset: -1}})
 	d := publicSession(t, s)
 	submitCatalog(d)
@@ -24,13 +25,13 @@ func TestCatalogSearchFromArtworkAndMenu(t *testing.T) {
 	d, s := catalogFixture(t)
 	d.key("f")
 	d.key("/")
-	d.has("search Spotify catalog")
+	d.has("search · local first")
 	d.key("esc")
 	d.has("░░░")
 	d.key("m")
 	d.key("end")
 	d.key("enter")
-	d.has("search Spotify catalog")
+	d.has("search · local first")
 	d.key("u")
 	d.key("enter")
 	if len(s.requests(music.COLLECTION, music.CatalogSearchID)) != 1 {

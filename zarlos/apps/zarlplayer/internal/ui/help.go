@@ -12,14 +12,16 @@ func shortcutReference() []shortcutSection {
 		{"navigation", []string{
 			"Up/Down or j/k move · Enter open or play · Backspace previous page",
 			"Tab / Shift-Tab change pane · left/right change Library or Artist focus",
+			"Wheel over a list scrolls that pane · selection/focus/playback stay unchanged",
+			"Click row select/focus · click selected row again open/play · heading click focus only",
 			"Esc/Delete: Artist song focus first, then previous page · Library: Esc clears filter",
 			"Ctrl-Q quit · Ctrl-C quit (from any view or input)",
 			"ctrl-t theme picker · up/down preview · tab scope · enter save · r inherit · esc cancel",
 		}},
 		{"connection", []string{"bottom-right: ● connected · ○ offline · ◇ demo (offline/no audio)"}},
-		{"views · browsing and artwork", []string{
-			"l Library · c current context · q Queue · / catalog search · s saved search",
-			"f artwork · m settings/actions · d diagnostics · h Help",
+			"l Library · c current context · q Queue · s search saved music and Spotify catalog",
+			"Search checks saved music first, then Spotify; / and m → Search use the same workflow",
+			"f artwork · m settings/actions · d diagnostics · h Help · Super+Alt+M launch zarlamp",
 			"Backspace closes panels/artwork; Help/settings return to artwork",
 		}},
 		{"playback · browsing and artwork", []string{
@@ -29,6 +31,7 @@ func shortcutReference() []shortcutSection {
 		}},
 		{"selection · browsing only", []string{
 			"a selected item's artist · e enqueue selected track",
+			"Ctrl-E queue selected track next, without interrupting current playback",
 			"Catalog Search: Tab/Shift-Tab change column · Enter opens artist/album or plays track",
 			"t sort artists/albums: a–z · z–a · original order",
 			"v hide/show browsing preview",
@@ -48,7 +51,7 @@ func shortcutReference() []shortcutSection {
 		}},
 		{"panels and diagnostics", []string{
 			"Inputs: Enter submit · Esc cancel · Backspace edit; all letters stay text",
-			"Help/errors: Enter/Esc/Backspace close · j/k or arrows scroll · PgUp/PgDown page",
+			"Help/errors: Enter/Esc/Backspace close · j/k or arrows scroll · PgUp/PgDown page · wheel over body",
 			"Artist choices: j/k or arrows choose · Enter open · Esc cancel",
 			"Diagnostics: d/Esc/Backspace return · j/k scroll · PgUp/PgDown page · Home top · End follow",
 			"q is Queue, never quit; uppercase and function-key shortcuts are retired",

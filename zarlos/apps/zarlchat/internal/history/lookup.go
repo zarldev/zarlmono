@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-
-	"github.com/zarldev/zarlmono/zarlos/apps/zarlchat/internal/chat"
 )
 
 // Get retrieves one retained attachment/message by account-qualified identity,
@@ -23,7 +21,13 @@ func (s *Store) Get(ctx context.Context, account, chatID, id string) (Entry, err
 	if len(doc.Thumbnail) <= 64<<10 {
 		doc.Message.Thumbnail = string(doc.Thumbnail)
 	}
-	message := clean(chat.Message(doc.Message))
+	message := clean(decodeMessage(doc.Message))
+	if !message.Redacted() {
+		message.Reactions, err = s.Reactions(ctx, account, chatID, id)
+		if err != nil {
+			return Entry{}, err
+		}
+	}
 	if !message.Image && !message.Video {
 		attachment = nil
 	}
@@ -39,6 +43,9 @@ func (s *Store) Delete(ctx context.Context, account, chatID, id string) error {
 	return withTransaction(ctx, s.db, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM zarlchat_messages WHERE account=? AND chat_id=? AND id=?`, account, chatID, id)
 		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM zarlchat_reactions WHERE account=? AND chat_id=? AND message_id=?`, account, chatID, id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO zarlchat_revoked(account,chat_id,id) VALUES(?,?,?)`, account, chatID, id)

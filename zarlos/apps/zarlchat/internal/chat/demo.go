@@ -52,6 +52,7 @@ func NewDemo() *Demo {
 	}
 	b.Put(Message{ID: "8", ChatID: alexID, Sender: alex, Text: "The same photo, shared again", Image: true, Kind: "image", Thumbnail: thumb, At: now.Add(-3*time.Minute + time.Second)}, alex, false, false)
 	b.Put(Message{ID: "7", ChatID: "demo:family", Sender: "Mum", Text: "Sunday by the water", Video: true, Kind: "video", Duration: 12, Thumbnail: thumb, At: now.Add(-time.Hour + time.Minute)}, "Family", true, false)
+	b.React(alexID, "4", []Reaction{{SenderID: "demo:alex", Text: "👍", At: now.Add(time.Second)}, {SenderID: "demo:you", Text: "👍", At: now.Add(2 * time.Second)}})
 	return &Demo{b, img}
 }
 

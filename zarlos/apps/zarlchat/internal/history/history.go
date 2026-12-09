@@ -45,7 +45,10 @@ func New(db *sql.DB) *Store { return &Store{db: db} }
 // Prepare creates the history table without changing existing session tables.
 func (s *Store) Prepare(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS zarlchat_messages(account TEXT NOT NULL, chat_id TEXT NOT NULL, id TEXT NOT NULL, timestamp INTEGER NOT NULL, body BLOB NOT NULL, attachment BLOB, PRIMARY KEY(account,chat_id,id)); CREATE INDEX IF NOT EXISTS zarlchat_messages_recent ON zarlchat_messages(account,chat_id,timestamp); CREATE TABLE IF NOT EXISTS zarlchat_revoked(account TEXT NOT NULL,chat_id TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(account,chat_id,id))`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.prepareReactions(ctx)
 }
 
 type document struct {
@@ -75,7 +78,8 @@ func clean(m chat.Message) chat.Message {
 	if len(m.Thumbnail) > 64<<10 {
 		m.Thumbnail = ""
 	}
-	if m.Kind == "private" || m.Kind == "removed" {
+	if m.Redacted() {
+		m.Reactions = nil
 		m.Thumbnail = ""
 		m.Image = false
 		m.Video = false
@@ -116,7 +120,7 @@ func (s *Store) PutBatch(ctx context.Context, account string, entries []Entry) e
 			}
 			thumbnail := []byte(m.Thumbnail)
 			m.Thumbnail = ""
-			data, err := json.Marshal(document{storedMessage(m), thumbnail})
+			data, err := json.Marshal(document{encodeMessage(m), thumbnail})
 			if err != nil {
 				return err
 			}
@@ -127,6 +131,15 @@ func (s *Store) PutBatch(ctx context.Context, account string, entries []Entry) e
 			_, err = tx.ExecContext(ctx, `INSERT INTO zarlchat_messages(account,chat_id,id,timestamp,body,attachment) VALUES(?,?,?,?,?,?) ON CONFLICT(account,chat_id,id) DO UPDATE SET timestamp=excluded.timestamp,body=excluded.body,attachment=CASE WHEN ? THEN COALESCE(excluded.attachment,zarlchat_messages.attachment) ELSE NULL END`, account, m.ChatID, m.ID, m.At.UnixMilli(), data, attachment, m.Image || m.Video)
 			if err != nil {
 				return err
+			}
+			if m.Redacted() {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM zarlchat_reactions WHERE account=? AND chat_id=? AND message_id=?`, account, m.ChatID, m.ID); err != nil {
+					return err
+				}
+			} else if len(m.Reactions) > 0 {
+				if err := writeReactions(ctx, tx, account, m.ChatID, m.ID, chat.MergeReactions(nil, m.Reactions)); err != nil {
+					return err
+				}
 			}
 			chats[m.ChatID] = true
 		}
@@ -140,7 +153,7 @@ func (s *Store) PutBatch(ctx context.Context, account string, entries []Entry) e
 		if err != nil {
 			return err
 		}
-		return nil
+		return pruneReactions(ctx, tx, account)
 	})
 }
 
@@ -169,7 +182,7 @@ func (s *Store) Load(ctx context.Context, account, chatID string) ([]Entry, erro
 		if len(doc.Thumbnail) <= 64<<10 {
 			doc.Message.Thumbnail = string(doc.Thumbnail)
 		}
-		m := clean(chat.Message(doc.Message))
+		m := clean(decodeMessage(doc.Message))
 		if !m.Image && !m.Video {
 			attachment = nil
 		}
@@ -178,5 +191,20 @@ func (s *Store) Load(ctx context.Context, account, chatID string) ([]Entry, erro
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	groups, err := s.reactionGroups(ctx, account, chatID, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if !out[i].Message.Redacted() {
+			out[i].Message.Reactions = groups[out[i].Message.ID]
+		}
+	}
+	return out, nil
 }

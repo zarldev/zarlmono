@@ -15,5 +15,8 @@ func (c *Client) Snapshot() chat.State {
 		state.Busy = false
 		state.Status = "Disconnected · c to reconnect"
 	}
+	if c.recovery.Snapshot().Pending && !state.Connected && !state.Busy {
+		state.Status = "Offline · reconnecting automatically"
+	}
 	return state
 }

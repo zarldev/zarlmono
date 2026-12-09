@@ -53,6 +53,8 @@ type Model struct {
 	chats                         []chat.Conversation
 	current                       string
 	selected                      int
+	sidebarStart                  int
+	sidebarScrolled               bool
 	focus                         string
 	filter                        string
 	drafts                        map[string]editor
@@ -62,7 +64,11 @@ type Model struct {
 	messages                      []chat.Message
 	selectedMessage               int
 	messageID                     string
-	timelineStart                 int // first visible row while browsing history
+	timelineStart                 int  // first visible row while browsing history
+	timelineScrolled              bool // wheel browsing is independent of keyboard selection
+	timelineFollowTail            bool // wheel browsing reached the newest rows
+	timelineAnchor                string
+	timelineAnchorRow             int
 	picture                       image.Image
 	picturePNG                    string
 	pictureID                     uint32
@@ -71,6 +77,11 @@ type Model struct {
 	imageOpen, fullscreen         bool
 	imageGeneration               uint64
 	cancelImage, cancelConnection context.CancelFunc
+	cancelRetry                   context.CancelFunc
+	retryGeneration               uint64
+	cancelHistory                 context.CancelFunc
+	historyGeneration             uint64
+	historyRequested              map[string]bool
 	output                        *imageOutput
 	qrCode                        string
 	qrRows                        []string
@@ -138,7 +149,7 @@ func New(ctx context.Context, backend chat.Backend, options Options) *Model {
 	if plain {
 		p = theme.Theme{Name: p.Name}
 	}
-	m := &Model{ctx: ctx, backend: backend, options: options, appearance: options.Appearance, appearanceScope: scope, palette: p, style: chrome.Style{Theme: p, ASCII: options.ASCII, Plain: plain}, width: 100, height: 30, focus: focusChats, drafts: make(map[string]editor), previews: make(map[string]preview), avatars: make(map[string]avatarEntry), player: media.New(ctx, "mpv")}
+	m := &Model{ctx: ctx, backend: backend, options: options, appearance: options.Appearance, appearanceScope: scope, palette: p, style: chrome.Style{Theme: p, ASCII: options.ASCII, Plain: plain}, width: 100, height: 30, focus: focusChats, drafts: make(map[string]editor), previews: make(map[string]preview), avatars: make(map[string]avatarEntry), historyRequested: make(map[string]bool), player: media.New(ctx, "mpv")}
 	if diagnostic != nil {
 		m.status, m.statusError = "appearance: "+diagnostic.Error(), true
 	}
@@ -199,6 +210,11 @@ func (m *Model) refresh() {
 			delete(m.drafts, id)
 		}
 	}
+	for id := range m.historyRequested {
+		if !known[id] {
+			delete(m.historyRequested, id)
+		}
+	}
 	m.chats = nil
 	for _, c := range m.state.Chats {
 		if strings.Contains(strings.ToLower(c.Name+" "+c.Preview), strings.ToLower(m.filter)) {
@@ -218,6 +234,7 @@ func (m *Model) refresh() {
 		if len(m.chats) > 0 {
 			m.selectChat(m.selected)
 		} else {
+			m.stopHistoryRefresh()
 			m.current = ""
 			m.messages = nil
 		}
@@ -234,7 +251,9 @@ func (m *Model) refresh() {
 		}
 		if !foundMessage {
 			m.messageID = ""
-			m.timelineStart = 0
+			if !m.timelineScrolled {
+				m.timelineStart = 0
+			}
 		}
 	} else {
 		m.selectedMessage = max(0, len(m.messages)-1)
@@ -257,7 +276,7 @@ func (m *Model) refresh() {
 			m.clearImage()
 		}
 	}
-	if (m.focus == focusTimeline || m.focus == focusCompose) && m.overlay == "" && !m.imageOpen && m.messageID == "" && m.current != "" {
+	if (m.focus == focusTimeline || m.focus == focusCompose) && m.overlay == "" && !m.imageOpen && m.messageID == "" && (!m.timelineScrolled || m.timelineFollowTail) && m.current != "" {
 		m.backend.Read(m.current)
 	}
 	if m.state.QR != m.qrCode {
@@ -292,6 +311,7 @@ func (m *Model) selectChat(i int) {
 	}
 	id := m.chats[i].ID
 	if id != m.current {
+		m.stopHistoryRefresh()
 		m.cancelPreviews()
 		m.previews = make(map[string]preview)
 		m.previewOrder = nil
@@ -302,10 +322,13 @@ func (m *Model) selectChat(i int) {
 		m.messages = m.backend.Messages(id)
 		m.selectedMessage = max(0, len(m.messages)-1)
 		m.timelineStart = 0
+		m.timelineScrolled, m.timelineFollowTail = false, false
 	}
 	m.selected = i
+	m.sidebarScrolled = false
 }
 func (m *Model) moveMessage(delta int) {
+	m.timelineScrolled, m.timelineFollowTail = false, false
 	m.clearImage()
 	m.selectedMessage = max(0, min(len(m.messages)-1, m.selectedMessage+delta))
 	if len(m.messages) > 0 {
@@ -372,6 +395,17 @@ func (m *Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "Video playback finished"
 		}
 		return m, nil
+	case historyResult:
+		m.acceptHistory(msg)
+		return m, nil
+	case retryResult:
+		m.acceptRetry(msg)
+		return m, nil
+	case tea.MouseClickMsg:
+		return m, m.mouseClick(msg)
+	case tea.MouseWheelMsg:
+		m.mouseWheel(msg)
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 		m.pictureGeometry = ""
@@ -380,13 +414,18 @@ func (m *Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tickMsg:
+		if m.quitting {
+			return m, nil
+		}
 		m.refresh()
+		retry := m.retryConnection()
+		history := m.refreshHistory(false)
 		m.appearanceTicks++
 		if m.appearanceTicks >= 20 {
 			m.appearanceTicks = 0
-			return m, tea.Batch(tick(), m.appearanceRefresh())
+			return m, tea.Batch(tick(), retry, history, m.appearanceRefresh())
 		}
-		return m, tick()
+		return m, tea.Batch(tick(), retry, history)
 	case appearanceResult:
 		if msg.generation != m.appearanceGeneration || m.picker != nil || m.options.Theme != "" {
 			return m, nil
@@ -442,7 +481,7 @@ func (m *Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.picture, m.picturePNG, m.pictureID = p.img, p.png, p.id
 			m.pictureWidth, m.pictureHeight = p.width, p.height
 			m.pictureFrame = p.frame
-			m.status = "Image · f fullscreen · Esc back"
+			m.status = "Image · click / Esc back · f fullscreen"
 		}
 		return m, nil
 	case tea.PasteMsg:
@@ -460,6 +499,8 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" || key == "ctrl+q" {
 		m.quitting = true
+		m.stopRetry()
+		m.stopHistoryRefresh()
 		if m.cancelConnection != nil {
 			m.cancelConnection()
 		}
@@ -508,6 +549,7 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.filter += chat.Safe(msg.Text)
 			}
 		}
+		m.sidebarScrolled = false
 		m.refresh()
 		return m, nil
 	}
@@ -568,8 +610,11 @@ func (m *Model) navigationKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "?", "h":
 		m.overlay = "help"
+	case "r":
+		return m, m.refreshHistory(true)
 	case "c":
 		if !m.state.Busy && !m.state.Connected {
+			m.pauseReconnect()
 			m.overlay = overlayConnect
 		}
 	case "/":
@@ -593,6 +638,10 @@ func (m *Model) navigationKey(key string) (tea.Model, tea.Cmd) {
 			m.stopVideo()
 			m.status = "Video playback cancelled"
 			return m, nil
+		}
+		if !m.state.Connected {
+			m.pauseReconnect()
+			m.status, m.statusError = "Automatic reconnect paused · c to retry", false
 		}
 		m.focus = focusChats
 	case "j", "down":

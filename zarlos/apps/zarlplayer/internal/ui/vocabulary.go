@@ -6,6 +6,7 @@ const (
 	artistPageName           = "Artist"
 	libraryPageName          = "Library"
 	queuePageName            = "Queue"
+	playNextAction           = "play-next"
 	tracksPageName           = "Tracks"
 	addedLabel               = "added: "
 	artworkOverlayName       = "art"
@@ -28,6 +29,9 @@ const (
 	savedLabel               = "saved: "
 	searchName               = "search"
 	tabKey                   = "tab"
+	shiftTabKey              = "shift+tab"
 	themeOverlayName         = "theme"
 	weeklyPolicyName         = "weekly"
 )
+
+const libraryAuthorizationRequiredMessage = "Saved library access needs authorization · open m → Authorize saved library"

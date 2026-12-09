@@ -13,7 +13,7 @@ import (
 func TestSingleLetterViewsAndRetiredBindings(t *testing.T) {
 	for _, origin := range []string{"", "art"} {
 		for _, tc := range []struct{ key, marker string }{
-			{"l", "playlists"}, {"q", "queue"}, {"h", "help"}, {"s", "saved search"}, {"m", "settings / actions"},
+			{"l", "playlists"}, {"q", "queue"}, {"h", "help"}, {"s", "search · local first"}, {"m", "settings / actions"},
 		} {
 			t.Run(origin+"/"+tc.key, func(t *testing.T) {
 				d := newDriver(t, &driverService{library: []music.Playlist{{ID: "playlist", Name: "Playlist", Tracks: []music.Track{{URI: "one", Title: "First"}}}}}, ui.Options{})
@@ -124,7 +124,7 @@ func TestMenuRendersSelectedEntryWithoutMutatingState(t *testing.T) {
 			t.Fatalf("%v: render mutated menu", size)
 		}
 		d.resize(100, 30)
-		d.has("11/11", "Search Spotify catalog")
+		d.has("11/11", "Search")
 		if !strings.Contains(d.view(), "▸") {
 			t.Fatalf("%v: last menu entry not scrolled into view", size)
 		}

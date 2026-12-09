@@ -60,7 +60,11 @@ func (m *model) refreshArtistAlbums() tea.Cmd {
 	return m.artistAlbumCommand(m.artistViewGen, m.artistID, 0, true, false, false)
 }
 func (m *model) nextArtistPage() tea.Cmd {
-	if m.overlay != "" || m.splash || !m.artistCatalogLoaded || m.artistPageComplete || m.artistNextOffset < 0 || m.artistPagePending || m.artistRefreshPending || m.artistNavCount == m.artistPageNavBaseline || m.selected < len(m.artistDiscography)-3 {
+	return m.nextArtistPageAt(m.selected)
+}
+
+func (m *model) nextArtistPageAt(index int) tea.Cmd {
+	if m.overlay != "" || m.splash || !m.artistCatalogLoaded || m.artistPageComplete || m.artistNextOffset < 0 || m.artistPagePending || m.artistRefreshPending || m.artistNavCount == m.artistPageNavBaseline || index < len(m.artistDiscography)-3 {
 		return nil
 	}
 	m.artistPagePending = true

@@ -35,6 +35,7 @@ func (b *Book) Remove(chatID, id string) {
 			list[i].Video = false
 			list[i].Thumbnail = ""
 			list[i].Kind = "removed"
+			list[i].Reactions = nil
 		}
 	}
 	if c, ok := b.chats[chatID]; ok {

@@ -129,7 +129,7 @@ func TestHeadingAndKeyHintCase(t *testing.T) {
 		want string
 		keys []string
 	}{
-		{"saved search (Enter to query cache)", []string{"s"}},
+		{"search · local first", []string{"s"}},
 		{"open spotify uri", []string{"m", "down", "down", "down", "down", "enter"}},
 		{"connect · vault passphrase", []string{"m", "enter"}},
 		{"help", []string{"h"}},

@@ -11,6 +11,7 @@ require (
 	github.com/devgianlu/go-librespot v0.10.6-0.20261018152319-bd3fa7407eb1
 	github.com/godbus/dbus/v5 v5.2.0
 	github.com/gofrs/flock v0.13.0
+	github.com/jfreymuth/pulse v0.1.3
 	github.com/zarldev/zarlmono/zkit v0.22.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.59.0
@@ -28,7 +29,6 @@ require (
 	github.com/devgianlu/shannon v0.0.0-20230613115856-82ec90b7fa7e // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/jfreymuth/pulse v0.1.3 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
@@ -58,3 +58,6 @@ require (
 )
 
 tool github.com/zarldev/goenums
+
+// Keep the local playback credit fix in repository builds, including GOWORK=off.
+replace github.com/jfreymuth/pulse => ../../../third_party/pulse

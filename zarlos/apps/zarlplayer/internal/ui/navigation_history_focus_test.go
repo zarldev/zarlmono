@@ -55,7 +55,7 @@ func TestPreviousPagePanelsAndEditorIsolation(t *testing.T) {
 	d.key("s")
 	d.key("a")
 	d.key("backspace")
-	d.has("saved search", "▏")
+	d.has("search · local first", "▏")
 	d.key("esc")
 	assertLaterSelected(t, d, f)
 	d.key("q")
@@ -94,12 +94,15 @@ func TestPreviousPageLateSearchDoesNotOverwriteRestoredPage(t *testing.T) {
 	if pending == nil {
 		t.Fatal("no pending search")
 	}
+	// The local read completes before navigation, but its delivery is late.
+	// A command not yet executed would now be canceled without reading storage.
+	late := pending()
 	d.key("q")
 	d.key("backspace")
-	d.send(pending())
+	d.send(late)
 	assertLaterSelected(t, d, f)
 	if len(f.searches) != 1 || f.searches[0] != "x" {
-		t.Fatalf("late provider search not exercised: %v", f.searches)
+		t.Fatalf("late local search not exercised: %v", f.searches)
 	}
 	if strings.Contains(d.view(), "Found") {
 		t.Fatalf("late search replaced restored tracks: %s", d.view())

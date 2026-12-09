@@ -23,7 +23,7 @@ func oneLine(s string) string { return strings.ReplaceAll(s, "\n", " ") }
 // operations. Published graphics are emitted solely by the terminal writer.
 func (m *Model) View() tea.View {
 	w, h := m.width, m.height
-	v := tea.View{AltScreen: true, WindowTitle: "zarlchat · WhatsApp"}
+	v := tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion, WindowTitle: "zarlchat · WhatsApp"}
 	if m.options.Demo {
 		v.WindowTitle = "zarlchat · offline demo"
 	}
@@ -152,6 +152,9 @@ func (m *Model) statusRow() string {
 	return m.style.Status(message, " "+m.connectionIcon(), m.width)
 }
 func (m *Model) paneTitle(title string, width int, focused bool) string {
+	if focused {
+		title += " [active]"
+	}
 	return m.style.PaneTitle(title, width, focused)
 }
 func (m *Model) chatRows(width, height int) []string {
@@ -163,7 +166,7 @@ func (m *Model) chatRows(width, height int) []string {
 	if m.filter != "" {
 		label = "/ " + m.filter
 	}
-	rows[0] = m.paneTitle(label, width, m.focus == focusChats || m.focus == focusSearch)
+	rows[0] = m.paneTitle(label, width, !m.imageOpen && (m.focus == focusChats || m.focus == focusSearch))
 	if len(m.chats) == 0 {
 		return rows
 	}
@@ -182,8 +185,9 @@ func (m *Model) chatRows(width, height int) []string {
 		// Keep resource/identity colors inside the avatar; selection styles only
 		// the surrounding text cells, never the prepared picture or initials tile.
 		selected := i == m.selected
-		rows[row] = m.style.Selection(marker, 2, selected) + avatar[0] + m.style.Selection("  "+m.palette.Fg.On(ansi.Truncate(c.Name, nameWidth, "…"))+unread, max(0, width-6), selected)
-		rows[row+1] = m.style.Selection("  ", 2, selected) + avatar[1] + m.style.Selection("  "+m.palette.Muted.On(ansi.Truncate(oneLine(c.Preview), max(1, width-8), "…")), max(0, width-6), selected)
+		focused := !m.imageOpen && (m.focus == focusChats || m.focus == focusSearch)
+		rows[row] = m.selection(marker, 2, selected, focused) + avatar[0] + m.selection("  "+m.palette.Fg.On(ansi.Truncate(c.Name, nameWidth, "…"))+unread, max(0, width-6), selected, focused)
+		rows[row+1] = m.selection("  ", 2, selected, focused) + avatar[1] + m.selection("  "+m.palette.Muted.On(ansi.Truncate(oneLine(c.Preview), max(1, width-8), "…")), max(0, width-6), selected, focused)
 	}
 	return rows
 }
@@ -197,8 +201,8 @@ func (m *Model) drawOverlay(rows []string) {
 			lines = []string{"Connect WhatsApp", "", "Enlarge to 76 × 18 to read the consent notice.", "Connection is disabled until the notice fits."}
 		}
 	case "help":
-		lines = []string{"zarlchat · keyboard", "", "Tab / Shift-Tab   toggle conversations and history", "j/k or ↑/↓       move chats or messages", "PageUp/PageDown   move eight chats/messages", "Home / End        first/latest message in timeline", "/                 filter conversations locally", "Enter             open composer from chats or history", "Enter in input    send the composed message", "v                 view selected photo or play video", "i / f             open the selected photo (alias for v)", "f in photo        toggle fullscreen", "Esc               close photo / cancel playback / leave input", "c                 connect or link a fresh account", "Alt-Enter         newline in composer", "Ctrl-Q / Ctrl-C   quit and disconnect", "", "Media and avatars use one local-first cache-backed Get flow.", "Linked accounts reconnect on startup; no background daemon.", "Calls, uploads, audio, documents and stickers are not yet supported."}
-		lines = append(lines[:2], append([]string{"Ctrl-T            theme picker · ↑/↓ preview · Tab scope · Enter save · r inherit · Esc cancel", "Connection: ● connected · ○ offline · ◇ demo"}, lines[2:]...)...)
+		lines = []string{"zarlchat · keyboard", "", "Tab / Shift-Tab   toggle conversations and history", "j/k or ↑/↓       move chats or messages", "PageUp/PageDown   move eight chats/messages", "Home / End        first/latest message in timeline", "/                 filter conversations locally", "Enter             open composer from chats or history", "Enter in input    send the composed message", "v                 view selected photo or play video", "i / f             open the selected photo (alias for v)", "f in photo        toggle fullscreen", "Esc               close photo / cancel playback / leave input", "Esc when offline  pause automatic reconnect while browsing", "c                 connect or link a fresh account", "Alt-Enter         newline in composer", "Ctrl-Q / Ctrl-C   quit and disconnect", "", "Media and avatars use one local-first cache-backed Get flow.", "Linked accounts resume on startup and after network loss; no daemon.", "Calls, uploads, audio, documents and stickers are not yet supported."}
+		lines = append(lines[:2], append([]string{"Left click        select chats/messages; inline photos open, videos play", "Click in photo    close viewer and return to history", "r while browsing  retry earlier phone history/reaction refresh (best effort)", "Wheel over pane   scroll history or conversations without changing focus/selection", "Ctrl-T            theme picker · ↑/↓ preview · Tab scope · Enter save · r inherit · Esc cancel", "Connection: ● connected · ○ offline · ◇ demo"}, lines[2:]...)...)
 	case overlayPairing:
 		lines = []string{"Link WhatsApp", "", m.state.Status, "", "Scan with your phone: WhatsApp → Linked devices → Link a device.", "Esc cancels. Do not share screenshots of the pairing QR."}
 	}
@@ -256,6 +260,6 @@ func (m *Model) drawImage(rows []string, x, y, width, height int, sidebar bool) 
 		}
 	}
 	if y+count < min(y+height, m.selectionTop()) {
-		set(y+count, m.palette.Muted.On(fmt.Sprintf(" %d × %d  ·  f fullscreen  ·  Esc back", m.pictureWidth, m.pictureHeight)))
+		set(y+count, m.palette.Muted.On(fmt.Sprintf(" %d × %d  ·  f fullscreen  ·  click / Esc back", m.pictureWidth, m.pictureHeight)))
 	}
 }

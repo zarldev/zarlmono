@@ -87,7 +87,7 @@ func (m *Model) timelineLayout(width, height int) timeline {
 			}
 			heading += c.On("  · " + msg.Status)
 		}
-		t.lines = append(t.lines, m.style.Selection(ansi.Truncate(heading, width, "…"), width, i == m.selectedMessage))
+		t.lines = append(t.lines, m.selection(ansi.Truncate(heading, width, "…"), width, i == m.selectedMessage, m.focus == focusTimeline || m.imageOpen))
 		if msg.Image || msg.Video {
 			rows := min(8, max(2, height-4))
 			t.media = append(t.media, mediaSpan{msg, len(t.lines), rows})
@@ -95,24 +95,29 @@ func (m *Model) timelineLayout(width, height int) timeline {
 				t.lines = append(t.lines, "")
 			}
 			if msg.Video {
-				label := "▶ video"
-				if msg.Duration > 0 {
-					label += " · " + duration(msg.Duration)
-				}
-				t.lines = append(t.lines, m.palette.Subtle.On(indent+label))
+				t.lines = append(t.lines, m.palette.Subtle.On(indent+videoLabel(msg)))
 			}
 		}
 		for _, line := range strings.Split(ansi.Hardwrap(msg.Text, max(1, width-messageIndent-1), true), "\n") {
 			t.lines = append(t.lines, m.palette.Fg.On(indent+line))
+		}
+		if summary := reactionSummary(msg.Reactions); summary != "" {
+			for _, line := range strings.Split(ansi.Hardwrap(summary, max(1, width-messageIndent-1), true), "\n") {
+				t.lines = append(t.lines, m.palette.Subtle.On(indent+line))
+			}
 		}
 		t.lines = append(t.lines, "")
 		if i == m.selectedMessage {
 			selectedEnd = len(t.lines)
 		}
 	}
-	if m.messageID == "" {
+	switch {
+	case m.timelineScrolled && !m.timelineFollowTail:
+		m.timelineStart = max(0, min(m.anchoredTimelineStart(t), max(0, len(t.lines)-height)))
+		m.rememberTimelinePosition(t)
+	case m.timelineScrolled || m.messageID == "":
 		m.timelineStart = max(0, len(t.lines)-height)
-	} else {
+	default:
 		m.timelineStart = min(m.timelineStart, max(0, len(t.lines)-height))
 		if selectedStart < m.timelineStart {
 			m.timelineStart = selectedStart
@@ -128,6 +133,14 @@ func (m *Model) timelineLayout(width, height int) timeline {
 	return t
 }
 func duration(seconds uint32) string { return fmt.Sprintf("%d:%02d", seconds/60, seconds%60) }
+
+func videoLabel(message chat.Message) string {
+	label := "▶ video"
+	if message.Duration > 0 {
+		label += " · " + duration(message.Duration)
+	}
+	return label
+}
 func (m *Model) timelineGeometry() (int, int, int, int, bool) {
 	top := m.contentTop()
 	x := 0

@@ -11,10 +11,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlos/apps/zarlplayer/internal/music"
 )
 
-const (
-	catalogSearchPage    = "Catalog Search"
-	overlayCatalogSearch = "catalog-search"
-)
+const catalogSearchPage = "Catalog Search"
 
 type catalogSearchState struct {
 	query       string
@@ -46,13 +43,6 @@ func (m *model) cancelCatalogSearch() {
 	}
 	m.catalogRequest++
 	m.catalog.pending = false
-}
-
-func (m *model) openCatalogSearch(from string) {
-	m.interactionReturnOverlay = from
-	m.overlay = overlayCatalogSearch
-	m.resetInteractionScroll()
-	m.input = m.catalog.query
 }
 
 func (m *model) catalogCommand(query string, offset int, gen uint64, origin *pageLocation) tea.Cmd {
@@ -95,10 +85,9 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	m.catalog.pending = false
 	m.catalog.pageArmed = false
 	m.busy = false
-	if v.err != nil {
-		m.status = "catalog search unavailable; retry with /"
+		m.status = "Spotify catalog unavailable · press s to try again"
 		if errors.Is(v.err, music.ErrLibraryAuthorizationRequired) {
-			m.status = "saved library authorization required; use m → Authorize saved library"
+			m.status = libraryAuthorizationRequiredMessage
 		}
 		m.catalog.pagingError = v.offset != 0
 		if v.offset == 0 {
@@ -118,11 +107,11 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	if m.catalog.page.NextOffset <= v.offset || m.catalog.page.NextOffset > music.CatalogSearchMaxOffset {
 		m.catalog.page.Complete = true
 	}
-	m.status = fmt.Sprintf("%d artists · %d albums · %d tracks · / search · Tab columns", len(m.catalog.page.Artists), len(m.catalog.page.Albums), len(m.catalog.page.Tracks))
+	m.status = fmt.Sprintf("%d artists · %d albums · %d tracks · s search · Tab columns", len(m.catalog.page.Artists), len(m.catalog.page.Albums), len(m.catalog.page.Tracks))
 	if v.problem != nil {
-		m.status = "cached catalog results · refresh unavailable; use / to retry"
+		m.status = "Showing saved catalog results · press s to refresh"
 		if v.problem.HTTPStatus == 429 {
-			m.status = "cached catalog results · rate limited (429); use / to retry"
+			m.status = "Showing saved catalog results · Spotify is rate-limiting requests"
 		}
 	}
 }
@@ -165,15 +154,24 @@ func appendCatalogUnique(dst, src music.CatalogPage) music.CatalogPage {
 }
 
 func (m *model) nextCatalogPage() tea.Cmd {
+	return m.nextCatalogPageAt(m.catalog.column, m.selected)
+}
+
+func (m *model) nextCatalogPageAt(column, index int) tea.Cmd {
 	c := &m.catalog
-	if m.page != catalogSearchPage || !c.pageArmed || c.pending || c.pagingError || c.page.Complete || c.page.NextOffset <= 0 || c.page.NextOffset > music.CatalogSearchMaxOffset || c.account != m.playback.Account || m.catalogCount() == 0 || m.selected < m.catalogCount()-3 {
+	count := m.catalogCountAt(column)
+	if m.page != catalogSearchPage || m.overlay != "" || m.pendingNavigationGen != 0 || !c.pageArmed || c.pending || c.pagingError || c.page.Complete || c.page.NextOffset <= 0 || c.page.NextOffset > music.CatalogSearchMaxOffset || c.account != m.playback.Account || count == 0 || index < count-3 {
 		return nil
 	}
 	return m.catalogCommand(c.query, c.page.NextOffset, m.viewGen, nil)
 }
 
 func (m *model) catalogCount() int {
-	switch m.catalog.column {
+	return m.catalogCountAt(m.catalog.column)
+}
+
+func (m *model) catalogCountAt(column int) int {
+	switch column {
 	case 0:
 		return len(m.catalog.page.Artists)
 	case 1:
@@ -212,14 +210,9 @@ func (m *model) drawCatalogSearch(b uv.Screen, y int) {
 	if m.width < 3 || y < 0 || y >= m.listBottom() {
 		return
 	}
-	base := (m.width - 2) / 3
-	remainder := (m.width - 2) % 3
-	x := 0
+	columns := browserColumns(m.width)
 	for col, title := range []string{savedArtistsKind, savedAlbumsKind, "tracks"} {
-		w := base
-		if col < remainder {
-			w++
-		}
+		x, w := columns[col].x, columns[col].w
 		m.sectionHeading(b, x, y, w, title, col == m.catalog.column)
 		var rows []string
 		switch col {
@@ -243,14 +236,15 @@ func (m *model) drawCatalogSearch(b uv.Screen, y int) {
 				text = "searching…"
 			}
 			if m.catalog.query == "" && !m.catalog.pending {
-				text = "press / to search"
+				text = "press s to search"
 			}
 			m.line(b, x, y+1, w, text, m.palette.Muted)
 		}
-		start := 0
-		if col == m.catalog.column && available > 0 {
-			start = ViewportStart(len(rows), m.selected, available)
+		selected := 0
+		if col == m.catalog.column {
+			selected = m.selected
 		}
+		start := m.browserStart(col, len(rows), selected, available)
 		for i := start; i < len(rows) && i-start < available; i++ {
 			selected := col == m.catalog.column && i == m.selected
 			marker := m.chrome().Marker(selected, false)
@@ -264,10 +258,8 @@ func (m *model) drawCatalogSearch(b uv.Screen, y int) {
 				m.line(b, x, y+1+i-start, w, marker+rows[i], color)
 			}
 		}
-		x += w
 		if col < 2 {
-			m.line(b, x, y, 1, "│", m.palette.Border)
-			x++
+			m.line(b, x+w, y, 1, "│", m.palette.Border)
 		}
 	}
 }

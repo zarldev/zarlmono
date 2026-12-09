@@ -196,7 +196,7 @@ func (m *model) drawTrackTable(b uv.Screen, tracks []music.Track, y int) {
 	}
 	draw(y, music.Track{}, -1, true)
 	available := max(0, m.listBottom()-y-1)
-	start := ViewportStart(len(tracks), m.selected, available)
+	start := m.browserStart(0, len(tracks), m.selected, available)
 	for i := start; i < len(tracks) && i-start < available; i++ {
 		draw(y+1+i-start, tracks[i], i, false)
 	}

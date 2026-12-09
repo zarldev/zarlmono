@@ -24,11 +24,7 @@ func (c *Client) Resume(ctx context.Context) error {
 	} else if err != nil {
 		return errors.New("saved session unavailable")
 	}
-	c.mu.Lock()
-	c.resumeOnly = true
-	c.mu.Unlock()
-	defer func() { c.mu.Lock(); c.resumeOnly = false; c.mu.Unlock() }()
-	err := c.Connect(ctx)
+	err := c.connect(ctx, true, false)
 	if errors.Is(err, errNoSession) {
 		c.SetConnection("Not linked · c to link WhatsApp", "", false, false)
 		return nil

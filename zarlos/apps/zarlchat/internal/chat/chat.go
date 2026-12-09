@@ -3,6 +3,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,7 +20,12 @@ type Message struct {
 	Thumbnail                              string // Bounded immutable encoded preview, retained with history.
 	Video                                  bool
 	Duration                               uint32
+	Reactions                              []Reaction // Latest per-actor states, including removal tombstones.
 }
+
+// Redacted reports a private or removed placeholder that cannot retain content
+// metadata such as reactions or attachment references.
+func (m Message) Redacted() bool { return m.Kind == "private" || m.Kind == "removed" }
 
 // Conversation identifies one WhatsApp chat, without merging identities.
 type Conversation struct {
@@ -95,6 +101,14 @@ func (b *Book) SetConnection(status, qr string, connected, busy bool) {
 	b.state.Status, b.state.QR, b.state.Connected, b.state.Busy = Safe(status), qr, connected, busy
 }
 
+// FinishConnectionAttempt releases the busy state without overwriting a newer
+// terminal diagnostic, pairing code, or connection result.
+func (b *Book) FinishConnectionAttempt() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.state.Busy = false
+}
+
 // Snapshot returns independent conversation values sorted by latest activity.
 func (b *Book) Snapshot() State {
 	b.mu.RLock()
@@ -116,7 +130,11 @@ func (b *Book) Snapshot() State {
 func (b *Book) Messages(id string) []Message {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return append([]Message(nil), b.messages[id]...)
+	messages := append([]Message(nil), b.messages[id]...)
+	for i := range messages {
+		messages[i].Reactions = slices.Clone(messages[i].Reactions)
+	}
+	return messages
 }
 
 // Read clears the local unread counter without sending a read receipt.
@@ -145,6 +163,10 @@ func (b *Book) Put(m Message, name string, group, unread bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	m.Text, m.Sender = Safe(m.Text), strings.ReplaceAll(Safe(m.Sender), "\n", " ")
+	m.Reactions = MergeReactions(nil, m.Reactions)
+	if m.Redacted() {
+		m.Reactions = nil
+	}
 	if c, ok := b.chats[m.ChatID]; ok && strings.TrimSpace(name) != "" {
 		c.Name = strings.ReplaceAll(Safe(name), "\n", " ")
 		b.chats[m.ChatID] = c
@@ -152,11 +174,14 @@ func (b *Book) Put(m Message, name string, group, unread bool) {
 	list := b.messages[m.ChatID]
 	for i, old := range list {
 		if old.ID == m.ID {
-			if old.Kind == "removed" || old.Kind == "private" {
+			if old.Redacted() {
 				return
 			}
 			if old.Status != "" {
 				m.Status = old.Status
+			}
+			if !m.Redacted() {
+				m.Reactions = MergeReactions(old.Reactions, m.Reactions)
 			}
 			list[i] = m
 			b.messages[m.ChatID] = list

@@ -37,12 +37,17 @@ Do not commit local `replace` directives to `go.mod`.
 3. On your phone, choose **WhatsApp → Linked devices → Link a device**, then scan
    the QR. Enlarge the terminal if instructed; QR codes are never clipped.
 4. Conversations arrive from the history WhatsApp supplies and incoming messages.
-   Full history is not guaranteed. Press **c** to reconnect after a dropped link.
+   Full history is not guaranteed. Linked accounts reconnect after sleep or a dropped link.
 5. Ctrl-Q disconnects and quits. There is no background receiver or daemon.
 
 An already-linked account restores its local history and connects automatically
 on startup. `--disconnected` disables automatic resume. A fresh or expired profile
 does not create a device or start QR pairing automatically; press **c** to link.
+After a previously authenticated connection drops, the foreground UI retires stale
+sockets and retries with exponential backoff (1–30 seconds between failures).
+Esc while browsing offline pauses automatic recovery; **c** starts an explicit retry.
+Logout/revocation, account restrictions, outdated clients and refused/replaced
+sessions stop automatic recovery. It never starts QR pairing or retries message sends.
 Retained messages are account-scoped and restored before network login, so a
 connection failure does not hide the locally saved conversation. This version
 keeps up to 100 messages per chat and 6400 per account. Messages discarded by the
@@ -80,6 +85,9 @@ above and below plus a thin rule when room permits. On smaller screens just the 
 rule remains. The selected-chat preview stays directly above the composer, with
 picture, name and private/group context. Conversation selection colors the whole
 sidebar row, while its pointer and unread count remain distinct from focus/activity.
+The keyboard-focused pane uses a stronger accent selection background; inactive
+selections remain subdued. Its heading also shows `[active]`, including with
+`NO_COLOR`, without changing avatar identity colors or the selected item.
 The connection icon (● linked, ○ offline, ◇ demo) sits at bottom-right in the single
 status/error row; messages are clipped before its reserved cells. Pane headings are
 plain lowercase labels. Small chat and sender pictures sit beside their names;
@@ -94,6 +102,11 @@ messages, not in a separate attachment-only page.
 
 | Key | Action |
 |---|---|
+| Mouse wheel over a pane | Scroll that pane without clicking, changing focus, or selecting another chat/message |
+| Left click on a conversation/message | Select the visible item and focus its pane; inline photos/videos activate their viewer/player |
+| Left click on an inline photo/video or video play label | Open the photo viewer or play the selected video; captions and reactions remain selection-only |
+| Left click inside the image viewer | Close the image and return to history, including while loading or fullscreen |
+| `r` while browsing | Retry a bounded earlier-history/reaction refresh from the linked phone |
 | Tab / Shift-Tab | Toggle conversations and history; never enter composer |
 | j/k or arrows | Select conversation or message |
 | PageUp / PageDown | Move eight conversations/messages |
@@ -110,6 +123,19 @@ messages, not in a separate attachment-only page.
 | `c` | Connection notice and linking |
 | `?` | Help |
 | Ctrl-T | Open appearance picker: Up/Down preview, Tab scope, Enter save, `r` inherit, Esc cancel |
+
+Wheel scrolling follows the pointer over visible history or conversations, even
+while composing in the other pane. History moves by three rows per notch (including
+inside long messages); conversations move by one card. Scrolling to the bottom
+resumes following new messages. Keyboard navigation returns to the selected item.
+Headers, separators, the composer and modal/photo content are not scroll targets.
+Left-click names, avatars or previews to select a conversation at its current
+scroll position; click message text or reactions to select that message. Clicking
+the visible inline photo (or its pending placeholder) opens its viewer. Clicking a
+video thumbnail or its play label starts local playback using mpv/ffplay. Clicking
+inside the image viewer closes it without activating an attachment underneath.
+Captions, reactions, avatars and padding in history remain selection-only. Clicks
+preserve per-chat drafts and never send. Composing remains explicit.
 
 Shortcut letters are ordinary text while composing. Drafts are per conversation.
 Pasted text is sanitized, bounded and never automatically sent. Pending sends are
@@ -177,15 +203,35 @@ account; fresh profiles are created only after explicit linking consent.
   entries; a bounded cache cannot enforce every historical privacy event.
 - WhatsApp-confirmed LID→phone mappings are used when available; identifiers can
   still appear split if a mapping arrives after messages were already indexed.
-- Normal reconnect is manual. The required immediate post-pairing reconnect is
+- Reconnect after transient sleep/network loss is owned by foreground UI commands,
+  not an upstream/background retry loop. The immediate post-pairing reconnect is
   owned by the connection command. Operations use cancellation and callbacks are
   joined on exit; whatsmeow does not expose a complete join for every internal
   worker, so live shutdown under traffic remains a verification item.
 - No raw protocol logging, analytics, clipboard access, notifications or desktop
   configuration changes. No Signal or Discord code.
 
+Received emoji reactions appear below their target as emoji/count summaries. Live
+plain/encrypted reactions and embedded history snapshots are merged by actor and
+sender timestamp; updates and empty-text removals survive restart. Pending reactions
+can arrive before a target. Actor states (including removal tombstones) are bounded
+to 128 per message and 16384 per account. Revoked/private targets remain redacted.
+Encrypted community reactions require the original message secret to be available.
+History decoding accepts both flattened reaction snapshots and typed reaction
+add-ons, including encrypted ones when message secrets are available. Missing
+sender times remain unversioned snapshots: they display, but cannot override a
+known timestamped update/removal. Server timestamps are not compared as sender clocks.
+
+While connected, opening a retained non-private conversation schedules one quiet
+history overlap request per session (not while filtering or in a modal). `r` retries
+explicitly while browsing; it is ordinary text in the composer/search input. The
+phone is asked for at most 50 messages preceding a real latest cached message.
+The anchor itself is excluded. The phone may be offline or return incomplete
+reaction metadata, so this is best effort, not a promise of complete recovery.
+No fabricated message IDs/timestamps, relinking or user-message retries are used.
+
 **Not implemented:** sending attachments, starting an arbitrary new contact chat,
-voice-note playback, live calls, sticker rendering, reactions, quoted replies,
+voice-note playback, live calls, sticker rendering, sending reactions, quoted replies,
 edits and full-text history search. Video playback uses a separate local player
 window rather than decoding moving video inside terminal cells. Long
 messages wrap, but timeline navigation is currently message-based. Keep the phone

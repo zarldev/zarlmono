@@ -14,3 +14,4 @@ use (
 )
 
 replace github.com/securego/gosec/v2 => ./third_party/gosec
+

@@ -6,9 +6,14 @@ import (
 	"github.com/zarldev/zarlmono/zarlos/apps/zarlplayer/internal/music"
 )
 
+func catalogLocalMiss(s *retrievalUIService) {
+	s.set(music.COLLECTION, "search", music.Result{Value: music.CollectionDetails{}, State: music.ReadState{State: music.Ready, Parts: music.Metadata}})
+}
+
 func catalogFixture(t *testing.T) (*driver, *retrievalUIService) {
 	t.Helper()
 	s := &retrievalUIService{}
+	catalogLocalMiss(s)
 	s.set(music.COLLECTION, music.CatalogSearchID, music.Result{Value: music.CatalogPage{
 		Artists: []music.CatalogItem{{Ref: music.Ref{Kind: music.ARTIST, ID: "spotify:artist:0000000000000000000001"}, Name: "Unsaved Singer"}},
 		Albums:  []music.CatalogItem{{Ref: music.Ref{Kind: music.ALBUM, ID: "spotify:album:one"}, Name: "Unsaved Record"}},
@@ -18,7 +23,7 @@ func catalogFixture(t *testing.T) (*driver, *retrievalUIService) {
 }
 
 func submitCatalog(d *driver) {
-	d.key("/")
+	d.key("s")
 	for _, r := range "unsaved" {
 		d.key(string(r))
 	}
@@ -62,11 +67,11 @@ func TestCatalogSearchInputDoesNotFilterSavedLibrary(t *testing.T) {
 	d.key("x")
 	d.key("esc")
 	d.key("s")
-	d.has("search saved library")
-	// The saved search retains its own input and retrieval path.
+	d.has("search · local first")
+	// Both bindings reopen the same local-first editor without submitting a query.
 	d.key("esc")
 	submitCatalog(d)
 	d.key("backspace")
 	d.key("s")
-	d.has("search saved library")
+	d.has("search · local first")
 }

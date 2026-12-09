@@ -33,32 +33,33 @@ import (
 // and bounded account-scoped history live in the private SQLite profile.
 type Client struct {
 	*chat.Book
-	dir                        string
-	ctx                        context.Context
-	cancel                     context.CancelFunc
-	connectionCancel           context.CancelFunc
-	mu                         sync.Mutex
-	wg                         sync.WaitGroup
-	closed, connecting         bool
-	revoked                    bool
-	imageSlot                  chan struct{}
-	client                     *whatsmeow.Client
-	db                         *sql.DB
-	archive                    *history.Store
-	assets                     *assets.Store
-	account                    string
-	mediaVersion               uint64
-	mediaHTTP                  *http.Client
-	transport                  *http.Transport
-	resumeOnly, metadataLoaded bool
-	lock                       *os.File
-	handler                    uint32
-	media                      map[string][]byte
-	mediaOrder                 []string
-	groupNames                 map[string]string
-	communities                map[string]bool
-	videos                     map[string][]byte
-	loginReconnect             chan struct{}
+	dir                string
+	ctx                context.Context
+	cancel             context.CancelFunc
+	connectionCancel   context.CancelFunc
+	mu                 sync.Mutex
+	wg                 sync.WaitGroup
+	closed, connecting bool
+	revoked            bool
+	imageSlot          chan struct{}
+	client             *whatsmeow.Client
+	db                 *sql.DB
+	archive            *history.Store
+	assets             *assets.Store
+	account            string
+	mediaVersion       uint64
+	mediaHTTP          *http.Client
+	transport          *http.Transport
+	metadataLoaded     bool
+	recovery           Recovery
+	lock               *os.File
+	handler            uint32
+	media              map[string][]byte
+	mediaOrder         []string
+	groupNames         map[string]string
+	communities        map[string]bool
+	videos             map[string][]byte
+	loginReconnect     chan struct{}
 }
 
 // New constructs a disconnected client without touching disk or network.
@@ -182,7 +183,7 @@ func (c *Client) open(resumeOnly bool) (err error) {
 	}
 	client := whatsmeow.NewClient(device, nil)
 	client.BackgroundEventCtx = c.ctx
-	client.EnableAutoReconnect = false // explicit retry; no unowned reconnect loop
+	client.EnableAutoReconnect = false // foreground RetryConnection owns recovery and shutdown
 	client.InitialAutoReconnect = false
 	client.DisableLoginAutoReconnect = true // Connect owns the required post-pairing restart
 	transport, ok := http.DefaultTransport.(*http.Transport)
@@ -221,6 +222,13 @@ func (c *Client) open(resumeOnly bool) (err error) {
 // Connect explicitly opens the private profile and connects. A fresh profile
 // exposes rotating QR codes through Snapshot; it never uses ZapZap credentials.
 func (c *Client) Connect(ctx context.Context) error {
+	return c.connect(ctx, false, false)
+}
+
+func (c *Client) connect(ctx context.Context, resumeOnly, recovering bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !c.begin() {
 		return context.Canceled
 	}
@@ -236,14 +244,25 @@ func (c *Client) Connect(ctx context.Context) error {
 	}
 	c.connecting = true
 	client := c.client
-	resumeOnly := c.resumeOnly
 	c.mu.Unlock()
-	defer func() { c.mu.Lock(); c.connecting = false; c.mu.Unlock() }()
-	if client != nil && client.IsConnected() && client.IsLoggedIn() {
+	defer func() {
+		c.mu.Lock()
+		c.Book.FinishConnectionAttempt()
+		c.connecting = false
+		c.mu.Unlock()
+	}()
+	recovery := c.recovery.Snapshot()
+	if !recovering && !recovery.Pending && !recovery.Stopped && client != nil && client.IsConnected() && client.IsLoggedIn() {
 		c.SetConnection("Connected", "", true, false)
 		return nil
 	}
 	c.SetConnection("Connecting…", "", false, true)
+	if !recovering {
+		c.recovery.Reset()
+	}
+	if recovering && client == nil {
+		return errNoSession
+	}
 	if client == nil {
 		if err := c.open(resumeOnly); err != nil {
 			c.SetConnection("Profile unavailable · check private directory permissions", "", false, false)
@@ -268,6 +287,9 @@ func (c *Client) Connect(ctx context.Context) error {
 	authenticated := false
 	defer func() {
 		if !authenticated {
+			if ctx.Err() != nil {
+				c.recovery.Stop()
+			}
 			connectionCancel()
 			client.Disconnect()
 		}
@@ -288,7 +310,7 @@ func (c *Client) Connect(ctx context.Context) error {
 		}
 	}
 	if err = client.ConnectContext(connectionCtx); err != nil {
-		c.SetConnection("Connection failed · c to retry", "", false, false)
+		c.connectionFailure("Connection failed · c to retry")
 		return err
 	}
 	poll := time.NewTicker(100 * time.Millisecond)
@@ -297,25 +319,34 @@ func (c *Client) Connect(ctx context.Context) error {
 		select {
 		case <-op.Done():
 			client.Disconnect()
-			c.SetConnection("Connection cancelled or timed out · c to retry", "", false, false)
+			c.connectionFailure("Connection cancelled or timed out · c to retry")
 			return op.Err()
 		case <-c.loginReconnect:
 			client.Disconnect()
 			if err = client.ConnectContext(connectionCtx); err != nil {
-				c.SetConnection("Linked, reconnect failed · c to retry", "", false, false)
+				c.connectionFailure("Linked, reconnect failed · c to retry")
 				return err
 			}
 		case <-poll.C:
+			if c.recovery.Snapshot().Stopped {
+				return errors.New("connection recovery stopped")
+			}
 			if client.IsConnected() && client.IsLoggedIn() {
-				authenticated = true
 				c.loadMetadata()
 				c.refreshNames()
 				c.refreshGroups(op)
+				if err := op.Err(); err != nil {
+					return err
+				}
+				if c.recovery.Snapshot().Stopped || !client.IsConnected() || !client.IsLoggedIn() {
+					return errors.New("connection interrupted during refresh")
+				}
+				authenticated = true
 				c.SetConnection("Connected", "", true, false)
 				return nil
 			}
 			state := c.Book.Snapshot()
-			if !state.Busy && !state.Connected {
+			if !state.Busy && !state.Connected && !client.IsConnected() {
 				return errors.New("connection was refused or interrupted")
 			}
 		case item, ok := <-qr:
@@ -352,8 +383,12 @@ func (c *Client) event(raw any) {
 		return
 	}
 	defer c.wg.Done()
+	recovery := c.recovery.Observe(raw)
 	switch e := raw.(type) {
 	case *events.Connected:
+		if recovery.Stopped {
+			return
+		}
 		if c.client.Store.ID != nil {
 			c.mu.Lock()
 			c.account = c.client.Store.ID.ToNonAD().String()
@@ -394,11 +429,27 @@ func (c *Client) event(raw any) {
 	case *events.TemporaryBan:
 		c.SetConnection("Account temporarily restricted · use official client", "", false, false)
 	case *events.KeepAliveTimeout:
-		c.SetConnection("Connection unhealthy · c to reconnect", "", false, false)
+		if !recovery.Stopped {
+			status := "Connection unhealthy · c to reconnect"
+			if recovery.Pending {
+				status = "Connection unhealthy · reconnecting automatically"
+			}
+			c.SetConnection(status, "", false, false)
+		}
+	case *events.KeepAliveRestored:
+		if !recovery.Stopped && !recovery.Pending && c.client.IsConnected() && c.client.IsLoggedIn() {
+			c.SetConnection("Connected", "", true, false)
+		}
 	case *events.UndecryptableMessage, *events.IdentityChange:
 		c.SetConnection("Message/identity verification unavailable · check your phone", "", c.client.IsLoggedIn(), false)
 	case *events.Disconnected:
-		c.SetConnection("Disconnected · c to reconnect", "", false, false)
+		if !recovery.Stopped {
+			status := "Disconnected · c to reconnect"
+			if recovery.Pending {
+				status = "Disconnected · reconnecting automatically"
+			}
+			c.SetConnection(status, "", false, false)
+		}
 	case *events.LoggedOut:
 		c.mu.Lock()
 		c.revoked = true
@@ -464,7 +515,17 @@ func (c *Client) event(raw any) {
 	}
 }
 func (c *Client) ingest(e *events.Message, history bool, name string) {
-	if e.Message == nil || (e.Info.Chat.Server != types.DefaultUserServer && e.Info.Chat.Server != types.HiddenUserServer && e.Info.Chat.Server != types.GroupServer) {
+	if e.Info.Chat.Server != types.DefaultUserServer && e.Info.Chat.Server != types.HiddenUserServer && e.Info.Chat.Server != types.GroupServer {
+		return
+	}
+	if e.Message == nil {
+		c.applyHistoryMetadata(e)
+		return
+	}
+	if update, recognized, err := c.reactionDecoder().Live(c.ctx, e); recognized {
+		if err == nil && !e.IsEphemeral && !e.IsViewOnce && !e.IsViewOnceV2 && !e.IsViewOnceV2Extension {
+			c.applyReaction(update)
+		}
 		return
 	}
 	m := chat.Message{ID: e.Info.ID, ChatID: c.chatKey(e.Info.Chat), SenderID: c.chatKey(e.Info.Sender), At: e.Info.Timestamp, Mine: e.Info.IsFromMe}
@@ -550,7 +611,7 @@ func (c *Client) ingest(e *events.Message, history bool, name string) {
 	if m.Kind != "private" && m.Kind != "unsupported" {
 		m.Text = mentionText(m.Text, msg, c.personName)
 	}
-	c.Put(m, name, e.Info.IsGroup, !history)
+	c.publishMessage(e, m, name, e.Info.IsGroup, !history)
 	if !history {
 		c.remember(m.ChatID)
 		c.record(m.ChatID, m.ID)
@@ -654,6 +715,7 @@ func (c *Client) Close() error {
 	c.cancel()
 	client := c.client
 	c.mu.Unlock()
+	c.recovery.Stop()
 	if client != nil {
 		client.Disconnect()
 	}

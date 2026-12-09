@@ -89,14 +89,7 @@ func buildInteractionDocument(m *model, width int) interactionDocument {
 			d.hint = "Enter toggle · Esc close"
 		}
 	case searchName:
-		d.title = "saved search (Enter to query cache)"
-		if m.searchHome {
-			d.title = "search saved library (Enter to filter)"
-		}
-		d.body = []string{"> " + tableText(m.input) + "▏"}
-		d.hint = "Enter search · Esc cancel"
-	case overlayCatalogSearch:
-		d.title = "search Spotify catalog"
+		d.title = "search · local first"
 		d.body = []string{"> " + tableText(m.input) + "▏"}
 		d.hint = "Enter search · Esc cancel"
 	case openKind:
@@ -169,7 +162,7 @@ func buildInteractionDocument(m *model, width int) interactionDocument {
 
 func (m *model) interactionVisible() bool {
 	switch m.overlay {
-	case overlayMenu, searchName, overlayCatalogSearch, openKind, overlayPass, overlayAuth, overlayHelp, overlayError, overlayArtistPicker, overlayLibraryAuthConfirm, overlayLibraryAuthWait, overlayLyricsConsent:
+	case overlayMenu, searchName, openKind, overlayPass, overlayAuth, overlayHelp, overlayError, overlayArtistPicker, overlayLibraryAuthConfirm, overlayLibraryAuthWait, overlayLyricsConsent:
 		return true
 	}
 	return false
@@ -272,7 +265,7 @@ func (m *model) drawInteraction(b uv.Screen) {
 			m.selectionLine(b, 1, top+1+i, inner, m.chrome().Marker(true, false)+strings.TrimPrefix(text, "  "))
 		case d.disabled[index]:
 			m.line(b, 1, top+1+i, inner, text, m.palette.Subtle)
-		case m.overlay == overlayPass || m.overlay == openKind || m.overlay == searchName || m.overlay == overlayCatalogSearch:
+		case m.overlay == overlayPass || m.overlay == openKind || m.overlay == searchName:
 			// Truncate from the left to keep the cursor and newest input visible.
 			text = strings.TrimSuffix(text, "▏")
 			method := b.WidthMethod()

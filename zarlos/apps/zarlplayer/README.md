@@ -60,6 +60,7 @@ Appearance: `--theme NAME` selects a session palette from the shared catalogue (
 | + / = / - | per-application volume ±5, never system master volume |
 | x / r | context shuffle / repeat |
 | a / e | selected item's credited artist / enqueue selected track, in browsing only; artist choices use j/k, Enter and Esc |
+| Ctrl-E | queue the selected track next without interrupting current playback; browsing only |
 | t / v | sort the focused artist/album list (A–Z → Z–A → original) / toggle selection preview |
 | y | cycle spectrum → lyrics → both → None → spectrum in browsing/artwork |
 | Tab / Shift-Tab / left / right | change Home panes or Artist album/song focus; Esc leaves Artist song focus first |
@@ -81,7 +82,7 @@ The production boundary is `music.Service` (`Get`, `PlayEntity`, `Action`, `Snap
 
 Orchestration, typed retrieval, playback coordination and white-box tests now live in `internal/music/service`, not a monolithic `internal/app` service. `internal/app` builds runtime configuration, locks, database and providers, wires MPRIS and owns shutdown. `internal/music` defines domain types and read ports: `LibraryProvider` handles reads, while `LibraryAuthorizer` is optional for providers that support grants. The service does not import concrete providers, playback, library authorization or keyring implementations (AST import tests guard this). `internal/providers/spotify` adapts native raw metadata and constructs the saved-library client, `internal/providers/lrclib` implements the lyrics client, and `internal/providers/demo` holds fixtures. Provider-specific private wire modules remain behind the Spotify adapter, not necessarily in one physical folder; `internal/assets` owns raw artwork assets. The offline `alternative:track:one` fixture proves typed metadata Get, cached lyrics and PlayEntity without Spotify IDs/wire. For focused tests use `go test -race ./internal/music/service`.
 
-`n`/`p` and OS media controls provide next/previous. `e` enqueues directly and, after success, the bottom bar confirms `enqueued: Artist — Title` (or title only when the artist is unknown). The dispatched track supplies the message even if selection moves; failed actions retain error feedback. Search, URI entry, artist choices, Help, errors, lyrics-source settings and authorization reuse the bottom selection area; closing a panel restores the preview and cached images. Help/errors/choices page within the panel. Long authorization URLs may expand the panel within screen bounds. Text editors keep ordinary shortcut letters as text, show the end of long input, and never start network work merely from typing. Saved-library authorization requires menu selection and explicit confirmation; it never launches a browser automatically.
+`n`/`p` and OS media controls provide next/previous. `e` appends the selected track to the queue; **Ctrl-E** puts it first among queued additions without interrupting current playback or resuming paused audio. Repeated Ctrl-E actions put the most recent selection first; existing queued tracks (including duplicates) retain their order. These additions play before the remaining context. After success the bottom bar confirms `enqueued: Artist — Title` or `queued next: Artist — Title` (title only when the artist is unknown). The dispatched track supplies the message even if selection moves; failed actions retain error feedback. Both selection actions are browsing-only; editors, artwork and other panels keep their own focus. Search, URI entry, artist choices, Help, errors, lyrics-source settings and authorization reuse the bottom selection area; closing a panel restores the preview and cached images. Help/errors/choices page within the panel. Long authorization URLs may expand the panel within screen bounds. Text editors keep ordinary shortcut letters as text, show the end of long input, and never start network work merely from typing. Saved-library authorization requires menu selection and explicit confirmation; it never launches a browser automatically.
 
 **a** uses verified artist IDs from track credits (or one explicit bounded track-metadata lookup when needed), never a name search or follow action. On Home's artists column it opens the selected followed artist; on saved albums it opens only an unambiguous single credited artist with a known ID and name. For ambiguous albums, open a track first. This shortcut does not change playback; artwork and text inputs retain their own keys.
 
@@ -134,6 +135,25 @@ The Home view has independent **playlists / artists / albums** columns, sourced 
 
 For comparison, RIFF v14's SpotifyDomain uses the official `get_an_artists_albums` API and ApiService `cached_paginated` offset/limit requests. Neither application is immune to rate limits. Zarlamp consumes known local pages without requiring scrolling, while missing remote pages use the documented maximum of ten releases per request and remain demand-driven. A genuine first request may still receive HTTP 429; the observed account-wide cooldown persists and applies to later artists.
 
+## Mouse browsing
+
+The wheel scrolls the list under the pointer by three rows without changing
+keyboard focus, selection, preview target or playback. Library and Catalog Search
+columns, artist albums and loaded album songs, and track/search/queue tables have
+independent viewports. Browsing near the loaded end can request another page
+through the same bounded cache/cooldown-aware path as keyboard browsing.
+
+Left-click a row to select it and focus its pane; click that already-selected row
+again to open or play it, just like Enter. A column-heading click changes focus
+only. Keyboard list navigation returns to following the selected row. Empty
+padding, separators, status/footer and the preview are not activation targets.
+
+Lyrics retain their existing pointer-wheel scrolling and follow controls. Help
+and error panels accept wheel scrolling over their text body, but clicks cannot
+activate dialogs, authorization, input editors or settings. Mouse input does not
+seek, change volume, close artwork, or click through an overlay. Right clicks,
+releases and pointer movement alone do nothing. All keyboard controls remain.
+
 ## Desktop media controls
 
 Normal mode registers `org.mpris.MediaPlayer2.zarlplayer` on the user session bus for OS Next/Previous/Play/Pause, seek, metadata and per-player volume. It does not replace another owner of that name. `+`/`-`, MPRIS volume and PulseAudio/PipeWire per-stream volume notifications refer to this app's stream, not the system master volume. `--no-mpris` disables registration; demo and isolated PTY smoke tests never register on the live desktop bus. Physical media-key routing and live mixer behavior still require user-side verification.
@@ -142,15 +162,23 @@ MPRIS exports already-cached artwork as a private local `file://` PNG (at most 8
 
 The companion `../ricing/player/README.md` documents the optional Niri/Ghostty launch-or-focus shortcut (**Mod+Alt+M**), reversible installer and explicit Action Deck listening/visualizer actions. These require separate desktop deployment. The active spectrum-only bar and Z control-centre icon are preserved; custom media-widget priority does not change Noctalia's native media-key routing.
 
-## Global catalog search
+## Search — local first
 
-Press **/** (or **m → Search Spotify catalog**) to search Spotify for artists,
-albums and tracks, including items that are not saved in your library. **s**
-remains the local library filter / cached-track search and never starts a catalog
-request. Submit with Enter; Tab or left/right changes the result column. Enter
-opens an artist's releases or an album, or plays a selected track; **e** queues a
-selected track. Backspace returns to the query/results and cursor after browsing.
-Further pages are requested as you deliberately browse near the loaded results.
+Press **s** (or **m → Search**) and submit your query with Enter. Search checks
+local data first: on Library it filters saved playlists, artists and albums across
+all columns; if none match, it checks cached tracks. Other pages start with the
+cached-track search. A local hit stays local and makes no catalog request.
+
+Only when there are no browsable local matches does the same search automatically
+fall back to Spotify's full artist/album/track catalog, including unsaved artists.
+**/** is a compatibility alias for this same workflow, not a separate online mode.
+Empty/canceled/invalid queries and failed local reads do not start a catalog
+request. Changing pages, accounts or searches discards obsolete results.
+
+Tab or left/right changes the result column. Enter opens an artist's releases or
+an album, or plays a selected track; **e** queues a selected track. Backspace
+returns to the source/query/results and cursor after browsing. Further catalog
+pages are requested only as you deliberately browse near the loaded results.
 
 Live catalog search reuses the existing read-only Web API authorization: connect
 playback, then **m → Authorize saved library** if prompted. It does not add scopes,
@@ -205,7 +233,7 @@ python3 scripts/test_pulse_regression.py
 ```
 
 Tests use temporary SQLite/vault fixtures, fake keyring commands, synthetic PCM tones/silence and local mock HTTP servers, not Spotify credentials. MPRIS integration tests run only on a private `dbus-run-session` bus. The PTY harness checks the staged binary's tables, artwork upload reuse/fullscreen placement, input focus (including retired shortcuts as ordinary typed text), preview labels, browse back, jump-to-current, app-volume keys, menu navigation and disabled reasons, resize, instance exclusion, disconnected startup, Ctrl-Q quit and terminal restoration; lyrics/spectrum smoke is offline only, not a Spotify or LRCLIB provider test. It always reaps its child processes and passes `--no-mpris`. Live access and visual behavior remain unverified.
-The pinned `github.com/jfreymuth/pulse` v0.1.3 includes upstream 601897 buffer growth and ebd pending-counter reset; the Pulse regression script tests the exact 4320192/4194304 buffer case and 128-byte write after idle against a temporary copy of that module, without a blanket panic recover or an actual audio server. These are verification commands, not a claim that this documentation-only change ran them or established audible playback.
+The external `github.com/jfreymuth/pulse` v0.1.3 dependency is resolved to the repository's [scoped playback patch](../../../third_party/pulse/PATCHES.md). It conserves server-granted byte credit across track-change stop/flush/restart, fences stale reads, and avoids blocking protocol replies on audio reads. The replacement also applies with `GOWORK=off`; a standalone module archive does not contain the sibling fork, so build from this repository rather than assuming independent `go install ...@version` support. The Pulse regression script runs black-box tests against a private synthetic protocol server, including the exact 4320192/4194304 buffer case, 128-byte restart, repeated track-style resets, stale EOF and shutdown. These checks do not establish audible live playback or account compatibility.
 
 Design: [PRD](docs/PRD.md), [architecture](docs/ARCHITECTURE.md), [UX](docs/UI_UX.md), [authentication](docs/AUTHENTICATION.md), [implementation status](docs/IMPLEMENTATION.md).
 

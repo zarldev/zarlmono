@@ -157,6 +157,7 @@ type model struct {
 	lyrics                   lyricsState
 	lyricsOffsetWriter       *lyricsOffsetStore
 	albumPane                albumPaneState
+	browserViewports         [3]browserViewport
 }
 
 // updateHeaderArtwork uses only in-memory lookups and the owned worker; no Tea command performs image IO.
@@ -338,9 +339,15 @@ func (m *model) search(q string, gen uint64, origins ...*pageLocation) tea.Cmd {
 	if len(origins) != 0 {
 		origin = origins[0]
 	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.catalogCancel = cancel // the shared search owner also cancels the local phase
 	m.pendingNavigationGen = gen
 	return func() tea.Msg {
-		r, err := m.service.Get(m.ctx, music.COLLECTION, searchName, music.Query{Search: q, Policy: music.LocalOnly, Parts: music.Metadata})
+		defer cancel()
+		if err := ctx.Err(); err != nil {
+			return loaded{kind: searchName, gen: gen, err: err, origin: origin, query: q}
+		}
+		r, err := m.service.Get(ctx, music.COLLECTION, searchName, music.Query{Search: q, Policy: music.LocalOnly, Parts: music.Metadata})
 		if err != nil {
 			return loaded{kind: searchName, gen: gen, err: err, origin: origin, query: q}
 		}
@@ -348,7 +355,16 @@ func (m *model) search(q string, gen uint64, origins ...*pageLocation) tea.Cmd {
 		if !ok {
 			return loaded{kind: searchName, gen: gen, err: music.ErrUnsupported, origin: origin, query: q}
 		}
-		return loaded{kind: searchName, gen: gen, tracks: v.Tracks, origin: origin, query: q}
+		tracks := browsableTracks(v.Tracks)
+		if len(tracks) == 0 {
+			if r.State.RefreshProblem != nil {
+				return loaded{kind: searchName, gen: gen, err: music.ProblemError{Problem: *r.State.RefreshProblem}, origin: origin, query: q}
+			}
+			if r.State.State == music.Unavailable || r.State.State == music.Pending || r.State.State == music.Partial {
+				return loaded{kind: searchName, gen: gen, err: errors.New("local search unavailable"), origin: origin, query: q}
+			}
+		}
+		return loaded{kind: searchName, gen: gen, tracks: tracks, origin: origin, query: q}
 	}
 }
 func (m *model) action(a music.Action) tea.Cmd {
@@ -494,7 +510,7 @@ func (m *model) updatePeriodic(msg tea.Msg) (tea.Model, tea.Cmd) {
 						case errors.Is(result.err, music.ErrLibraryAuthorizationDenied):
 							m.status = "Spotify authorization was denied; playback is unchanged"
 						case errors.Is(result.err, music.ErrLibraryAuthorizationRequired):
-							m.status = "saved library authorization required; use m → Authorize saved library"
+							m.status = libraryAuthorizationRequiredMessage
 						case errors.Is(result.err, music.ErrLibraryAccountMismatch):
 							m.status = "Spotify account mismatch; playback is unchanged"
 						case errors.Is(result.err, music.ErrLibraryKeyringUnavailable):
@@ -560,8 +576,8 @@ func (m *model) updatePeriodic(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else {
 			m.status = "done"
-			if v.action.Kind == "enqueue" {
-				m.status = enqueueStatus(v.action.Track)
+			if v.action.Kind == "enqueue" || v.action.Kind == playNextAction {
+				m.status = queueStatus(v.action)
 			}
 			if v.started {
 				m.playingName = v.contextName
@@ -593,7 +609,10 @@ func (m *model) updateNavigation(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.receiveCatalog(v)
 		return m, nil
 	case loaded:
-		if (v.kind == openKind || v.kind == searchName) && m.pendingNavigationGen == v.gen {
+		if v.kind == searchName {
+			return m, m.receiveLocalSearch(v)
+		}
+		if v.kind == openKind && m.pendingNavigationGen == v.gen {
 			m.pendingNavigationGen = 0
 		}
 		if v.origin != nil && v.origin.account != m.playback.Account {
@@ -636,7 +655,7 @@ func (m *model) updateNavigation(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 		}
 		if v.err != nil {
-			if v.kind == openKind || v.kind == searchName {
+			if v.kind == openKind {
 				m.commandError = v.err.Error()
 			}
 			if v.kind == loadLibraryKind || v.kind == pollLibraryKind {
@@ -647,7 +666,7 @@ func (m *model) updateNavigation(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			break
 		}
-		if v.kind == openKind || v.kind == searchName {
+		if v.kind == openKind {
 			m.commandError = ""
 		}
 		switch v.kind {
@@ -694,13 +713,6 @@ func (m *model) updateNavigation(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if v.kind == openKind {
 				return m, m.loadLibrary()
 			}
-		case searchName:
-			m.rememberPage(pageSavedSearch, v.query, v.origin)
-			m.searchQuery = v.query
-			m.results = browsableTracks(v.tracks)
-			m.page = pageSavedSearch
-			m.selected = 0
-			m.status = fmt.Sprintf("%d cached tracks", len(m.results))
 		}
 	default:
 		return m.updateSelection(msg)
@@ -736,8 +748,9 @@ func (m *model) updateSelection(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.receiveDiscography(v)
 	case tea.MouseWheelMsg:
-		m.wheelLyrics(v) // Other panes do not own wheel scrolling.
-		return m, nil
+		return m, m.mouseWheel(v)
+	case tea.MouseClickMsg:
+		return m, m.mouseClick(v)
 	default:
 		return m.updateKey(msg)
 	}
@@ -786,6 +799,7 @@ func (m *model) updateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.handleViewKey(key); handled {
 		return m, cmd
 	}
+	m.followKeyboardSelection(key)
 	switch key {
 	case "v":
 		m.togglePreview(time.Now())
@@ -830,7 +844,7 @@ func (m *model) updateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.catalog.column = (m.catalog.column + 1) % 3
 			m.selected = 0
 		}
-	case "shift+tab", "left":
+	case shiftTabKey, "left":
 		switch m.page {
 		case pageLibrary:
 			m.moveHomeColumn(-1)
@@ -838,7 +852,7 @@ func (m *model) updateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.albumPaneTick(time.Now())
 			if m.albumPane.focused {
 				m.albumPane.focused = false
-			} else if key == "shift+tab" && len(m.albumSongs()) > 0 {
+			} else if key == shiftTabKey && len(m.albumSongs()) > 0 {
 				m.albumPane.focused = true
 			}
 		case catalogSearchPage:
@@ -878,13 +892,8 @@ func (m *model) updateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.activate()
 	case "a":
 		return m, m.jumpArtist()
-	case "e":
-		t, ok := m.currentTrack()
-		if !ok {
-			m.status = "select a track to enqueue"
-			break
-		}
-		return m, m.action(music.Action{Kind: "enqueue", Track: t})
+	case "e", "ctrl+e":
+		return m, m.queueTrack(key == "ctrl+e")
 	}
 	return m, nil
 }
@@ -974,6 +983,7 @@ func (m *model) activate() tea.Cmd {
 			}
 			return nil
 		}
+		m.cancelSearchNavigation()
 		item := rows[m.selected]
 		if m.homeColumn == 1 {
 			m.rememberPage(pageArtist, item.ID, m.capturePage())
@@ -997,6 +1007,7 @@ func (m *model) activate() tea.Cmd {
 			return m.play(tracks, m.albumPane.song)
 		}
 		if m.selected >= 0 && m.selected < len(rows) {
+			m.cancelSearchNavigation()
 			m.busy = true
 			origin := m.capturePage()
 			m.viewGen++
@@ -1047,7 +1058,7 @@ func (m *model) handleOverlay(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if m.interactionVisible() && m.overlay != searchName && m.overlay != overlayCatalogSearch && m.overlay != openKind && m.overlay != overlayPass {
+	if m.interactionVisible() && m.overlay != searchName && m.overlay != openKind && m.overlay != overlayPass {
 		switch key {
 		case pageUpKey:
 			m.scrollInteraction(-max(1, m.interactionRows()-3))
@@ -1063,7 +1074,7 @@ func (m *model) handleOverlay(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	}
-	if key == keyEsc || key == keyBackspace && m.overlay != searchName && m.overlay != overlayCatalogSearch && m.overlay != openKind && m.overlay != overlayPass {
+	if key == keyEsc || key == keyBackspace && m.overlay != searchName && m.overlay != openKind && m.overlay != overlayPass {
 		if m.overlay == overlayAuth {
 			m.cancelAuth()
 			m.busy = false
@@ -1129,7 +1140,7 @@ func (m *model) handleOverlay(k tea.KeyPressMsg) tea.Cmd {
 
 func (m *model) handleOverlayInput(k tea.KeyPressMsg, key string) tea.Cmd {
 	var origin *pageLocation
-	if key == artistPickerEnter && (m.overlay == searchName || m.overlay == overlayCatalogSearch || m.overlay == openKind) {
+	if key == artistPickerEnter && (m.overlay == searchName || m.overlay == openKind) {
 		origin = m.capturePage()
 		origin.overlay = m.interactionReturnOverlay
 		if origin.overlay == overlayMenu {
@@ -1143,31 +1154,8 @@ func (m *model) handleOverlayInput(k tea.KeyPressMsg, key string) tea.Cmd {
 		}
 		m.input = ""
 		switch m.overlay {
-		case overlayCatalogSearch:
-			m.overlay, m.interactionReturnOverlay = "", ""
-			if value == "" {
-				return nil
-			}
-			if _, err := music.ParseCatalogQuery(value, 0); err != nil {
-				m.status = err.Error()
-				return nil
-			}
-			m.busy = true
-			m.viewGen++
-			m.pendingNavigationGen = m.viewGen
-			return m.catalogCommand(value, 0, m.viewGen, origin)
 		case searchName:
-			m.overlay, m.interactionReturnOverlay = "", ""
-			if m.searchHome {
-				m.homeQuery, m.selected = value, 0
-				m.status = ""
-				return nil
-			}
-			if value != "" {
-				m.busy = true
-				m.viewGen++
-				return m.search(value, m.viewGen, origin)
-			}
+			return m.submitSearch(value, origin)
 		case openKind:
 			if value == "" {
 				m.closeOverlay()
@@ -1311,7 +1299,7 @@ func (m *model) draw(b uv.Screen) {
 		entries = helpEntries()
 	}
 	available := max(0, h-contentY-2)
-	start := ViewportStart(len(entries), m.selected, available)
+	start := m.browserStart(0, len(entries), m.selected, available)
 	for i := start; i < len(entries) && i < start+available; i++ {
 		mark := "  "
 		color := m.palette.Fg

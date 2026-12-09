@@ -315,7 +315,7 @@ func TestInteractionPanelWarningAndErrorColours(t *testing.T) {
 func TestMenuStableEntriesAndNavigation(t *testing.T) {
 	d := interactionDriver(t, &driverService{}, ui.Options{})
 	d.key("m")
-	for i, label := range []string{"Connect playback", "Authorize saved library", "Refresh", "Mark playlist for weekly validation", "Open Spotify URI", "Lyrics source", "Lyrics earlier", "Lyrics later", "Reset lyrics delay", "Error details", "Search Spotify catalog"} {
+	for i, label := range []string{"Connect playback", "Authorize saved library", "Refresh", "Mark playlist for weekly validation", "Open Spotify URI", "Lyrics source", "Lyrics earlier", "Lyrics later", "Reset lyrics delay", "Error details", "Search"} {
 		d.key("home")
 		for range i {
 			d.key("j")

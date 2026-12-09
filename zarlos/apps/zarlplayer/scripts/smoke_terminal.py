@@ -76,6 +76,19 @@ def run(demo):
                 assert b"a=T" not in phase and b"a=t" not in phase and b"d=A" not in phase and b"d=I" not in phase,"navigation retransmitted album artwork"
                 send(b"k");settle()
                 send(b"\r");wait_for([b"asmallbrightthing",b"#",b"title",b"artist",b"album",b"duration",b"artist:"])
+                # One table row fits at 100x13 (heading row 10, data row 11).
+                # Wheel moves the viewport, not the selected track; click the
+                # newly visible row, then keyboard navigation restores follow.
+                phase.clear();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",13,100,1000,260));os.kill(child.pid,signal.SIGWINCH)
+                settle()
+                send(b"\x1b[<65;10;11M");wait_for([b"stillhere"])
+                assert "▶".encode() not in phase,"wheel started playback"
+                send(b"\x1b[<0;10;11M\x1b[<0;10;11m")
+                wait_for(["▸".encode(), b"stillhere"])
+                assert "▶".encode() not in phase,"first row click started playback"
+                send(b"kkk");wait_for(["▸1".encode()])
+                phase.clear();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",30,100,1000,600));os.kill(child.pid,signal.SIGWINCH)
+                settle()
                 # The preview is above the bottom strip even before playback.
                 phase.clear();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",30,101,1010,600));os.kill(child.pid,signal.SIGWINCH)
                 wait_for([b"artist:",b"album:",b"#",b"title"])
@@ -167,23 +180,37 @@ def run(demo):
                 send(b"\x1b[F");wait_for([b"live"])
                 send(b"\x1b");wait_for([b"#",b"title",b"asmallbrightthing"])
                 assert b"a=T" not in phase and b"a=t" not in phase and b"d=A" not in phase and b"d=I" not in phase,"F7 return retransmitted artwork"
-                send(b"s");wait_for([b"savedsearch"])
+                send(b"s");wait_for([b"search",b"localfirst"])
                 send(b"qQYfmdh");settle(0.1);assert child.poll() is None,"typing shortcut letters quit the app"
                 assert b"uselrcliblyrics?" not in cleaned(bytes(phase)),"Y in editor opened permission panel"
                 send(b"\x1b");settle(0.15);assert child.poll() is None
-                # Check the actual catalog screen and text renderer, not only
-                # model.View snapshots or Kitty control/image bytes.
-                send(b"/");wait_for([b"spotifycatalog"])
-                send(b"Midnight\r");wait_for([b"midnightsignal",b"artists",b"albums",b"tracks"])
+                # The one search entry stays local on a cached hit, and falls
+                # through to mixed catalog results only for an honest miss.
+                send(b"s");wait_for([b"search",b"localfirst"])
+                send(b"Midnight\r");wait_for([b"savedsearch",b"midnightsignal"])
+                send(b"\x7f");wait_for([b"tracks",b"asmallbrightthing"])
+                send(b"s");wait_for([b"search",b"localfirst"])
+                send(b"zarlamp-no-local-hit\r");wait_for([b"artists",b"albums",b"tracks",b"noresults"])
                 send(b"\x7f");wait_for([b"#",b"title",b"asmallbrightthing"])
+                send(b"/");wait_for([b"search",b"localfirst"])
+                send(b"\x1b");settle(0.15)
                 send(b"h");wait_for([b"help",b"enteropenorplay"])
                 # Page through the grouped reference, not a fixed number of pages.
                 help_seen=bytearray(phase)
                 for _ in range(20):
-                    if all(word in cleaned(bytes(help_seen)) for word in (b"llibrary",b"eenqueueselectedtrack",b"spaceplay/pause")):break
+                    if all(word in cleaned(bytes(help_seen)) for word in (b"llibrary",b"eenqueueselectedtrack",b"ctrl-equeueselectedtracknext",b"spaceplay/pause")):break
                     send(b"\x1b[6~");settle(0.15);help_seen.extend(phase)
-                assert all(word in cleaned(bytes(help_seen)) for word in (b"llibrary",b"eenqueueselectedtrack",b"spaceplay/pause")),"grouped help lost view, selection or media controls"
+                assert all(word in cleaned(bytes(help_seen)) for word in (b"llibrary",b"eenqueueselectedtrack",b"ctrl-equeueselectedtracknext",b"spaceplay/pause")),"grouped help lost view, selection or media controls"
                 send(b"\x1b");settle(0.15);assert child.poll() is None,"Esc did not close Help"
+                # Queue append and Play next use different controls and feedback.
+                # Ctrl-E must not interrupt playback; the service contract also
+                # verifies exact ordering, duplicates and context resumption.
+                send(b"j");settle(0.1)
+                send(b"e");wait_for([b"enqueued:","stillhere—静かな夜".encode()])
+                send(b"k");settle(0.1)
+                send(b"\x05");wait_for([b"queuednext:",b"asmallbrightthing"])
+                send(b"q");wait_for([b"queue",b"asmallbrightthing","stillhere—静かな夜".encode()])
+                send(b"\x7f");wait_for([b"tracks"])
                 send(b"l");wait_for([b"playlists",b"artists",b"albums"])
                 send(b"c");wait_for([b"#",b"title",b"asmallbrightthing"])
                 # Current Tracks -> Queue -> Backspace and Tracks -> Library ->
@@ -254,7 +281,7 @@ def run(demo):
                 assert child.poll()==0,"restarted profile did not quit cleanly"
                 assert termios.tcgetattr(slave)[3]&termios.ICANON,"restart left raw mode enabled"
                 print("PASS: same-profile restart restores last-played selection without autoplay or auth")
-            print("PASS:","demo table/artwork reuse/f/terminal lyrics/both/d/input/menu/preview labels/Delete/help/resize/Ctrl-Q" if demo else "normal disconnected d/lyrics/disabled auth/startup/Ctrl-Q", "; instance exclusion, no auth, terminal restored")
+            print("PASS:","demo mouse wheel/click/table/artwork reuse/f/terminal lyrics/both/d/input/menu/preview labels/Delete/help/resize/Ctrl-Q" if demo else "normal disconnected d/lyrics/disabled auth/startup/Ctrl-Q", "; instance exclusion, no auth, terminal restored")
         finally:
             if child is not None:
                 if child.poll() is None:child.terminate()

@@ -39,7 +39,7 @@ func (m *model) menuEntries() []menuEntry {
 		{id: lyricsDelayAction, label: "Lyrics later (100ms)"},
 		{id: lyricsResetAction, label: "Reset lyrics delay"},
 		{id: "errors", label: "Error details"},
-		{id: "catalog-search", label: "Search Spotify catalog"},
+		{id: "catalog-search", label: "Search"},
 	}
 	entries[6].label = fmt.Sprintf("Lyrics earlier (100ms; current %+dms)", m.lyrics.delayMS)
 	entries[7].label = fmt.Sprintf("Lyrics later (100ms; current %+dms)", m.lyrics.delayMS)
@@ -169,7 +169,7 @@ func (m *model) handleMenuKey(key string) tea.Cmd {
 			}
 			return cmd
 		case "catalog-search":
-			m.openCatalogSearch(overlayMenu)
+			m.openSearch(overlayMenu)
 		case lyricsAdvanceAction, lyricsDelayAction, lyricsResetAction:
 			key := map[string]string{lyricsAdvanceAction: ",", lyricsDelayAction: ".", lyricsResetAction: "0"}[entries[m.menu.index].id]
 			m.adjustLyricsDelay(key)
