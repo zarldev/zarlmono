@@ -20,8 +20,8 @@ func shortcutReference() []shortcutSection {
 		}},
 		{"connection", []string{
 			"bottom-right: ● connected · ○ offline · ◇ demo (offline/no audio)",
-			"l Library · c current context · q Queue · s search saved music and Spotify catalog",
-			"Search checks saved music first, then Spotify; / and m → Search use the same workflow",
+			"l Library · c current context · q Queue · s search saved music first, then Spotify catalog",
+			"s searches saved music first; / and m → Search use the same local-first workflow",
 			"f artwork · m settings/actions · d diagnostics · h Help · Super+Alt+M launch zarlamp",
 			"Backspace closes panels/artwork; Help/settings return to artwork",
 		}},

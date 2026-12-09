@@ -62,8 +62,7 @@ func (m *model) submitSearch(value string, origin *pageLocation) tea.Cmd {
 	m.pendingNavigationGen = 0
 	m.commandError = ""
 	if m.searchHome && m.filterLocalLibrary(query, origin) {
-		m.busy, m.status = true, "Saved matches found · checking Spotify catalog…"
-		return m.catalogCommand(query, 0, m.viewGen, origin)
+		return nil
 	}
 	m.busy, m.status = true, "Checking saved music…"
 	return m.search(query, m.viewGen, origin)
@@ -113,8 +112,8 @@ func (m *model) receiveLocalSearch(v loaded) tea.Cmd {
 	}
 	m.rememberPage(pageSavedSearch, v.query, v.origin)
 	m.searchQuery, m.results, m.page, m.selected = v.query, v.tracks, pageSavedSearch, 0
-	m.status = fmt.Sprintf("%d saved matches · checking Spotify catalog…", len(m.results))
-	return m.catalogCommand(v.query, 0, v.gen, v.origin)
+	m.status = fmt.Sprintf("%d saved matches", len(m.results))
+	return nil
 }
 
 // searchCatalogFallback is reached only by a current successful empty local
