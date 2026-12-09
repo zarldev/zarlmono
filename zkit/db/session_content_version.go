@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/zarldev/zarlmono/zkit/db/gen"
 )
 
 // SessionContentVersion is an opaque equality token for all stored session-row
@@ -25,6 +27,27 @@ func (s *Store) SessionVersion(ctx context.Context, id string) (SessionContentVe
 	if err != nil {
 		return SessionContentVersion{}, fmt.Errorf("observe session content: %w", err)
 	}
+	return sessionRowVersion(row)
+}
+
+// GetSessionWithVersion returns the session and the version of that same row
+// for a later guarded mutation. A missing session returns ErrNotFound.
+func (s *Store) GetSessionWithVersion(ctx context.Context, id string) (SessionRecord, SessionContentVersion, error) {
+	row, err := s.read.GetSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionRecord{}, SessionContentVersion{}, ErrNotFound
+	}
+	if err != nil {
+		return SessionRecord{}, SessionContentVersion{}, fmt.Errorf("observe session %q: %w", id, err)
+	}
+	version, err := sessionRowVersion(row)
+	if err != nil {
+		return SessionRecord{}, SessionContentVersion{}, err
+	}
+	return toSessionRecord(row), version, nil
+}
+
+func sessionRowVersion(row gen.GetSessionRow) (SessionContentVersion, error) {
 	// This is a process-local equality fingerprint, not a JSON wire format.
 	// Include the complete generated row automatically as its schema evolves.
 	data, err := json.Marshal(row) //nolint:musttag // generated storage fields intentionally define this opaque fingerprint
@@ -102,6 +125,32 @@ func (s *Store) DeleteSessionVersioned(ctx context.Context, id string, expected 
 		return tx.DeleteSession(ctx, id)
 	})
 	return err
+}
+
+// DeleteSessionAndClearActiveVersioned deletes an unchanged workspace session and
+// clears only its matching active selection in the same transaction. If absence
+// was observed and the row is still absent, it only cleans up the stale selection.
+func (s *Store) DeleteSessionAndClearActiveVersioned(ctx context.Context, workspace, id string, expected SessionContentVersion) error {
+	return s.WithTx(ctx, func(tx *Store) error {
+		if err := tx.checkSessionVersion(ctx, id, expected); err != nil {
+			return err
+		}
+		if expected != (SessionContentVersion{}) {
+			n, err := tx.q.DeleteWorkspaceSession(ctx, gen.DeleteWorkspaceSessionParams{Workspace: workspace, ID: id})
+			if err != nil {
+				return fmt.Errorf("delete workspace session: %w", err)
+			}
+			if n == 0 {
+				return ErrCheckpointConflict
+			}
+		}
+		if err := tx.q.ClearMatchingSessionSelection(ctx, gen.ClearMatchingSessionSelectionParams{
+			SettingKey: activeSessionSettingKey, SessionID: id, Workspace: workspace,
+		}); err != nil {
+			return fmt.Errorf("clear active session: %w", err)
+		}
+		return nil
+	})
 }
 
 // RenameSessionVersioned changes only the label of an unchanged row and returns

@@ -1,8 +1,7 @@
 package tui
 
 import (
-	"context"
-	"fmt"
+	"errors"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -17,6 +16,13 @@ type introSessionRenamedMsg struct {
 
 type introSessionDeletedMsg struct{ ID string }
 
+type introSessionConflictMsg string
+
+const (
+	deleteConflict   introSessionConflictMsg = "Session changed or disappeared. Nothing was deleted. Review the session list before trying again."
+	metadataConflict introSessionConflictMsg = "Session changed or disappeared. Your edit was not applied. Review the session list before trying again."
+)
+
 type introSessionDeleteFailedMsg struct{ Error string }
 
 type introSessionPinnedMsg struct {
@@ -25,22 +31,11 @@ type introSessionPinnedMsg struct {
 	PinnedAt time.Time
 }
 
-func ensureSessionWorkspace(ctx context.Context, store *db.Store, id, workspace string) error {
-	record, err := store.GetSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if record.Workspace != workspace {
-		return fmt.Errorf("session %q belongs to workspace %q", id, record.Workspace)
-	}
-	return nil
-}
-
 type introSessionPinFailedMsg struct{ Error string }
 
 type introSessionRenameFailedMsg struct{ Error string }
 
-func (m *UI) renameIntroSession(id, label string) tea.Cmd {
+func (m *UI) renameIntroSession(id string, observed db.SessionLabel, label string) tea.Cmd {
 	label = normalizeSessionLabel(label)
 	if m.settings == nil || m.settings.Store == nil {
 		return func() tea.Msg { return introSessionRenameFailedMsg{Error: "session store unavailable"} }
@@ -49,36 +44,70 @@ func (m *UI) renameIntroSession(id, label string) tea.Cmd {
 	ctx := m.appContext()
 	workspace := m.settings.WorkspaceRoot()
 	return func() tea.Msg {
-		if err := ensureSessionWorkspace(ctx, store, id, workspace); err != nil {
-			return introSessionRenameFailedMsg{Error: err.Error()}
-		}
-		if err := store.RenameSession(ctx, id, label); err != nil {
+		if err := store.RenameSessionIfUnchanged(ctx, workspace, id, observed, label); err != nil {
+			if errors.Is(err, db.ErrSessionMetadataConflict) {
+				return metadataConflict
+			}
 			return introSessionRenameFailedMsg{Error: err.Error()}
 		}
 		return introSessionRenamedMsg{ID: id, Label: label}
 	}
 }
 
-func (m *UI) deleteIntroSession(id string) tea.Cmd {
-	if m.settings == nil || m.settings.Store == nil {
-		return func() tea.Msg { return introSessionDeleteFailedMsg{Error: "session store unavailable"} }
+func (m *UI) openIntroDeleteConfirmation(id string) {
+	record, version, err := m.settings.Store.GetSessionWithVersion(m.appContext(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		m.refreshSessionConflict(deleteConflict)
+		return
 	}
-	store := m.settings.Store
-	ctx := m.appContext()
-	settings := m.settings
-	workspace := settings.WorkspaceRoot()
-	return func() tea.Msg {
-		if err := ensureSessionWorkspace(ctx, store, id, workspace); err != nil {
-			return introSessionDeleteFailedMsg{Error: err.Error()}
-		}
-		if err := clearPersistedSession(ctx, settings, id); err != nil {
-			return introSessionDeleteFailedMsg{Error: err.Error()}
-		}
-		return introSessionDeletedMsg{ID: id}
+	if err != nil {
+		m.intro.err = err.Error()
+		return
+	}
+	if record.Workspace == "" || record.Workspace != m.settings.WorkspaceRoot() {
+		m.refreshSessionConflict(deleteConflict)
+		return
+	}
+	label := introSessionDisplayLabel(savedSessionSummary(record))
+	m.overlay.push(newDeleteSessionConfirmDialog(actionDeleteSession{id: id, version: version}, label))
+}
+
+func (m *UI) refreshSessionConflict(notice introSessionConflictMsg) {
+	p := m.intro
+	if p == nil {
+		return
+	}
+	p.err = string(notice)
+	sessions, err := listPickerSessions(m.appContext(), m.settings.Store)
+	if err != nil {
+		p.err += " Refresh: " + err.Error()
+		return
+	}
+	selected, _ := p.selectedSession()
+	p.sessions = sessions
+	p.rebuildSessionSearch(selected.ID, p.cursor)
+	if len(sessions) == 0 {
+		p.focusPrompt()
 	}
 }
 
-func (m *UI) setIntroSessionPinned(id string, pinned bool) tea.Cmd {
+func (m *UI) deleteIntroSession(confirmed actionDeleteSession) tea.Cmd {
+	ctx := m.appContext()
+	store := m.settings.Store
+	workspace := m.settings.WorkspaceRoot()
+	return func() tea.Msg {
+		if err := store.DeleteSessionAndClearActiveVersioned(ctx, workspace, confirmed.id, confirmed.version); err != nil {
+			if errors.Is(err, db.ErrCheckpointConflict) {
+				return deleteConflict
+			}
+			return introSessionDeleteFailedMsg{Error: err.Error()}
+		}
+		return introSessionDeletedMsg{ID: confirmed.id}
+	}
+}
+
+func (m *UI) setIntroSessionPinned(id string, observed db.SessionPin) tea.Cmd {
+	pinned := !observed.Pinned
 	if m.settings == nil || m.settings.Store == nil {
 		return func() tea.Msg { return introSessionPinFailedMsg{Error: "session store unavailable"} }
 	}
@@ -90,10 +119,10 @@ func (m *UI) setIntroSessionPinned(id string, pinned bool) tea.Cmd {
 	ctx := m.appContext()
 	workspace := m.settings.WorkspaceRoot()
 	return func() tea.Msg {
-		if err := ensureSessionWorkspace(ctx, store, id, workspace); err != nil {
-			return introSessionPinFailedMsg{Error: err.Error()}
-		}
-		if err := store.SetSessionPinned(ctx, id, pinned, pinnedAt); err != nil {
+		if err := store.ToggleSessionPinIfUnchanged(ctx, workspace, id, observed, pinnedAt); err != nil {
+			if errors.Is(err, db.ErrSessionMetadataConflict) {
+				return metadataConflict
+			}
 			return introSessionPinFailedMsg{Error: err.Error()}
 		}
 		return introSessionPinnedMsg{ID: id, Pinned: pinned, PinnedAt: pinnedAt}
@@ -112,28 +141,28 @@ func (m *UI) applyIntroSessionRenamed(msg introSessionRenamedMsg) {
 		}
 	}
 	m.intro.err = ""
-	m.intro.refreshMatches(string(m.intro.searchQuery))
+	selected, _ := m.intro.selectedSession()
+	m.intro.rebuildSessionSearch(selected.ID, 0)
 }
 
 func (m *UI) applyIntroSessionDeleted(msg introSessionDeletedMsg) {
 	if m.intro == nil {
 		return
 	}
+	selected, _ := m.intro.selectedSession()
+	fallback := m.intro.cursor
 	for index := range m.intro.sessions {
 		if m.intro.sessions[index].ID != msg.ID {
 			continue
 		}
 		m.intro.sessions = append(m.intro.sessions[:index], m.intro.sessions[index+1:]...)
-		if len(m.intro.sessions) == 0 {
-			m.intro.cursor = 0
-			m.intro.focus = introFocusPrompt
-		} else if m.intro.cursor >= len(m.intro.sessions) {
-			m.intro.cursor = len(m.intro.sessions) - 1
-		}
 		break
 	}
 	m.intro.err = ""
-	m.intro.refreshMatches(string(m.intro.searchQuery))
+	m.intro.rebuildSessionSearch(selected.ID, fallback)
+	if len(m.intro.sessions) == 0 {
+		m.intro.focusPrompt()
+	}
 }
 
 func (m *UI) applyIntroSessionPinned(msg introSessionPinnedMsg) {

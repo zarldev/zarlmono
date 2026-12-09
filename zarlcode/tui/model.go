@@ -560,6 +560,9 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case introSessionDeletedMsg:
 		m.applyIntroSessionDeleted(msg)
 		return m, nil
+	case introSessionConflictMsg:
+		m.refreshSessionConflict(msg)
+		return m, nil
 	case introSessionDeleteFailedMsg:
 		if m.intro != nil {
 			m.intro.err = msg.Error

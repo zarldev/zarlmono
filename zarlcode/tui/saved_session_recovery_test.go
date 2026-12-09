@@ -126,6 +126,13 @@ func TestSavedRecoveryRequiresReviewedConfirmationAndPreservesSource(t *testing.
 			if err := f.store.SetSetting(t.Context(), f.ws.Root(), "active_session", "other-session"); err != nil {
 				t.Fatal(err)
 			}
+			if scenario == "recover" {
+				if err := f.store.SaveSession(t.Context(), db.SessionRecord{
+					ID: "foreign-draft", Workspace: t.TempDir(), Label: "Foreign saved draft", PendingJSON: []byte(`"draft"`),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ui := recoveryUI(t, f, true)
 			if err := ui.OpenSavedSessionInspection(t.Context(), id); err != nil {
 				t.Fatal(err)
@@ -203,6 +210,9 @@ func TestSavedRecoveryRequiresReviewedConfirmationAndPreservesSource(t *testing.
 					t.Fatal("cancel/conflict changed active selection")
 				}
 				return
+			}
+			if out := ansi.Strip(ui.View().Content); !strings.Contains(out, "Foreign saved draft") {
+				t.Fatalf("recovery dropped the foreign session from the picker:\n%s", out)
 			}
 			if active == id || active == "other-session" {
 				t.Fatalf("child not created: %s", ansi.Strip(ui.View().Content))

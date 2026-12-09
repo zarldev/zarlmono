@@ -9,13 +9,21 @@ WHERE workspace = ?
 ORDER BY updated_at DESC;
 
 -- name: ListSessionSummariesByWorkspace :many
-SELECT id, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
        pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
        CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
        CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
 FROM sessions
 WHERE workspace = ?
 ORDER BY pinned DESC, pinned_at DESC, updated_at DESC;
+
+-- name: ListAllSessionSummaries :many
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+       pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
+       CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
+       CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
+FROM sessions
+ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC;
 
 -- name: UpsertSession :exec
 INSERT INTO sessions (
@@ -74,6 +82,24 @@ WHERE id = ?;
 
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = ?;
+
+-- name: ClearMatchingSessionSelection :exec
+DELETE FROM settings
+WHERE key = sqlc.arg(setting_key) AND value = sqlc.arg(session_id)
+  AND workspace = sqlc.arg(workspace) AND workspace <> '';
+
+-- name: DeleteWorkspaceSession :execrows
+DELETE FROM sessions WHERE id = ? AND workspace = ? AND workspace <> '';
+
+-- name: RenameSessionIfUnchanged :execrows
+UPDATE sessions SET label = sqlc.arg(new_label), label_manual = 1
+WHERE id = sqlc.arg(id) AND workspace = sqlc.arg(workspace) AND workspace <> ''
+  AND label = sqlc.arg(old_label) AND label_manual = sqlc.arg(old_manual);
+
+-- name: SetSessionPinIfUnchanged :execrows
+UPDATE sessions SET pinned = sqlc.arg(new_pin), pinned_at = sqlc.narg(new_time)
+WHERE id = sqlc.arg(id) AND workspace = sqlc.arg(workspace) AND workspace <> ''
+  AND pinned = sqlc.arg(old_pin) AND COALESCE(pinned_at, 0) = CAST(sqlc.arg(old_time) AS INTEGER);
 
 -- name: DeleteEmptySession :exec
 -- Empty == default context/pending. Used to clean up a draft-only session

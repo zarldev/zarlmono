@@ -10,6 +10,23 @@ import (
 	"database/sql"
 )
 
+const clearMatchingSessionSelection = `-- name: ClearMatchingSessionSelection :exec
+DELETE FROM settings
+WHERE key = ?1 AND value = ?2
+  AND workspace = ?3 AND workspace <> ''
+`
+
+type ClearMatchingSessionSelectionParams struct {
+	SettingKey string
+	SessionID  string
+	Workspace  string
+}
+
+func (q *Queries) ClearMatchingSessionSelection(ctx context.Context, arg ClearMatchingSessionSelectionParams) error {
+	_, err := q.db.ExecContext(ctx, clearMatchingSessionSelection, arg.SettingKey, arg.SessionID, arg.Workspace)
+	return err
+}
+
 const clearSessionDraft = `-- name: ClearSessionDraft :exec
 UPDATE sessions SET pending_json = '[]' WHERE id = ?
 `
@@ -42,6 +59,23 @@ DELETE FROM sessions WHERE id = ?
 func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteSession, id)
 	return err
+}
+
+const deleteWorkspaceSession = `-- name: DeleteWorkspaceSession :execrows
+DELETE FROM sessions WHERE id = ? AND workspace = ? AND workspace <> ''
+`
+
+type DeleteWorkspaceSessionParams struct {
+	ID        string
+	Workspace string
+}
+
+func (q *Queries) DeleteWorkspaceSession(ctx context.Context, arg DeleteWorkspaceSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteWorkspaceSession, arg.ID, arg.Workspace)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getSession = `-- name: GetSession :one
@@ -102,8 +136,78 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 	return i, err
 }
 
+const listAllSessionSummaries = `-- name: ListAllSessionSummaries :many
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+       pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
+       CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
+       CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
+FROM sessions
+ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC
+`
+
+type ListAllSessionSummariesRow struct {
+	ID                 string
+	Workspace          string
+	Label              string
+	LabelManual        int64
+	AgentName          string
+	Provider           string
+	Model              string
+	CreatedAt          int64
+	UpdatedAt          int64
+	MessageCount       int64
+	Pinned             int64
+	PinnedAt           sql.NullInt64
+	ChangedFileCount   int64
+	PlanCompletedCount int64
+	PlanTotalCount     int64
+	HasDraft           int64
+	HasTranscript      int64
+}
+
+func (q *Queries) ListAllSessionSummaries(ctx context.Context) ([]ListAllSessionSummariesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllSessionSummaries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllSessionSummariesRow{}
+	for rows.Next() {
+		var i ListAllSessionSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Workspace,
+			&i.Label,
+			&i.LabelManual,
+			&i.AgentName,
+			&i.Provider,
+			&i.Model,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MessageCount,
+			&i.Pinned,
+			&i.PinnedAt,
+			&i.ChangedFileCount,
+			&i.PlanCompletedCount,
+			&i.PlanTotalCount,
+			&i.HasDraft,
+			&i.HasTranscript,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionSummariesByWorkspace = `-- name: ListSessionSummariesByWorkspace :many
-SELECT id, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
+SELECT id, workspace, label, label_manual, agent_name, provider, model, created_at, updated_at, message_count,
        pinned, pinned_at, changed_file_count, plan_completed_count, plan_total_count,
        CASE WHEN pending_json IS NOT NULL AND TRIM(pending_json) NOT IN ('', '[]', 'null') THEN 1 ELSE 0 END AS has_draft,
        CASE WHEN EXISTS (SELECT 1 FROM session_transcripts st WHERE st.session_id = sessions.id) THEN 1 ELSE 0 END AS has_transcript
@@ -114,6 +218,7 @@ ORDER BY pinned DESC, pinned_at DESC, updated_at DESC
 
 type ListSessionSummariesByWorkspaceRow struct {
 	ID                 string
+	Workspace          string
 	Label              string
 	LabelManual        int64
 	AgentName          string
@@ -142,6 +247,7 @@ func (q *Queries) ListSessionSummariesByWorkspace(ctx context.Context, workspace
 		var i ListSessionSummariesByWorkspaceRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Workspace,
 			&i.Label,
 			&i.LabelManual,
 			&i.AgentName,
@@ -263,6 +369,34 @@ func (q *Queries) RenameSession(ctx context.Context, arg RenameSessionParams) er
 	return err
 }
 
+const renameSessionIfUnchanged = `-- name: RenameSessionIfUnchanged :execrows
+UPDATE sessions SET label = ?1, label_manual = 1
+WHERE id = ?2 AND workspace = ?3 AND workspace <> ''
+  AND label = ?4 AND label_manual = ?5
+`
+
+type RenameSessionIfUnchangedParams struct {
+	NewLabel  string
+	ID        string
+	Workspace string
+	OldLabel  string
+	OldManual int64
+}
+
+func (q *Queries) RenameSessionIfUnchanged(ctx context.Context, arg RenameSessionIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameSessionIfUnchanged,
+		arg.NewLabel,
+		arg.ID,
+		arg.Workspace,
+		arg.OldLabel,
+		arg.OldManual,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const saveSessionDraft = `-- name: SaveSessionDraft :exec
 INSERT INTO sessions (
     id, workspace, label, label_manual, agent_name, provider, model,
@@ -304,6 +438,36 @@ func (q *Queries) SaveSessionDraft(ctx context.Context, arg SaveSessionDraftPara
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const setSessionPinIfUnchanged = `-- name: SetSessionPinIfUnchanged :execrows
+UPDATE sessions SET pinned = ?1, pinned_at = ?2
+WHERE id = ?3 AND workspace = ?4 AND workspace <> ''
+  AND pinned = ?5 AND COALESCE(pinned_at, 0) = CAST(?6 AS INTEGER)
+`
+
+type SetSessionPinIfUnchangedParams struct {
+	NewPin    int64
+	NewTime   sql.NullInt64
+	ID        string
+	Workspace string
+	OldPin    int64
+	OldTime   int64
+}
+
+func (q *Queries) SetSessionPinIfUnchanged(ctx context.Context, arg SetSessionPinIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionPinIfUnchanged,
+		arg.NewPin,
+		arg.NewTime,
+		arg.ID,
+		arg.Workspace,
+		arg.OldPin,
+		arg.OldTime,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setSessionPinned = `-- name: SetSessionPinned :exec

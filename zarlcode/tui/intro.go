@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
 
+	"github.com/zarldev/zarlmono/zkit/db"
 	"github.com/zarldev/zarlmono/zkit/tui/theme"
 )
 
@@ -33,22 +35,26 @@ const (
 )
 
 type introPane struct {
-	wsRoot        string
-	sessions      []sessionSummary
-	cursor        int
-	focus         introFocus
-	searching     bool
-	searchQuery   []rune
-	matches       []int
-	renaming      bool
-	prompt        []rune
-	pos           int
-	err           string
-	provider      string
-	model         string
-	setupRequired bool
-	setupBlocked  bool
-	setupError    string
+	wsRoot         string
+	sessions       []sessionSummary
+	cursor         int
+	focus          introFocus
+	searching      bool
+	searchQuery    []rune
+	matches        []int
+	documents      []searchDocument // normalized search text, in sessions order
+	renameID       string
+	renameObserved db.SessionLabel
+	renameInput    composer
+	blockedID      string // session whose workspace guidance was requested
+	prompt         []rune
+	pos            int
+	err            string
+	provider       string
+	model          string
+	setupRequired  bool
+	setupBlocked   bool
+	setupError     string
 }
 
 func newIntroPane(wsRoot string, sessions []sessionSummary, provider, model string) *introPane {
@@ -65,7 +71,7 @@ func newIntroPane(wsRoot string, sessions []sessionSummary, provider, model stri
 
 func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	if p.setupRequired && p.setupBlocked {
-		if msg.String() == "enter" {
+		if msg.String() == "enter" && p.renameID == "" {
 			p.err = "configure a usable provider before starting; v inspects saved history"
 			return nil
 		}
@@ -81,7 +87,7 @@ func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 			if p.focus == introFocusPrompt {
 				p.focus = introFocusSessions
 			} else {
-				p.focus = introFocusPrompt
+				p.focusPrompt()
 			}
 		}
 		return nil
@@ -90,15 +96,15 @@ func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	if p.searching {
 		return p.handleSearchKey(m, msg)
 	}
-	if p.renaming {
+	if p.renameID != "" {
 		return p.handleRenameKey(m, msg)
 	}
 	if msg.String() == "ctrl+n" {
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			p.focus = introFocusSessions
-			p.renaming = true
-			p.prompt = []rune(session.Label)
-			p.pos = len(p.prompt)
+			p.renameID = session.ID
+			p.renameObserved = db.SessionLabel{Text: session.Label, Manual: session.LabelManual}
+			p.renameInput.setText(session.Label)
 			p.err = ""
 		}
 		return nil
@@ -109,12 +115,14 @@ func (p *introPane) handleKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	return p.handleSessionKey(m, msg)
 }
 
-// handlePaste inserts pasted/clipboard text into the prompt field.
 func (p *introPane) handlePaste(content string) {
-	if p.focus == introFocusPrompt || p.renaming {
-		p.insert(content)
-	} else if p.searching {
+	switch {
+	case p.renameID != "":
+		p.insertName(content)
+	case p.searching:
 		p.insertSearch(content)
+	case p.focus == introFocusPrompt:
+		p.insert(content)
 	}
 }
 
@@ -142,6 +150,7 @@ func (p *introPane) handlePromptKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		return m.dismissIntroFresh(strings.TrimSpace(string(p.prompt)))
 	case "esc":
 		p.err = ""
+		p.blockedID = ""
 	case "backspace":
 		p.backspace()
 	case "delete":
@@ -184,133 +193,118 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 		p.refreshMatches("")
 	case "p":
 		return p.toggleSelectedSessionPin(m)
-	case "ctrl+n":
-		if session, ok := p.selectedSession(); ok {
-			p.renaming = true
-			p.prompt = []rune(session.Label)
-			p.pos = len(p.prompt)
-			p.err = ""
-		}
 	case "v":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			if err := m.OpenSavedSessionInspection(m.appContext(), session.ID); err != nil {
 				p.err = err.Error()
 			}
 		}
 	case "enter":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			return m.resumeIntroSession(session.ID)
 		}
 	case "esc":
 		p.err = ""
-		p.focus = introFocusPrompt
+		p.focusPrompt()
 	case "up", "k":
-		if p.cursor > 0 {
-			p.cursor--
-		}
+		p.selectMatch(p.cursor - 1)
 	case "down", "j":
-		if p.cursor < len(p.matches)-1 {
-			p.cursor++
-		}
+		p.selectMatch(p.cursor + 1)
 	case "home", "g":
-		p.cursor = 0
+		p.selectMatch(0)
 	case "end", "G":
-		if len(p.matches) > 0 {
-			p.cursor = len(p.matches) - 1
-		}
+		p.selectMatch(len(p.matches) - 1)
 	case "pgup", "ctrl+u":
-		p.cursor -= introVisibleSessions
-		if p.cursor < 0 {
-			p.cursor = 0
-		}
+		p.selectMatch(p.cursor - introVisibleSessions)
 	case "d", "delete":
-		if session, ok := p.selectedSession(); ok {
-			m.overlay.push(newDeleteSessionConfirmDialog(session.ID, introSessionDisplayLabel(session)))
+		if session, ok := p.selectedLocalSession(); ok {
+			m.openIntroDeleteConfirmation(session.ID)
 		}
 	case "pgdown", "ctrl+d":
-		if len(p.matches) > 0 {
-			p.cursor += introVisibleSessions
-			if p.cursor >= len(p.matches) {
-				p.cursor = len(p.matches) - 1
-			}
-		}
+		p.selectMatch(p.cursor + introVisibleSessions)
 	}
 	return nil
 }
 
 func (p *introPane) toggleSelectedSessionPin(m *UI) tea.Cmd {
-	session, ok := p.selectedSession()
+	session, ok := p.selectedLocalSession()
 	if !ok {
 		return nil
 	}
 	p.err = ""
-	return m.setIntroSessionPinned(session.ID, !session.Pinned)
+	return m.setIntroSessionPinned(session.ID, db.SessionPin{Pinned: session.Pinned, At: session.PinnedAt})
+}
+
+func (p *introPane) endRename() {
+	p.renameID = ""
+	p.renameObserved = db.SessionLabel{}
+	p.renameInput = composer{}
+}
+
+// Leaving the picker discards only its transient editors, never the prompt.
+func (p *introPane) focusPrompt() {
+	if p.searching {
+		p.endSearch()
+	}
+	p.endRename()
+	p.blockedID = ""
+	p.focus = introFocusPrompt
+}
+
+func (p *introPane) insertName(text string) {
+	remaining := maxSessionLabelRunes - len(p.renameInput.value)
+	if remaining > 0 {
+		runes := []rune(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text))
+		p.renameInput.insert(string(runes[:min(len(runes), remaining)]))
+	}
 }
 
 func (p *introPane) handleRenameKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "ctrl+c", "ctrl+n":
-		p.renaming = false
-		p.prompt = nil
-		p.pos = 0
+		p.endRename()
 	case "enter":
-		session, ok := p.selectedSession()
-		if !ok {
-			return nil
-		}
-		label := normalizeSessionLabel(string(p.prompt))
-		p.renaming = false
-		p.prompt = nil
-		p.pos = 0
-		return m.renameIntroSession(session.ID, label)
+		id, observed, name := p.renameID, p.renameObserved, p.renameInput.text()
+		p.endRename()
+		return m.renameIntroSession(id, observed, name)
 	case "backspace":
-		p.backspace()
+		p.renameInput.backspace()
 	case "delete":
-		if p.pos < len(p.prompt) {
-			p.prompt = append(p.prompt[:p.pos], p.prompt[p.pos+1:]...)
-		}
+		p.renameInput.deleteForward()
 	case "left":
-		if p.pos > 0 {
-			p.pos--
-		}
+		p.renameInput.left()
 	case "right":
-		if p.pos < len(p.prompt) {
-			p.pos++
-		}
+		p.renameInput.right()
 	case "home":
-		p.pos = 0
+		p.renameInput.cursor = 0
 	case "end":
-		p.pos = len(p.prompt)
+		p.renameInput.cursor = len(p.renameInput.value)
 	default:
-		if msg.Text != "" && len(p.prompt) < maxSessionLabelRunes {
-			runes := []rune(msg.Text)
-			if remaining := maxSessionLabelRunes - len(p.prompt); len(runes) > remaining {
-				runes = runes[:remaining]
-			}
-			p.insert(string(runes))
+		if msg.Text != "" {
+			p.insertName(msg.Text)
 		}
 	}
 	return nil
 }
 
+func (p *introPane) endSearch() {
+	p.searching = false
+	p.searchQuery = nil
+	p.refreshMatches("")
+}
+
 func (p *introPane) handleSearchKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "ctrl+c":
-		p.searching = false
-		p.searchQuery = nil
-		p.refreshMatches("")
+		p.endSearch()
 	case "enter":
-		if session, ok := p.selectedSession(); ok {
+		if session, ok := p.selectedLocalSession(); ok {
 			return m.resumeIntroSession(session.ID)
 		}
 	case "up":
-		if p.cursor > 0 {
-			p.cursor--
-		}
+		p.selectMatch(p.cursor - 1)
 	case "down":
-		if p.cursor < len(p.matches)-1 {
-			p.cursor++
-		}
+		p.selectMatch(p.cursor + 1)
 	case "backspace":
 		if len(p.searchQuery) > 0 {
 			p.searchQuery = p.searchQuery[:len(p.searchQuery)-1]
@@ -380,6 +374,9 @@ func (p *introPane) draw(scr uv.Screen, area uv.Rectangle, planMode bool) {
 	if p.err != "" {
 		infoBlock = append(infoBlock, palette.Error.On("session: "+p.err), "")
 	}
+	if hint := p.workspaceHint(); hint != "" {
+		infoBlock = append(infoBlock, palette.Muted.On(hint), "")
+	}
 	infoBlock = append(infoBlock, p.promptLines(w, planMode)...)
 	if m := p.modelLine(); m != "" {
 		infoBlock = append(infoBlock, m)
@@ -388,14 +385,14 @@ func (p *introPane) draw(scr uv.Screen, area uv.Rectangle, planMode bool) {
 		infoBlock = append(infoBlock, m)
 	}
 	infoBlock = append(infoBlock, "")
-	infoBlock = append(infoBlock, p.sessionLines()...)
+	infoBlock = append(infoBlock, p.sessionLines(w)...)
 	infoBlock = append(infoBlock, "")
 	infoBlock = append(infoBlock, p.footer())
 	drawSplash(scr, area, logoCol, infoBlock)
 }
 
 func (p *introPane) activeLine() string {
-	return palette.Muted.On("workspace  ") + palette.Subtle.On(p.wsRoot)
+	return palette.Muted.On("workspace  ") + palette.Subtle.On(shortenHome(p.wsRoot))
 }
 
 func (p *introPane) modelLine() string {
@@ -507,9 +504,9 @@ func padStyled(s string, width int) string {
 	return s
 }
 
-func (p *introPane) sessionLines() []string {
-	head := "sessions"
-	if p.renaming {
+func (p *introPane) sessionLines(width int) []string {
+	head := "sessions · all workspaces"
+	if p.renameID != "" {
 		head = "rename session"
 	} else if p.searching {
 		head = "search sessions: " + string(p.searchQuery) + "▏"
@@ -530,52 +527,102 @@ func (p *introPane) sessionLines() []string {
 	}
 	end := min(start+introVisibleSessions, len(p.matches))
 	style := terminalChrome()
+	markerWidth := ansi.StringWidth(style.Marker(false, false))
+	labelWidth := min(42, max(1, (width-markerWidth)/3))
+	metadataWidth := width - markerWidth - labelWidth - 2
 	for displayIndex := start; displayIndex < end; displayIndex++ {
 		s := p.sessions[p.matches[displayIndex]]
-		label := introSessionDisplayLabel(s)
-		if p.renaming && displayIndex == p.cursor {
-			label = string(p.prompt)
-			if label == "" {
-				label = "(unnamed)"
-			}
-			label += "▏"
-		}
+		prefix := ""
 		if s.Pinned {
-			label = "★ " + label
+			prefix = "★ "
 		}
-		label = truncateRunes(label, 42)
-
-		metadata := introSessionMetadata(s)
-		row := fmt.Sprintf("%-42s  %s", label, metadata)
-		out = append(out, listRow(style, row, "", ansi.StringWidth(row)+2, displayIndex == p.cursor))
+		row := ansi.Truncate(prefix+introSessionDisplayLabel(s), labelWidth, "…")
+		if p.renameID != "" && s.ID == p.renameID {
+			row = renameWindow(p.renameInput, prefix, labelWidth)
+		}
+		if metadata := introSessionMetadata(s, metadataWidth); metadata != "" {
+			row = padStyled(row, labelWidth) + "  " + metadata
+		}
+		out = append(out, listRow(style, row, "", min(width, ansi.StringWidth(row)+markerWidth), displayIndex == p.cursor))
 	}
 	return out
 }
 
-func introSessionMetadata(session sessionSummary) string {
+// renameWindow reserves a cell for the caret before clipping either side.
+func renameWindow(input composer, prefix string, width int) string {
+	if width <= 1 {
+		return "▏"
+	}
+	left := prefix + string(input.value[:input.cursor])
+	if cells := ansi.StringWidth(left); cells >= width {
+		left = "…" + ansi.Cut(left, cells-(width-2), cells)
+	}
+	right := ansi.Truncate(string(input.value[input.cursor:]), width-1-ansi.StringWidth(left), "")
+	return left + "▏" + right
+}
+
+func introSessionMetadata(session sessionSummary, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	const sep = " · "
+	prefix := ""
+	if session.HasDraft {
+		prefix = "Draft" + sep
+		if width <= ansi.StringWidth(prefix) {
+			return ansi.Truncate("Draft", width, "")
+		}
+	}
+	available := width - ansi.StringWidth(prefix)
 	parts := make([]string, 0, 6)
 	if !session.SavedAt.IsZero() {
 		parts = append(parts, formatAgo(time.Since(session.SavedAt)))
 	} else {
 		parts = append(parts, "saved")
 	}
+	parts = append(parts, fmt.Sprintf("%d msgs", session.Messages))
+	// Reserve space for recency and message count, but let the workspace use
+	// at least two thirds of the available space. Extra fields yield to it.
+	detailsWidth := ansi.StringWidth(sep + strings.Join(parts, sep))
+	pathWidth := available - min(detailsWidth, available/3)
 	if session.AgentName != "" {
 		parts = append(parts, session.AgentName)
 	}
 	if session.Model != "" {
 		parts = append(parts, session.Model)
 	}
-	if session.HasDraft {
-		parts = append(parts, "Draft")
-	}
-	parts = append(parts, fmt.Sprintf("%d msgs", session.Messages))
 	if session.PlanTotalCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d/%d plan", session.PlanCompletedCount, session.PlanTotalCount))
 	}
 	if session.ChangedFileCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d files", session.ChangedFileCount))
 	}
-	return strings.Join(parts, " · ")
+
+	workspace := "unknown workspace"
+	if session.Workspace != "" {
+		workspace = strconv.QuoteToGraphic(shortenHome(session.Workspace))
+		if cells := ansi.StringWidth(workspace); cells > pathWidth {
+			if pathWidth < 4 {
+				workspace = "…"
+			} else {
+				workspace = ansi.TruncateLeft(workspace, cells-pathWidth+2, `"…`)
+			}
+		}
+	} else {
+		workspace = ansi.Truncate(workspace, available, "…")
+	}
+	remaining := available - ansi.StringWidth(workspace)
+	var metadata strings.Builder
+	metadata.WriteString(prefix)
+	metadata.WriteString(workspace)
+	for _, part := range parts {
+		if cells := ansi.StringWidth(sep) + ansi.StringWidth(part); cells <= remaining {
+			metadata.WriteString(sep)
+			metadata.WriteString(part)
+			remaining -= cells
+		}
+	}
+	return metadata.String()
 }
 
 func (p *introPane) selectedSession() (sessionSummary, bool) {
@@ -589,21 +636,63 @@ func (p *introPane) selectedSession() (sessionSummary, bool) {
 	return p.sessions[index], true
 }
 
-func (p *introPane) refreshMatches(query string) {
-	selectedID := ""
-	if selected, ok := p.selectedSession(); ok {
-		selectedID = selected.ID
-	}
-	p.refreshMatchesPreserving(query, selectedID)
+func (p *introPane) ownsSession(session sessionSummary) bool {
+	return session.Workspace != "" && session.Workspace == p.wsRoot
 }
 
-func (p *introPane) refreshMatchesPreserving(query, selectedID string) {
-	documents := make([]searchDocument, len(p.sessions))
-	for index, session := range p.sessions {
-		documents[index] = searchDocument{ID: session.ID, Fields: []string{session.Label, session.AgentName, session.Model, session.ID}}
+// Foreign sessions are visible for discovery, but the running application is
+// bound to its launch workspace. Never dispatch picker actions against another.
+func (p *introPane) selectedLocalSession() (sessionSummary, bool) {
+	session, ok := p.selectedSession()
+	if !ok {
+		return sessionSummary{}, false
 	}
-	p.matches = searchDocuments(documents, query)
-	p.cursor = preserveSearchSelection(documents, p.matches, selectedID)
+	if p.ownsSession(session) {
+		return session, true
+	}
+	p.blockedID = session.ID
+	return sessionSummary{}, false
+}
+
+func (p *introPane) workspaceHint() string {
+	session, ok := p.selectedSession()
+	if !ok || p.blockedID == "" || p.blockedID != session.ID {
+		return ""
+	}
+	if session.Workspace == "" {
+		return "The original workspace for this session is unknown."
+	}
+	return "Open zarlcode from " + strconv.QuoteToGraphic(session.Workspace) + " to manage this session."
+}
+
+func (p *introPane) selectMatch(index int) {
+	p.cursor = max(0, min(index, len(p.matches)-1))
+	session, ok := p.selectedSession()
+	if p.renameID != "" && (!ok || session.ID != p.renameID) {
+		p.endRename()
+	}
+	if !ok || session.ID != p.blockedID {
+		p.blockedID = ""
+	}
+}
+
+func (p *introPane) refreshMatches(query string) {
+	selected, _ := p.selectedSession()
+	p.filterSessions(query, selected.ID, 0)
+}
+
+// Rebuild only when rows or their order change, not on every keystroke.
+func (p *introPane) rebuildSessionSearch(selectedID string, fallback int) {
+	p.documents = make([]searchDocument, len(p.sessions))
+	for i, s := range p.sessions {
+		p.documents[i] = newSearchDocument(s.ID, s.Label, s.AgentName, s.Model, s.ID, s.Workspace)
+	}
+	p.filterSessions(string(p.searchQuery), selectedID, fallback)
+}
+
+func (p *introPane) filterSessions(query, selectedID string, fallback int) {
+	p.matches = searchDocuments(p.documents, query)
+	p.selectMatch(preserveSearchSelection(p.documents, p.matches, selectedID, fallback))
 }
 
 func (p *introPane) sortSessions() {
@@ -621,7 +710,7 @@ func (p *introPane) sortSessions() {
 		}
 		return left.SavedAt.After(right.SavedAt)
 	})
-	p.refreshMatchesPreserving(string(p.searchQuery), selectedID)
+	p.rebuildSessionSearch(selectedID, 0)
 }
 
 func (p *introPane) insertSearch(text string) {
@@ -644,10 +733,40 @@ func (p *introPane) footer() string {
 	key := func(k string) string { return palette.Subtle.On(k) }
 	mut := func(s string) string { return palette.Muted.On(s) }
 	if p.focus == introFocusSessions {
-		if p.renaming {
-			return key("enter") + mut(" save name") + mut("    ") + key("esc") + mut(" cancel")
+		enterBlocked := p.setupRequired && p.setupBlocked
+		if p.renameID != "" {
+			return key("enter") + mut(" save name    ") + key("esc") + mut(" cancel    ") + key("tab") + mut(" cancel to prompt")
 		}
-		return key("↑↓") + mut(" pick") + mut("    ") + key("enter") + mut(" resume") + mut("    ") + key("v") + mut(" inspect/recover") + mut("    ") + key("p") + mut(" pin") + mut("    ") + key("/") + mut(" search") + mut("    ") + key("ctrl+n") + mut(" rename") + mut("    ") + key("tab") + mut(" prompt")
+		hint := func(k, action string) string { return key(k) + mut(" "+action) }
+		var hints []string
+		session, selected := p.selectedSession()
+		local := selected && p.ownsSession(session)
+		if selected && !local {
+			if session.Workspace == "" {
+				hints = append(hints, mut("Original workspace unknown"))
+			} else {
+				hints = append(hints, mut("Other workspace — open zarlcode there"))
+			}
+		}
+		if len(p.matches) > 1 {
+			hints = append(hints, hint("↑↓", "pick"))
+		}
+		if local && !enterBlocked {
+			hints = append(hints, hint("enter", "resume"))
+		}
+		if p.searching {
+			hints = append(hints, hint("esc", "end search"), hint("tab", "prompt"))
+		} else {
+			if local {
+				pin := "pin"
+				if session.Pinned {
+					pin = "unpin"
+				}
+				hints = append(hints, hint("v", "inspect/recover"), hint("p", pin), hint("ctrl+n", "rename"))
+			}
+			hints = append(hints, hint("/", "search"), hint("tab", "prompt"))
+		}
+		return strings.Join(hints, "    ")
 	}
 	if p.setupRequired {
 		if p.setupBlocked {

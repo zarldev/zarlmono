@@ -54,8 +54,8 @@ func (s *Store) GetSession(ctx context.Context, id string) (SessionRecord, error
 	return toSessionRecord(row), nil
 }
 
-// ListSessionSummaries returns resumable-session metadata without loading
-// large context, diff, or plan JSON blobs.
+// ListSessionSummaries returns metadata for sessions in the workspace without
+// loading large context, diff, or plan JSON blobs.
 func (s *Store) ListSessionSummaries(ctx context.Context, workspace string) ([]SessionRecord, error) {
 	rows, err := s.read.ListSessionSummariesByWorkspace(ctx, workspace)
 	if err != nil {
@@ -64,6 +64,20 @@ func (s *Store) ListSessionSummaries(ctx context.Context, workspace string) ([]S
 	out := make([]SessionRecord, len(rows))
 	for i, r := range rows {
 		out[i] = sessionSummaryRowToRecord(r)
+	}
+	return out, nil
+}
+
+// ListAllSessionSummaries returns session metadata across workspaces, with pinned
+// sessions first, without loading large context, diff, or plan JSON blobs.
+func (s *Store) ListAllSessionSummaries(ctx context.Context) ([]SessionRecord, error) {
+	rows, err := s.read.ListAllSessionSummaries(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions across workspaces: %w", err)
+	}
+	out := make([]SessionRecord, len(rows))
+	for i, r := range rows {
+		out[i] = sessionSummaryRowToRecord(gen.ListSessionSummariesByWorkspaceRow(r))
 	}
 	return out, nil
 }

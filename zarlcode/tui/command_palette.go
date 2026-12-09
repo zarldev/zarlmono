@@ -100,7 +100,7 @@ func (p *commandPalette) handlePaste(text string) {
 func (p *commandPalette) filter() {
 	documents := make([]searchDocument, len(p.entries))
 	for index, entry := range p.entries {
-		documents[index] = searchDocument{ID: entry.id.String(), Fields: append([]string{entry.label, entry.description}, entry.aliases...)}
+		documents[index] = newSearchDocument(entry.id.String(), append([]string{entry.label, entry.description}, entry.aliases...)...)
 	}
 	p.matches = searchDocuments(documents, string(p.query))
 	p.cursor = 0

@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
 
+## [zarlcode/v0.24.0] — 2026-12-07
+
+- Search saved sessions across workspaces, see which workspace owns a result, and keep the selection and caret stable while editing.
+- Preserve a newer draft when confirming a stale delete. Clear only the matching active session, and reject rename or pin actions that would overwrite another writer's change.
+- Preserve non-UTF-8 message bytes when saving and reopening ordinary sessions. This prevents new data loss; it cannot recover bytes already replaced by an older save.
+
+## [zkit/v0.24.0] — 2026-12-07
+
+- List session summaries across workspaces and read a saved session with its content version in one operation.
+- Atomically delete an unchanged session and clear its matching workspace selection. Rename and pin operations can now check workspace ownership and reject stale metadata without rejecting unrelated draft edits.
+
 ## [zarlcode/v0.23.0] — 2026-11-01
 
 ### added

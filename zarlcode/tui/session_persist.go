@@ -97,13 +97,28 @@ func listSavedSessions(ctx context.Context, store *db.Store, wsRoot string) ([]s
 	if err != nil {
 		return nil, err
 	}
+	return resumableSessionSummaries(rows), nil
+}
+
+func listPickerSessions(ctx context.Context, store *db.Store) ([]sessionSummary, error) {
+	if store == nil {
+		return nil, nil
+	}
+	rows, err := store.ListAllSessionSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return resumableSessionSummaries(rows), nil
+}
+
+func resumableSessionSummaries(rows []db.SessionRecord) []sessionSummary {
 	out := make([]sessionSummary, 0, len(rows))
 	for _, r := range rows {
 		if r.HasTranscript || r.HasDraft {
 			out = append(out, savedSessionSummary(r))
 		}
 	}
-	return out, nil
+	return out
 }
 
 func savedSessionSummary(rec db.SessionRecord) sessionSummary {
@@ -338,11 +353,9 @@ func decodeSavedSession(rec db.SessionRecord) (*savedSession, error) {
 		exactHead = &state
 		contextCache = state.Context
 	} else if len(rec.ContextJSON) > 0 {
-		if err := json.Unmarshal(rec.ContextJSON, &contextCache); err != nil {
+		contextCache, err = rewind.DecodeLegacyContext(rec.ContextJSON, rec.Provider)
+		if err != nil {
 			return nil, fmt.Errorf("decode context cache: %w", err)
-		}
-		if err := rewind.ValidateLegacyContext(contextCache, rec.Provider); err != nil {
-			return nil, fmt.Errorf("validate context cache: %w", err)
 		}
 	}
 	s := &savedSession{
@@ -417,8 +430,8 @@ func (m *UI) ActivateIntro(ctx context.Context) {
 		m.intro = newIntroPane(m.session.Workspace, nil, "", "")
 		return
 	}
-	sessions, err := listSavedSessions(ctx, m.settings.Store, m.settings.WorkspaceRoot())
-	m.intro = newIntroPane(shortenHome(m.settings.WorkspaceRoot()), sessions, m.session.Provider, m.session.Model)
+	sessions, err := listPickerSessions(ctx, m.settings.Store)
+	m.intro = newIntroPane(m.settings.WorkspaceRoot(), sessions, m.session.Provider, m.session.Model)
 	if err != nil {
 		m.intro.err = err.Error()
 	}
@@ -652,7 +665,8 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 
 	thread := m.timeline.transcriptThread()
 	target := m.live.RunTarget()
-	contextJSON, err := json.Marshal(contextCache)
+	var contextJSON []byte
+	var err error
 	if m.exactResume {
 		// Admission checks the entire retained history, not just this turn's
 		// delta. Serialize only the independently owned validated snapshot.
@@ -665,6 +679,8 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 			return nil, err
 		}
 		contextJSON, err = rewind.EncodeResume(checkpoint.Revision(), contextCache, rewindTarget(target), turnID, watermark, initial)
+	} else {
+		contextJSON, err = rewind.EncodeLegacyContext(contextCache)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("encode context cache: %w", err)
@@ -907,34 +923,6 @@ func (m *UI) clearContextAndTimeline() tea.Cmd {
 	m.session.SetSuccessToast("conversation cleared")
 	return tea.Batch(m.toastExpiryCmd(), m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistDelete,
 		generation: m.transcriptGeneration, oldID: oldID, sourceObserved: source, sourceErr: sourceErr, guarded: true}))
-}
-
-func clearPersistedSession(ctx context.Context, settings *engine.Settings, oldID string) error {
-	if settings == nil {
-		return nil
-	}
-	if oldID != "" && settings.Store != nil {
-		if e := settings.Store.DeleteSession(ctx, oldID); e != nil {
-			return fmt.Errorf("delete session: %w", e)
-		}
-	}
-	return clearActiveSession(ctx, settings, oldID)
-}
-
-func clearActiveSession(ctx context.Context, settings *engine.Settings, oldID string) error {
-	if settings == nil {
-		return nil
-	}
-	if settings.Svc != nil {
-		active, activeErr := settings.Svc.GetSetting(ctx, prefs.ScopeWorkspace, activeSessionKey)
-		if activeErr == nil && active.Value == oldID {
-			activeErr = settings.Svc.DeleteSetting(ctx, prefs.ScopeWorkspace, activeSessionKey)
-		}
-		if activeErr != nil && !errors.Is(activeErr, prefs.ErrNotFound) {
-			return fmt.Errorf("clear active session: %w", activeErr)
-		}
-	}
-	return nil
 }
 
 func formatAgo(d time.Duration) string {

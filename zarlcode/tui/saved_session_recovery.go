@@ -226,20 +226,16 @@ func (m *UI) confirmSavedRecovery(selection savedRecoverySelection) tea.Cmd {
 		m.overlay.pop()
 	}
 	m.intro.err = "Recovery child created; original preserved. Select the child to resume. No prompt or tools ran."
-	sessions, listErr := listSavedSessions(m.appContext(), m.settings.Store, m.settings.WorkspaceRoot())
+	sessions, listErr := listPickerSessions(m.appContext(), m.settings.Store)
 	if listErr != nil {
 		m.intro.err = "Recovery child created and selected; restart with -continue to resume. Source preserved."
 		return nil
 	}
 	m.intro.sessions = sessions
 	m.intro.focus = introFocusSessions
-	m.intro.refreshMatches("")
-	for i, index := range m.intro.matches {
-		if m.intro.sessions[index].ID == id {
-			m.intro.cursor = i
-			break
-		}
-	}
+	m.intro.searching = false
+	m.intro.searchQuery = nil
+	m.intro.rebuildSessionSearch(id, 0)
 	return nil
 }
 
