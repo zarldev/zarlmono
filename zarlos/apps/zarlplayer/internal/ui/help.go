@@ -25,7 +25,7 @@ func shortcutReference() []shortcutSection {
 			"f artwork · m settings/actions · d diagnostics · h Help · Super+Alt+M launch zarlamp",
 			"Backspace closes panels/artwork; Help/settings return to artwork",
 		}},
-		{"playback · browsing and artwork", []string{
+		{"views · browsing and artwork", []string{
 			"Space play/pause · n next track · p previous track",
 			"[ / ] seek backward/forward 5s · + / = / - volume ±5",
 			"x shuffle · r repeat · OS media controls also work",

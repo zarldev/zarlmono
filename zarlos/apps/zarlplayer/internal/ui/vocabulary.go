@@ -34,4 +34,4 @@ const (
 	weeklyPolicyName         = "weekly"
 )
 
-const libraryAuthorizationRequiredMessage = "Saved library access needs authorization · open m → Authorize saved library"
+const libraryAuthorizationRequiredMessage = "saved library authorization required; use m → Authorize saved library"

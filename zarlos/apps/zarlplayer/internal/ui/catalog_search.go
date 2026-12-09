@@ -86,7 +86,7 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	m.catalog.pageArmed = false
 	m.busy = false
 	if v.err != nil {
-		m.status = "Spotify catalog unavailable · press s to try again"
+		m.status = "catalog search unavailable · press s to try again"
 		if errors.Is(v.err, music.ErrLibraryAuthorizationRequired) {
 			m.status = libraryAuthorizationRequiredMessage
 		}
@@ -110,9 +110,9 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	}
 	m.status = fmt.Sprintf("%d artists · %d albums · %d tracks · s search · Tab columns", len(m.catalog.page.Artists), len(m.catalog.page.Albums), len(m.catalog.page.Tracks))
 	if v.problem != nil {
-		m.status = "Showing saved catalog results · press s to refresh"
+		m.status = "cached catalog results · press s to refresh"
 		if v.problem.HTTPStatus == 429 {
-			m.status = "Showing saved catalog results · Spotify is rate-limiting requests"
+			m.status = "cached catalog results · Spotify is rate-limiting requests"
 		}
 	}
 }
