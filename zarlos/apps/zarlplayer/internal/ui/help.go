@@ -30,6 +30,9 @@ func shortcutReference() []shortcutSection {
 			"[ / ] seek backward/forward 5s · + / = / - volume ±5",
 			"x shuffle · r repeat · OS media controls also work",
 		}},
+		{"playback · browsing and artwork", []string{
+			"Space play/pause · n next track · p previous track",
+		}},
 		{"selection · browsing only", []string{
 			"a selected item's artist · e enqueue selected track",
 			"Ctrl-E queue selected track next, without interrupting current playback",

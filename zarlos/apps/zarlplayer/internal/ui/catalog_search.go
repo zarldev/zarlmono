@@ -112,7 +112,7 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	if v.problem != nil {
 		m.status = "cached catalog results · press s to refresh"
 		if v.problem.HTTPStatus == 429 {
-			m.status = "cached catalog results · Spotify is rate-limiting requests"
+			m.status = "cached catalog results · Spotify is rate-limiting requests (429)"
 		}
 	}
 }
