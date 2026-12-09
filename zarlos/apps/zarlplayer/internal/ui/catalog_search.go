@@ -85,6 +85,7 @@ func (m *model) receiveCatalog(v catalogSearchResult) {
 	m.catalog.pending = false
 	m.catalog.pageArmed = false
 	m.busy = false
+	if v.err != nil {
 		m.status = "Spotify catalog unavailable · press s to try again"
 		if errors.Is(v.err, music.ErrLibraryAuthorizationRequired) {
 			m.status = libraryAuthorizationRequiredMessage

@@ -18,7 +18,8 @@ func shortcutReference() []shortcutSection {
 			"Ctrl-Q quit · Ctrl-C quit (from any view or input)",
 			"ctrl-t theme picker · up/down preview · tab scope · enter save · r inherit · esc cancel",
 		}},
-		{"connection", []string{"bottom-right: ● connected · ○ offline · ◇ demo (offline/no audio)"}},
+		{"connection", []string{
+			"bottom-right: ● connected · ○ offline · ◇ demo (offline/no audio)",
 			"l Library · c current context · q Queue · s search saved music and Spotify catalog",
 			"Search checks saved music first, then Spotify; / and m → Search use the same workflow",
 			"f artwork · m settings/actions · d diagnostics · h Help · Super+Alt+M launch zarlamp",
