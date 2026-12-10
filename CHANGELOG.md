@@ -16,6 +16,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
 
+## [zkit/v0.25.0] — 2026-12-10
+
+### added
+
+- Add the LiteLLM provider with OpenAI-compatible chat and Responses transports, protocol selection, model metadata, usage and cache-policy handling.
+- Add provider route protocols, route-cache policy models and persistence, including explicit cache modes and TTLs.
+- Add inference observations, provider-attempt accounting and rate-card support across ordinary, compaction, child, swarm and headless execution.
+- Add durable session, child, auxiliary and headless provider-accounting records, including manual-accounting recovery and generated database accessors.
+- Add schema-number and JSON-v2 tool-argument support while preserving numeric fidelity at provider and tool boundaries.
+- Add Google interactions/continuation support, native provider cache controls, model-information evidence and expanded model/pricing metadata.
+
+### changed
+
+- Rework runner admission, cancellation, draining and settlement so provider observations and accounting remain attributable through retries, failures, cancellation and early completion.
+- Extend replay and continuation plumbing to preserve provider-native items, cache metadata, tool boundaries and exact transcript ordering.
+- Expand provider capability and route resolution to retain endpoint, protocol, model, context-window, pricing and cache evidence instead of inferring policy from incomplete metadata.
+- Add migrations 36–44 for route protocols, provider accounting across session/child/headless paths, manual accounting and route-cache policies.
+
+### fixed
+
+- Prevent provider usage, cache charges and auxiliary work from being double-counted or lost when execution settles through failure, cancellation, compaction or child paths.
+- Preserve exact numeric tool arguments and native continuation data through JSON conversion, replay, compaction and resume.
+- Reject unsupported replay or route combinations before they can silently change the active provider or persisted session state.
+
+### upgrade notes
+
+- Consumers using LiteLLM, route protocols, route-cache policies or the new accounting APIs must upgrade to **zkit v0.25.0**. Older zkit releases do not provide these APIs or migrations.
+- The database migrates through schema 44. Back up session state and credentials before upgrading or downgrading; older binaries may not understand newly persisted route, replay or accounting fields.
+- The validated Anthropic `v1.80.0` / jsonschema `v0.14.0` dependency pair remains required.
+
+## [zarlcode/v0.25.0] — 2026-12-10
+
+### added
+
+- Add LiteLLM provider selection and protocol-aware route configuration, including model metadata, cache policy and route-cache editing.
+- Add provider, child, auxiliary, swarm and headless accounting views and durable settlement/recovery paths.
+- Add target-fact, rate-card and provider-observation diagnostics so resumed and reconstructed targets expose their actual construction evidence.
+- Add manual compaction lifecycle and recovery controls, richer session observations and durable application-shutdown settlement.
+
+### changed
+
+- Preserve exact provider-native replay, continuation data, drafts, target policy and transcript boundaries across rewind, exact resume, compaction, export and restart.
+- Rework settlement, shutdown, queued dispatch and swarm activation ownership so accepted work is drained and durably classified before the application closes.
+- Add route protocol and route-cache settings with explicit persistence, refresh and runtime-rebuild behavior while keeping ordinary provider settings isolated.
+- Refresh the application provider registry and model-selection paths for LiteLLM, Google interactions, native cache controls and current model evidence.
+
+### fixed
+
+- Prevent failed or interrupted exact turns from overwriting the last durable session/transcript pair or silently falling back to another active session.
+- Preserve accounting identity and usage attribution through retries, compaction, child execution, auxiliary work and memory-only continuation.
+- Reject stale settings, route, draft and session writes without changing active runtime state.
+- Virtualize export timing in the UI test suite while retaining real lifecycle synchronization for storage and provider teardown.
+
+### upgrade notes
+
+- Requires **zkit v0.25.0**, which must be published before this consumer release. It includes the LiteLLM provider and schema-44 route-cache migration required by this version of zarlcode.
+- Back up session state, credentials and workspace preference data before upgrading. Do not downgrade over sessions containing schema-44 route-cache, accounting or replay fields.
+
 ## [zarlcode/v0.24.0] — 2026-12-07
 
 - Search saved sessions across workspaces, see which workspace owns a result, and keep the selection and caret stable while editing.
