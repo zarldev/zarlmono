@@ -150,7 +150,7 @@ func TestRecordedChildConstructedTargetIsolation(t *testing.T) {
 					sink := &childRateCardSink{}
 					live := engine.NewLiveRunner(prepared.Provider, workspace, prepared.Spec.Model, engine.WithSettings(settings), engine.WithLiveSink(sink))
 					t.Cleanup(func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 						defer cancel()
 						if err := live.Close(ctx); err != nil {
 							t.Error(err)

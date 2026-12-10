@@ -63,9 +63,10 @@ func TestHeadlessChildAccountingConcurrentStores(t *testing.T) {
 	errs := make(chan error, 2)
 	for _, store := range []*db.Store{s, other} {
 		wg.Add(1)
+		commitCtx := t.Context()
 		go func(store *db.Store) {
 			defer wg.Done()
-			errs <- commitChildren(t.Context(), store, start, childEntry("same", 1))
+			errs <- commitChildren(commitCtx, store, start, childEntry("same", 1))
 		}(store)
 	}
 	wg.Wait()

@@ -184,7 +184,7 @@ func (c *Client) valid(g grant, account string) error {
 	return nil
 }
 func (c *Client) save(ctx context.Context, account string, g grant) error {
-	b, e := json.Marshal(g)
+	b, e := json.Marshal(g) //nolint:gosec // OAuth grant serialization intentionally includes access_token for keyring persistence.
 	if e != nil {
 		return errResponse
 	}

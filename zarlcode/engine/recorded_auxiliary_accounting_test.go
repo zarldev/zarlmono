@@ -164,7 +164,8 @@ func TestRecordedAuxiliaryOuterBudgetNeverFabricatesDeniedPlanner(t *testing.T) 
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- goal.Run(t.Context()) }()
+	runCtx := t.Context()
+	go func() { done <- goal.Run(runCtx) }()
 	defer func() {
 		_ = goal.Close(context.WithoutCancel(t.Context()))
 		if err := <-done; !errors.Is(err, swarm.ErrBudget) {

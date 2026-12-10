@@ -90,7 +90,7 @@ func configureLateChildFixture(t *testing.T, f *beforeFixture, partial bool) (*b
 	live.SetProviderSpec(p, engine.ProviderSpec{Name: "openai", Model: "saved-model"})
 	live.SetLimits(1024, 1, 3, 1)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
 		defer cancel()
 		if err := live.Close(ctx); err != nil {
 			t.Error(err)

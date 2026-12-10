@@ -151,12 +151,14 @@ func TestModelSourceRefreshWaitCancellation(t *testing.T) {
 		})}))
 		source := litellm.NewModelSource(p, time.Minute)
 		done := make(chan error, 1)
-		go func() { _, err := source.Refresh(t.Context()); done <- err }()
+		refreshCtx := t.Context()
+		go func() { _, err := source.Refresh(refreshCtx); done <- err }()
 		<-started
 		cause := errors.New("cancel queued refresh")
 		ctx, cancel := context.WithCancelCause(t.Context())
 		queued := make(chan error, 1)
-		go func() { _, err := source.Refresh(ctx); queued <- err }()
+		queuedCtx := ctx
+		go func() { _, err := source.Refresh(queuedCtx); queued <- err }()
 		synctest.Wait()
 		cancel(cause)
 		err := <-queued
