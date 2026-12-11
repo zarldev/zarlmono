@@ -208,12 +208,12 @@ func TestRecordedChildConstructedTargetIsolation(t *testing.T) {
 					if childCalls.Load() != 1 {
 						t.Fatalf("actual child invocations=%d", childCalls.Load())
 					}
-					assertRecordedChildTarget(t, live, routing, childAlias, parentAlias, changed, want)
+					childTaskID := assertRecordedChildTarget(t, live, routing, childAlias, parentAlias, changed, want)
 					sink.mu.Lock()
 					defer sink.mu.Unlock()
 					found := false
 					for _, event := range sink.events {
-						if event.Depth != 1 {
+						if event.Depth != 1 || string(event.TaskID) != childTaskID {
 							continue
 						}
 						found = true
@@ -234,7 +234,7 @@ func TestRecordedChildConstructedTargetIsolation(t *testing.T) {
 	}
 }
 
-func assertRecordedChildTarget(t *testing.T, live *engine.LiveRunner, routing, childAlias, parentAlias string, changed bool, want llm.RateCard) {
+func assertRecordedChildTarget(t *testing.T, live *engine.LiveRunner, routing, childAlias, parentAlias string, changed bool, want llm.RateCard) string {
 	t.Helper()
 	_, roots, childRows, err := live.RecordedHistoryWithAccounting("session")
 	if err != nil || len(childRows) != 1 || len(roots) < 2 {
@@ -255,4 +255,5 @@ func assertRecordedChildTarget(t *testing.T, live *engine.LiveRunner, routing, c
 	} else if !reflect.DeepEqual(captured.RateCard, &want) {
 		t.Fatal("child lost frozen card")
 	}
+	return captured.ChildTaskID
 }
