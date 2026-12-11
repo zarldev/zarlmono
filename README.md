@@ -2,7 +2,7 @@
 
 # zarlmono
 
-**The Go-native agent monorepo — zarlcode / zkit**
+**The Go monorepo — zarlcode / zkit / zarlOS**
 
 [![ci](https://github.com/zarldev/zarlmono/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zarldev/zarlmono/actions/workflows/ci.yml)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8.svg)](https://go.dev/)
@@ -25,6 +25,7 @@
 |---|---|---|
 | **zarlcode** | [`zarlcode/`](zarlcode/) | Terminal coding-agent TUI/CLI — plan, build, switch models, resume sessions, inspect diffs, verify. |
 | **zkit** | [`zkit/`](zkit/) | The Go agent substrate: streaming runner, tool registry, LLM providers, guardrails, compaction, MCP, sandboxing, vault. |
+| **zarlOS** | [`zarlos/`](zarlos/) | OS tools and applications: system helper, WhatsApp chat, and music player; separate Go modules sharing zkit. |
 | **swebench-eval** | [`swebench-eval/`](swebench-eval/) | SWE-bench evaluation driver on the same coding-agent assembly. |
 | **examples** | [`examples/`](examples/) | Deterministic and provider-backed harnesses that isolate individual patterns; many offer no-LLM scripted modes. |
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -315,64 +316,66 @@ func TestSavedTranscriptRoundTripsLiveConversationIndependentlyOfContext(t *test
 }
 
 func TestMarkdownSessionExportCompletesWithoutBlockingTheUI(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "session.md")
-	workspace, err := code.NewWorkspace(t.TempDir())
-	if err != nil {
-		t.Fatalf("new workspace: %v", err)
-	}
-	live := engine.NewLiveRunner(nil, workspace, "test-model")
-	live.RestoreContext([]llm.Message{{Role: llm.RoleUser, Content: "export me"}})
-	ui := tui.New()
-	ui.SetLiveRunner(live)
-	ui.AddTranscriptMessages([]llm.Message{{Role: llm.RoleUser, Content: "export me"}})
-	var model tea.Model = ui
-	model, _ = model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	model, _ = model.Update(tea.PasteMsg{Content: "/export " + target})
-	model, exportCmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if exportCmd == nil {
-		t.Fatal("export submission returned no command")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "session.md")
+		workspace, err := code.NewWorkspace(t.TempDir())
+		if err != nil {
+			t.Fatalf("new workspace: %v", err)
+		}
+		live := engine.NewLiveRunner(nil, workspace, "test-model")
+		live.RestoreContext([]llm.Message{{Role: llm.RoleUser, Content: "export me"}})
+		ui := tui.New()
+		ui.SetLiveRunner(live)
+		ui.AddTranscriptMessages([]llm.Message{{Role: llm.RoleUser, Content: "export me"}})
+		var model tea.Model = ui
+		model, _ = model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+		model, _ = model.Update(tea.PasteMsg{Content: "/export " + target})
+		model, exportCmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if exportCmd == nil {
+			t.Fatal("export submission returned no command")
+		}
 
-	model, toastCmd := model.Update(exportCmd())
-	if toastCmd == nil {
-		t.Fatal("successful export returned no toast expiry command")
-	}
-	body, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read export: %v", err)
-	}
-	if !strings.Contains(string(body), "## Conversation") || !strings.Contains(string(body), "export me") {
-		t.Fatalf("export missing conversation Markdown:\n%s", body)
-	}
-	if out := ansi.Strip(model.View().Content); !strings.Contains(out, "exported") {
-		t.Fatalf("UI missing export confirmation:\n%s", out)
-	}
+		model, toastCmd := model.Update(exportCmd())
+		if toastCmd == nil {
+			t.Fatal("successful export returned no toast expiry command")
+		}
+		body, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("read export: %v", err)
+		}
+		if !strings.Contains(string(body), "## Conversation") || !strings.Contains(string(body), "export me") {
+			t.Fatalf("export missing conversation Markdown:\n%s", body)
+		}
+		if out := ansi.Strip(model.View().Content); !strings.Contains(out, "exported") {
+			t.Fatalf("UI missing export confirmation:\n%s", out)
+		}
 
-	// Bubble Tea can dispatch the same command closure more than once. The first
-	// invocation owns the timer; a duplicate must return instead of waiting on the
-	// already-drained timer and wedging program shutdown.
-	firstDone := make(chan struct{})
-	go func() {
-		defer close(firstDone)
-		toastCmd()
-	}()
-	time.Sleep(25 * time.Millisecond)
+		// Bubble Tea can dispatch the same command closure more than once. The first
+		// invocation owns the timer; a duplicate must return instead of waiting on the
+		// already-drained timer and wedging program shutdown.
+		firstDone := make(chan struct{})
+		go func() {
+			defer close(firstDone)
+			toastCmd()
+		}()
+		time.Sleep(25 * time.Millisecond)
 
-	duplicateDone := make(chan struct{})
-	go func() {
-		defer close(duplicateDone)
-		toastCmd()
-	}()
-	select {
-	case <-duplicateDone:
-	case <-time.After(250 * time.Millisecond):
-		t.Fatal("duplicate export toast command blocked")
-	}
-	select {
-	case <-firstDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("export toast command did not terminate")
-	}
+		duplicateDone := make(chan struct{})
+		go func() {
+			defer close(duplicateDone)
+			toastCmd()
+		}()
+		select {
+		case <-duplicateDone:
+		case <-time.After(250 * time.Millisecond):
+			t.Fatal("duplicate export toast command blocked")
+		}
+		select {
+		case <-firstDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("export toast command did not terminate")
+		}
+	})
 }
 
 func TestMarkdownSessionExportRejectsExistingExplicitPath(t *testing.T) {

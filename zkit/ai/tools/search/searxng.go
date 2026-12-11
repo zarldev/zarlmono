@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/zhttp"
@@ -81,6 +82,9 @@ func (b *searxngBackend) fetch(ctx context.Context, query string, maxResults int
 		return page{}, tools.Fatal(ToolName.String(), fmt.Errorf("build request: %w", err))
 	}
 	req.Header.Set("User-Agent", "zarlcode/web_search")
+	if strings.HasPrefix(u, "http://127.0.0.1:") || strings.HasPrefix(u, "https://127.0.0.1:") || strings.HasPrefix(u, "http://localhost:") || strings.HasPrefix(u, "https://localhost:") {
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	}
 	res, err := b.client.Do(ctx, req)
 	if err != nil {
 		return page{}, tools.Transient(ToolName.String(), err)

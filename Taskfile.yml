@@ -3,6 +3,10 @@ version: '3'
 vars:
   BIN_DIR:
     sh: 'printf "%s" "${BIN_DIR:-$HOME/.local/bin}"'
+  GO_MODULES: examples zkit zarlcode swebench-eval zarlos zarlos/apps/zarlchat zarlos/apps/zarlplayer
+  ZARLOS_APP_BIN_DIR:
+    sh: 'printf "%s" "${ZARLOS_APP_BIN_DIR:-/usr/local/bin}"'
+  ZARLOS_MODULES: zarlos zarlos/apps/zarlchat zarlos/apps/zarlplayer
   ZARLCODE: '{{.BIN_DIR}}/zarlcode'
   SWEEVAL: '{{.BIN_DIR}}/sweeval'
   ZARLCODE_VERSION:
@@ -41,7 +45,8 @@ tasks:
     desc: Verify each module's checksums without workspace replacements
     cmds:
       - |
-        for m in examples zkit zarlcode swebench-eval; do
+        set -eu
+        for m in {{.GO_MODULES}}; do
           echo "==> isolated go mod verify ($m)"
           GOWORK=off go -C "$m" mod verify
         done
@@ -50,16 +55,18 @@ tasks:
     desc: Build CI-covered Go modules through go.work
     cmds:
       - |
-        for m in examples zkit zarlcode swebench-eval; do
+        set -eu
+        for m in {{.GO_MODULES}}; do
           echo "==> go build ($m)"
-          go build -C "$m" ./...
+          go build -C "$m" -o /dev/null ./...
         done
 
   vet:
     desc: Vet CI-covered Go modules through go.work
     cmds:
       - |
-        for m in examples zkit zarlcode swebench-eval; do
+        set -eu
+        for m in {{.GO_MODULES}}; do
           echo "==> go vet ($m)"
           go vet -C "$m" ./...
         done
@@ -68,7 +75,8 @@ tasks:
     desc: Test CI-covered Go modules through go.work
     cmds:
       - |
-        for m in examples zkit zarlcode swebench-eval; do
+        set -eu
+        for m in {{.GO_MODULES}}; do
           echo "==> go test ($m)"
           go test -C "$m" -count=1 ./...
         done
@@ -137,7 +145,8 @@ tasks:
     desc: Run golangci-lint for root tooling and CI-covered modules
     cmds:
       - |
-        for pattern in ./tools/... ./examples/... ./zkit/... ./zarlcode/... ./swebench-eval/...; do
+        set -eu
+        for pattern in ./tools/... ./examples/... ./zkit/... ./zarlcode/... ./swebench-eval/... ./zarlos/... ./zarlos/apps/zarlchat/... ./zarlos/apps/zarlplayer/...; do
           echo "==> golangci-lint ($pattern)"
           go tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint run "$pattern"
         done
@@ -148,6 +157,53 @@ tasks:
       - task: race:zkit
       - task: race:zarlcode
       - task: race:swebench-eval
+      - task: race:zarlos
+
+  race:zarlos:
+    desc: Race-test the zarlOS helper, chat, and player modules
+    cmds:
+      - |
+        set -eu
+        for m in {{.ZARLOS_MODULES}}; do
+          go test -C "$m" -race -count=1 ./...
+        done
+
+  zarlos:check:
+    desc: Build, vet, and test all zarlOS modules without installing or launching apps
+    cmds:
+      - |
+        set -eu
+        for m in {{.ZARLOS_MODULES}}; do
+          GOWORK=off go -C "$m" mod verify
+          go build -C "$m" -o /dev/null ./...
+          go vet -C "$m" ./...
+          go test -C "$m" -count=1 ./...
+        done
+
+  zarlos:
+    desc: Build and install the zarlOS system helper
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}"
+      - go build -trimpath -o "{{.BIN_DIR}}/zarlos" ./zarlos/cmd/zarlos
+
+  zarlos:install:
+    desc: Alias for zarlos
+    cmds:
+      - task: zarlos
+
+  zarlchat:
+    desc: Build and install zarlchat (does not launch or connect an account)
+    cmds:
+      - bash zarlos/scripts/install-app.sh zarlchat
+    env:
+      ZARLOS_APP_BIN_DIR: '{{.ZARLOS_APP_BIN_DIR}}'
+
+  zarlplayer:
+    desc: Build and install zarlplayer (requires native audio libraries)
+    cmds:
+      - bash zarlos/scripts/install-app.sh zarlplayer
+    env:
+      ZARLOS_APP_BIN_DIR: '{{.ZARLOS_APP_BIN_DIR}}'
 
   race:zkit:
     desc: Race-test the complete shared-library module

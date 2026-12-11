@@ -1,0 +1,37 @@
+# Night Instrument — delta diff pager (managed by the ricing profile).
+# Included from ~/.gitconfig by install-night-instrument-cli.sh.
+
+[core]
+	pager = delta
+
+[interactive]
+	diffFilter = delta --color-only
+
+[delta]
+	navigate = true
+	light = false
+	side-by-side = false
+	line-numbers = true
+	hyperlinks = true
+	syntax-theme = night-instrument
+	features = night-instrument
+
+[delta "night-instrument"]
+	commit-style = raw
+	file-style = "#8aadf4 bold"
+	file-decoration-style = "#39435a ul"
+	hunk-header-style = file line-number syntax
+	hunk-header-decoration-style = "#2a63be box"
+	hunk-header-file-style = "#8aadf4"
+	hunk-header-line-number-style = "#596579"
+	minus-style = syntax "#14101a"
+	minus-emph-style = syntax bold "#2a1620"
+	plus-style = syntax "#0c1312"
+	plus-emph-style = syntax bold "#14301f"
+	zero-style = syntax
+	whitespace-error-style = "#db858d reverse"
+	line-numbers-minus-style = "#596579"
+	line-numbers-zero-style = "#596579"
+	line-numbers-plus-style = "#596579"
+	line-numbers-left-format = "{nm:>4} "
+	line-numbers-right-format = "{np:>4} "

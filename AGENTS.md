@@ -12,12 +12,13 @@ Compact, repo-wide context only. Module/package detail belongs in nested `AGENTS
 
 ## Monorepo boundaries
 
-`go.work` joins five Go modules: `.` (tooling only), `examples/`, `swebench-eval/`, `zarlcode/`, and `zkit/`.
+`go.work` joins eight Go modules: `.` (tooling only), `examples/`, `swebench-eval/`, `zarlcode/`, `zkit/`, `zarlos/`, `zarlos/apps/zarlchat/`, and `zarlos/apps/zarlplayer/`.
 
 | Path | Purpose |
 |---|---|
 | `zkit/` | Shared runner, tools, providers, guardrails, compaction, MCP, options, and foundation packages. |
 | `zarlcode/` | Terminal coding-agent TUI/CLI built on `zkit`. |
+| `zarlos/` | OS tools and application suite; system helper in `cmd/zarlos/`, separate chat/player modules in `apps/`. |
 | `swebench-eval/` | SWE-bench evaluation driver. |
 | `examples/` | Runnable harness examples. |
 
@@ -30,10 +31,10 @@ Compact, repo-wide context only. Module/package detail belongs in nested `AGENTS
 ```bash
 go tool task check   # build, vet, test CI-covered modules
 go tool task lint    # strict root golangci-lint configuration
-go tool task race    # zkit, zarlcode engine/TUI, and evaluation race suites
+go tool task race    # zkit, zarlcode engine/TUI, evaluation, and zarlOS race suites
 ```
 
-Root check/lint cover `examples`, `zkit`, `zarlcode`, and `swebench-eval`.
+Root check/lint cover `examples`, `zkit`, `zarlcode`, `swebench-eval`, and all three zarlOS modules. `go tool task zarlos:check` verifies the suite independently; the player requires native audio/codec development libraries (see `zarlos/README.md`).
 
 ## Go skill policy
 

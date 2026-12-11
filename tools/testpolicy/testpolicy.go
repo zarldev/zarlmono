@@ -261,7 +261,7 @@ func backgroundException(path string) bool {
 
 func checkTree(root string) ([]string, error) {
 	var problems []string
-	for _, ownedRoot := range []string{"tools", "examples", "zkit", "zarlcode", "swebench-eval"} {
+	for _, ownedRoot := range []string{"tools", "examples", "zkit", "zarlcode", "swebench-eval", "zarlos"} {
 		dir := filepath.Join(root, ownedRoot)
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {
