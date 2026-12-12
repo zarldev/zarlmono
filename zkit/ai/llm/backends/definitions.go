@@ -103,6 +103,7 @@ func BuiltinDefinitions() []ProviderDefinition {
 			BaseURL:      "https://api.openai.com/v1",
 			DefaultModel: "gpt-4o-mini",
 			SeedModels: []string{
+				"gpt-6.3-astra",
 				"gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
 				"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
 				"gpt-5.5", "gpt-5.4", "gpt-5.4-mini",

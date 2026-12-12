@@ -20,6 +20,7 @@ package openai
 // ChatGPT-account Codex backend can advertise different usable caps;
 // the Codex OAuth path uses /codex/models plus a conservative fallback.
 const (
+	modelGPT63Astra = "gpt-6.3-astra"
 	modelGPT6Astra  = "gpt-6-astra"
 	modelGPT61Sol   = "gpt-6.1-sol"
 	modelGPT6Sol    = "gpt-6-sol"
@@ -39,8 +40,7 @@ func ContextWindowFor(model string) int {
 		return 0
 	}
 	switch model {
-	// --- GPT-6 family ---
-	case modelGPT61Sol, modelGPT6Astra, modelGPT6Sol, modelGPT6Luna:
+	case modelGPT63Astra, modelGPT61Sol, modelGPT6Astra, modelGPT6Sol, modelGPT6Luna:
 		return 1_050_000
 
 	// --- GPT-5 family ---

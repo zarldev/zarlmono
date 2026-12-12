@@ -5,6 +5,7 @@ import (
 )
 
 const (
+	modelGPT63Astra    = "gpt-6.3-astra"
 	modelGPT6Astra     = "gpt-6-astra"
 	modelGPT61Sol      = "gpt-6.1-sol"
 	modelGPT6Sol       = "gpt-6-sol"
@@ -57,9 +58,9 @@ type modelPreset struct {
 // are intentionally not listed; they may remain API-key-only, but zarlcode's
 // openai-codex backend uses ChatGPT OAuth.
 var presetModels = []modelPreset{
+	{ID: modelGPT63Astra, BaseModel: modelGPT63Astra, Description: "GPT-6.3 Astra", ContextWindow: 922_000},
 	{ID: modelGPT61Sol, BaseModel: modelGPT61Sol, Description: "GPT-6.1 Sol (coding/agentic)", ContextWindow: gpt6ContextWindow},
-	// gpt-6-astra (strongest end-to-end coding, apps, and research model)
-	{ID: modelGPT6Astra, BaseModel: modelGPT6Astra, Description: "GPT-6 Astra (most capable)", ContextWindow: gpt6ContextWindow},
+	{ID: modelGPT6Astra, BaseModel: modelGPT6Astra, Description: "GPT-6 Astra", ContextWindow: gpt6ContextWindow},
 	{ID: modelGPT6Sol, BaseModel: modelGPT6Sol, Description: "GPT-6 Sol (coding/agentic)", ContextWindow: gpt6ContextWindow},
 	{ID: modelGPT6Luna, BaseModel: modelGPT6Luna, Description: "GPT-6 Luna (fast/efficient)", ContextWindow: gpt6ContextWindow},
 	// gpt-5.6 alias (OpenAI's recommended Codex CLI shorthand for Sol)
@@ -122,6 +123,7 @@ func ContextWindowFor(id string) int {
 // by the settings pane (later) to constrain the effort dropdown to
 // what the active model actually accepts.
 var effortVariants = map[string][]reasoningEffort{
+	modelGPT63Astra: gpt56Efforts(),
 	modelGPT61Sol:   gpt56Efforts(),
 	modelGPT6Astra:  gpt56Efforts(),
 	modelGPT6Sol:    gpt56Efforts(),

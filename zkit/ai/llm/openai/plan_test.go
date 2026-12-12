@@ -32,6 +32,8 @@ func TestProviderPlansRequestsOnTheWire(t *testing.T) {
 		{name: "o3 mini tools remain chat", model: "o3-mini", path: "/chat/completions", tokenField: "max_completion_tokens", tools: true, stream: true},
 		{name: "gpt 5 tools and thinking", model: "gpt-5.6-sol", path: "/responses", tools: true, thinking: true, stream: true},
 		{name: "gpt 6 astra max reasoning", model: "gpt-6-astra", path: "/responses", tokenField: "max_output_tokens", tools: true, thinking: true, stream: true, reasoningEffort: "max"},
+		{name: "gpt 6.3 astra max reasoning", model: "gpt-6.3-astra", path: "/responses", tokenField: "max_output_tokens", tools: true, thinking: true, stream: true, reasoningEffort: "max"},
+		{name: "gpt 6.3 astra non-stream", model: "gpt-6.3-astra", path: "/chat/completions", tokenField: "max_completion_tokens"},
 		{name: "case and space variation", model: " GPT-5.6-SOL ", path: "/responses", tools: true, stream: true},
 		{name: "unknown model stays on chat", model: "company-model-v7", path: "/chat/completions", tokenField: "max_tokens", tools: true, stream: true},
 		{name: "local model stays on chat", model: "llama-3.3-local", path: "/chat/completions", tokenField: "max_tokens", tools: true, stream: true},

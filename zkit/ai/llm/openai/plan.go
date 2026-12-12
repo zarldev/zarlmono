@@ -66,12 +66,16 @@ func knownReasoningModel(m string) bool {
 		strings.HasPrefix(norm, "o3") ||
 		strings.HasPrefix(norm, "o4") ||
 		strings.HasPrefix(norm, "gpt-5") ||
-		norm == modelGPT61Sol || norm == modelGPT6Astra || isGPT6SolOrLuna(norm)
+		isGPT6(norm)
 }
 
 func supportsCoreResponses(model string) bool {
 	norm := strings.ToLower(strings.TrimSpace(model))
-	return norm == modelGPT61Sol || norm == modelGPT6Astra || isGPT6SolOrLuna(norm) || norm == modelGPT56 || strings.HasPrefix(norm, modelGPT56+"-")
+	return isGPT6(norm) || norm == modelGPT56 || strings.HasPrefix(norm, modelGPT56+"-")
+}
+
+func isGPT6(model string) bool {
+	return model == modelGPT63Astra || model == modelGPT61Sol || model == modelGPT6Astra || isGPT6SolOrLuna(model)
 }
 
 func isGPT6SolOrLuna(model string) bool {

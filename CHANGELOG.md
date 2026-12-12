@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
 
+## [zkit/v0.25.0] — 2026-12-12
+
+- Select `gpt-6.3-astra` with OpenAI or Codex without changing the default model. Use reasoning efforts from low through max.
+- Estimate OpenAI standard token charges for GPT-6.3 Astra, including cached input and the long-context tier above 272,000 prompt tokens. Codex subscriptions remain unmetered.
+
 ## [zarlcode/v0.24.0] — 2026-12-07
 
 - Search saved sessions across workspaces, see which workspace owns a result, and keep the selection and caret stable while editing.
