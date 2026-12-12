@@ -35,6 +35,8 @@ func TestDefaultPolicyToolchainSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// User Git config can include files outside the sandbox's read grants.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	script := `set -e
 git init -q .
 git add .
