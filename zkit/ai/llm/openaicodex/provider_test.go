@@ -292,7 +292,10 @@ func TestProvider_RequestWireRegressions(t *testing.T) {
 func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 	t.Parallel()
 	for _, model := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
-		t.Run(model, func(t *testing.T) { checkAstraMax(t, model) })
+		t.Run(model, func(t *testing.T) {
+			t.Parallel()
+			checkAstraMax(t, model)
+		})
 	}
 }
 

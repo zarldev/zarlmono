@@ -74,9 +74,10 @@ func TestGPT6SolLunaRegistryMetadata(t *testing.T) {
 func TestGPT63AstraRegistry(t *testing.T) {
 	t.Parallel()
 	const model = "gpt-6.3-astra"
-	reg := newModelInfoRegistry()
 	for provider, window := range map[string]int{"openai": 1_050_000, "openai-codex": 922_000} {
 		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			reg := newModelInfoRegistry()
 			def, ok := backends.Builtin(provider)
 			if !ok || !slices.Contains(def.SeedModels, model) || def.DefaultModel == model {
 				t.Fatalf("expected %s to be selectable but not the default", model)
@@ -99,6 +100,8 @@ func TestGPT63AstraRegistry(t *testing.T) {
 		{"long", 272_001, 271.001*0.016 + 0.0008, 0.060},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reg := newModelInfoRegistry()
 			usage := llm.Usage{PromptTokens: tc.tokens, CachedTokens: 1000, CompletionTokens: 1000}
 			est, ok := reg.EstimateCost(t.Context(), "openai", model, usage)
 			if !ok || est.Incomplete || math.Abs(est.InputUSD-tc.input) > 1e-12 || math.Abs(est.OutputUSD-tc.output) > 1e-12 || math.Abs(est.TotalUSD-tc.input-tc.output) > 1e-12 {
@@ -110,6 +113,8 @@ func TestGPT63AstraRegistry(t *testing.T) {
 		})
 	}
 	t.Run("unpriced cache writes", func(t *testing.T) {
+		t.Parallel()
+		reg := newModelInfoRegistry()
 		usage := llm.Usage{PromptTokens: 3000, CachedTokens: 1000, CacheCreationTokens: 1000}
 		est, ok := reg.EstimateCost(t.Context(), "openai", model, usage)
 		if !ok || !est.Incomplete || est.Reason != "cache_write_pricing_unknown" || math.Abs(est.InputUSD-0.0084) > 1e-12 {
@@ -117,6 +122,7 @@ func TestGPT63AstraRegistry(t *testing.T) {
 		}
 	})
 	t.Run("explicit rates do not imply cache pricing", func(t *testing.T) {
+		t.Parallel()
 		def, _ := backends.Builtin("openai")
 		def.InputCostPerMTok, def.OutputCostPerMTok = 8, 40
 		override := backends.NewRegistry(backends.WithProviderDefinitions([]backends.ProviderDefinition{def}))
