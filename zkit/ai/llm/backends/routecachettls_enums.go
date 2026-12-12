@@ -80,7 +80,9 @@ var ErrParseRouteCacheTTL = errors.New("invalid input provided to parse to Route
 func ParseRouteCacheTTL(input any) (RouteCacheTTL, error) {
 	switch v := input.(type) {
 	case RouteCacheTTL:
-		return v, nil
+		if v.IsValid() {
+			return v, nil
+		}
 	case string:
 		if result := stringToRouteCacheTTL(v); result != nil {
 			return *result, nil
@@ -142,7 +144,7 @@ func ParseRouteCacheTTL(input any) (RouteCacheTTL, error) {
 			return *result, nil
 		}
 	default:
-		return invalidRouteCacheTTL, fmt.Errorf("invalid type %T", input)
+		return invalidRouteCacheTTL, fmt.Errorf("%w: invalid type %T", ErrParseRouteCacheTTL, input)
 	}
 	return invalidRouteCacheTTL, fmt.Errorf("%w: invalid value %v", ErrParseRouteCacheTTL, input)
 }
@@ -319,16 +321,23 @@ func (r RouteCacheTTL) Value() (driver.Value, error) {
 }
 
 // MarshalBinary implements the encoding.BinaryMarshaler interface for RouteCacheTTL.
-// It returns the binary representation of the enum value as a byte slice.
+// It returns the canonical enum name as unquoted bytes.
 func (r RouteCacheTTL) MarshalBinary() ([]byte, error) {
-	return []byte("\"" + r.String() + "\""), nil
+	return []byte(r.String()), nil
 }
 
 // UnmarshalBinary implements the encoding.BinaryUnmarshaler interface for RouteCacheTTL.
 // It parses the binary representation of the enum value from the byte slice.
+// It accepts the canonical name, or the name wrapped in one pair of unescaped
+// double quotes as emitted by older generators. A valid raw name takes precedence.
 // It returns an error if the byte slice does not contain a valid enum value.
 func (r *RouteCacheTTL) UnmarshalBinary(by []byte) error {
 	newr, err := ParseRouteCacheTTL(by)
+	if len(by) >= 2 && by[0] == '"' && by[len(by)-1] == '"' {
+		if raw := stringToRouteCacheTTL(string(by)); raw == nil || !raw.IsValid() {
+			newr, err = ParseRouteCacheTTL(by[1 : len(by)-1])
+		}
+	}
 	if err != nil {
 		return err
 	}

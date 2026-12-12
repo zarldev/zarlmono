@@ -90,7 +90,9 @@ var ErrParseModelProtocol = errors.New("invalid input provided to parse to Model
 func ParseModelProtocol(input any) (ModelProtocol, error) {
 	switch v := input.(type) {
 	case ModelProtocol:
-		return v, nil
+		if v.IsValid() {
+			return v, nil
+		}
 	case string:
 		if result := stringToModelProtocol(v); result != nil {
 			return *result, nil
@@ -152,7 +154,7 @@ func ParseModelProtocol(input any) (ModelProtocol, error) {
 			return *result, nil
 		}
 	default:
-		return invalidModelProtocol, fmt.Errorf("invalid type %T", input)
+		return invalidModelProtocol, fmt.Errorf("%w: invalid type %T", ErrParseModelProtocol, input)
 	}
 	return invalidModelProtocol, fmt.Errorf("%w: invalid value %v", ErrParseModelProtocol, input)
 }
@@ -351,16 +353,23 @@ func (m ModelProtocol) Value() (driver.Value, error) {
 }
 
 // MarshalBinary implements the encoding.BinaryMarshaler interface for ModelProtocol.
-// It returns the binary representation of the enum value as a byte slice.
+// It returns the canonical enum name as unquoted bytes.
 func (m ModelProtocol) MarshalBinary() ([]byte, error) {
-	return []byte("\"" + m.String() + "\""), nil
+	return []byte(m.String()), nil
 }
 
 // UnmarshalBinary implements the encoding.BinaryUnmarshaler interface for ModelProtocol.
 // It parses the binary representation of the enum value from the byte slice.
+// It accepts the canonical name, or the name wrapped in one pair of unescaped
+// double quotes as emitted by older generators. A valid raw name takes precedence.
 // It returns an error if the byte slice does not contain a valid enum value.
 func (m *ModelProtocol) UnmarshalBinary(by []byte) error {
 	newm, err := ParseModelProtocol(by)
+	if len(by) >= 2 && by[0] == '"' && by[len(by)-1] == '"' {
+		if raw := stringToModelProtocol(string(by)); raw == nil || !raw.IsValid() {
+			newm, err = ParseModelProtocol(by[1 : len(by)-1])
+		}
+	}
 	if err != nil {
 		return err
 	}
