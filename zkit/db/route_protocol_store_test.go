@@ -168,7 +168,7 @@ func TestRouteProtocolStoreRedactsMalformedStoredProtocol(t *testing.T) {
 func TestRouteProtocolProviderEditDeleteAtomicity(t *testing.T) {
 	t.Parallel()
 	store := openRouteProtocolStore(t, filepath.Join(t.TempDir(), "state.db"))
-	provider := backends.StoredProvider{Name: "gateway", AdapterType: "litellm", Enabled: true}
+	provider := backends.StoredProvider{Name: "gateway", AdapterType: backends.AdapterTypes.LITELLM.String(), Enabled: true}
 	policy := backends.RouteCachePolicy{Mode: backends.RouteCacheModes.CACHEDISABLED}
 	if err := store.UpsertProvider(t.Context(), provider); err != nil {
 		t.Fatal(err)
@@ -266,5 +266,17 @@ func TestRouteProtocolLegacyMigration(t *testing.T) {
 	}
 	if _, err := store.GetRouteCachePolicy(t.Context(), "gateway", "opaque alias"); !errors.Is(err, backends.ErrRouteCachePolicyNotFound) {
 		t.Fatalf("migration invented cache policy: %v", err)
+	}
+
+	reg := backends.NewRegistry(backends.WithStore(store), backends.WithRouteProtocolStore(store), backends.WithRouteCachePolicyStore(store))
+	if err := reg.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	built, err := reg.BuildResolved(t.Context(), "gateway", backends.BuildConfig{APIKey: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if built.Model != "opaque alias" || built.Protocol != llm.ModelProtocols.PROTOCOLCHATCOMPLETIONS || built.CachePolicy.Mode != backends.RouteCacheModes.CACHEDISABLED {
+		t.Fatalf("legacy route = %q, %v, %+v", built.Model, built.Protocol, built.CachePolicy)
 	}
 }

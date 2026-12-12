@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf8"
+
+	"github.com/zarldev/zarlmono/zkit/options"
 )
 
 var (
@@ -54,4 +57,82 @@ type RouteCachePolicyStore interface {
 	GetRouteCachePolicy(context.Context, string, string) (RouteCachePolicy, error)
 	SetRouteCachePolicy(context.Context, string, string, RouteCachePolicy) error
 	DeleteRouteCachePolicy(context.Context, string, string) error
+}
+
+// WithRouteCachePolicyStore supplies an optional exact-alias durable policy store.
+func WithRouteCachePolicyStore(store RouteCachePolicyStore) options.Option[ProviderRegistry] {
+	return func(r *ProviderRegistry) { r.routeCachePolicies = store }
+}
+
+// GetRouteCachePolicy reads a saved exact-alias policy, without resolving defaults.
+func (r *ProviderRegistry) GetRouteCachePolicy(ctx context.Context, provider, alias string) (RouteCachePolicy, error) {
+	if r.routeCachePolicies == nil {
+		return RouteCachePolicy{}, ErrNoStore
+	}
+	if err := r.validateRouteCachePolicyKey(provider, alias); err != nil {
+		return RouteCachePolicy{}, err
+	}
+	p, err := r.routeCachePolicies.GetRouteCachePolicy(ctx, provider, alias)
+	if err != nil {
+		return RouteCachePolicy{}, fmt.Errorf("get route cache policy: %w", err)
+	}
+	if err := validateStoredRouteCachePolicy(p); err != nil {
+		return RouteCachePolicy{}, err
+	}
+	return p, nil
+}
+
+// SetRouteCachePolicy saves a non-inherited exact-alias policy without rebuilding a provider.
+func (r *ProviderRegistry) SetRouteCachePolicy(ctx context.Context, provider, alias string, p RouteCachePolicy) error {
+	if r.routeCachePolicies == nil {
+		return ErrNoStore
+	}
+	if err := r.validateRouteCachePolicyKey(provider, alias); err != nil {
+		return err
+	}
+	if err := validateStoredRouteCachePolicy(p); err != nil {
+		return err
+	}
+	if err := r.routeCachePolicies.SetRouteCachePolicy(ctx, provider, alias, p); err != nil {
+		return fmt.Errorf("set route cache policy: %w", err)
+	}
+	return nil
+}
+
+// DeleteRouteCachePolicy clears an exact-alias policy; absent rows succeed.
+func (r *ProviderRegistry) DeleteRouteCachePolicy(ctx context.Context, provider, alias string) error {
+	if r.routeCachePolicies == nil {
+		return ErrNoStore
+	}
+	if err := r.validateRouteCachePolicyKey(provider, alias); err != nil {
+		return err
+	}
+	if err := r.routeCachePolicies.DeleteRouteCachePolicy(ctx, provider, alias); err != nil {
+		return fmt.Errorf("delete route cache policy: %w", err)
+	}
+	return nil
+}
+
+func validateStoredRouteCachePolicy(p RouteCachePolicy) error {
+	if err := ValidateRouteCachePolicy(p); err != nil {
+		return err
+	}
+	if p.Mode == RouteCacheModes.CACHEINHERIT {
+		return fmt.Errorf("%w: inherited policy is not stored", ErrInvalidRouteCachePolicy)
+	}
+	return nil
+}
+
+func (r *ProviderRegistry) validateRouteCachePolicyKey(provider, alias string) error {
+	if provider == "" || alias == "" || !utf8.ValidString(provider) || !utf8.ValidString(alias) {
+		return fmt.Errorf("%w: keys require nonempty UTF-8", ErrInvalidRouteCachePolicy)
+	}
+	d, err := r.Parse(provider)
+	if err != nil {
+		return err
+	}
+	if d.AdapterType != AdapterTypes.ANTHROPICCOMPATIBLE && d.AdapterType != AdapterTypes.LITELLM {
+		return fmt.Errorf("%w: adapter does not support route cache policy", ErrInvalidRouteCachePolicy)
+	}
+	return nil
 }
