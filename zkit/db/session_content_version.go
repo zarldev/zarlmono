@@ -64,6 +64,11 @@ func (s *Store) checkSessionVersion(ctx context.Context, id string, expected Ses
 	if err := s.q.AcquireCheckpointWrite(ctx); err != nil {
 		return fmt.Errorf("acquire checkpoint write: %w", err)
 	}
+	return s.compareSessionVersion(ctx, id, expected)
+}
+
+// compareSessionVersion requires the SQLite writer lock to be held already.
+func (s *Store) compareSessionVersion(ctx context.Context, id string, expected SessionContentVersion) error {
 	version, err := s.SessionVersion(ctx, id)
 	if err != nil {
 		return err
@@ -172,9 +177,21 @@ func (s *Store) SaveCheckpointSourceVersioned(ctx context.Context, record Sessio
 // writeSessionVersioned owns the writer lock, check, mutation and resulting
 // observation. mutate must use transaction-bound methods, never start a new tx.
 func (s *Store) writeSessionVersioned(ctx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
+	return s.writeSessionVersionedUsing(ctx, id, mutate, s.WithTx, func(tx *Store) error {
+		return tx.checkSessionVersion(ctx, id, expected)
+	})
+}
+
+func (s *Store) writeSettledSessionVersioned(ctx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
+	return s.writeSessionVersionedUsing(ctx, id, mutate, s.withSettlementWriter, func(tx *Store) error {
+		return tx.compareSessionVersion(ctx, id, expected)
+	})
+}
+
+func (s *Store) writeSessionVersionedUsing(ctx context.Context, id string, mutate func(*Store) error, transact func(context.Context, func(*Store) error) error, check func(*Store) error) (SessionContentVersion, error) {
 	var version SessionContentVersion
-	err := s.WithTx(ctx, func(tx *Store) error {
-		if err := tx.checkSessionVersion(ctx, id, expected); err != nil {
+	err := transact(ctx, func(tx *Store) error {
+		if err := check(tx); err != nil {
 			return err
 		}
 		if err := mutate(tx); err != nil {
