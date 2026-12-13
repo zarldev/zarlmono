@@ -291,6 +291,16 @@ func TestProvider_RequestWireRegressions(t *testing.T) {
 
 func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 	t.Parallel()
+	for _, model := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
+		t.Run(model, func(t *testing.T) {
+			t.Parallel()
+			checkAstraMax(t, model)
+		})
+	}
+}
+
+func checkAstraMax(t *testing.T, model string) {
+	t.Helper()
 	cb := newCodexBackend(t, func(w http.ResponseWriter) {
 		_, _ = io.WriteString(w, "data: "+`{"type":"response.completed","response":{"usage":{}}}`+"\n\n")
 	})
@@ -300,7 +310,7 @@ func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 		openaicodex.StaticTokenSource{T: freshToken(t, "acct_test")},
 		openaicodex.WithBaseURL(cb.srv.URL),
 		openaicodex.WithNoRetry(),
-		openaicodex.WithModel("gpt-6-astra-max"),
+		openaicodex.WithModel(model+"-max"),
 	)
 
 	for _, streamErr := range provider.Complete(t.Context(), llm.CompletionRequest{
@@ -311,8 +321,8 @@ func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 		}
 	}
 
-	if got := cb.lastBody["model"]; got != "gpt-6-astra" {
-		t.Fatalf("wire model = %v, want gpt-6-astra", got)
+	if got := cb.lastBody["model"]; got != model {
+		t.Fatalf("wire model = %v, want %s", got, model)
 	}
 	reasoning, ok := cb.lastBody["reasoning"].(map[string]any)
 	if !ok {
@@ -326,8 +336,10 @@ func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 func TestGPT6AstraSupportsAllReasoningEfforts(t *testing.T) {
 	t.Parallel()
 	want := []string{"low", "medium", "high", "xhigh", "max"}
-	if got := openaicodex.EffortVariants("gpt-6-astra"); !slices.Equal(got, want) {
-		t.Fatalf("EffortVariants(gpt-6-astra) = %v, want %v", got, want)
+	for _, model := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
+		if got := openaicodex.EffortVariants(model); !slices.Equal(got, want) {
+			t.Errorf("EffortVariants(%s) = %v, want %v", model, got, want)
+		}
 	}
 }
 

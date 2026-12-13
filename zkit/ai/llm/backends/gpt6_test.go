@@ -70,3 +70,66 @@ func TestGPT6SolLunaRegistryMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestGPT63AstraRegistry(t *testing.T) {
+	t.Parallel()
+	const model = "gpt-6.3-astra"
+	for provider, window := range map[string]int{"openai": 1_050_000, "openai-codex": 922_000} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			reg := newModelInfoRegistry()
+			def, ok := backends.Builtin(provider)
+			if !ok || !slices.Contains(def.SeedModels, model) || def.DefaultModel == model {
+				t.Fatalf("expected %s to be selectable but not the default", model)
+			}
+			if got := reg.ContextWindow(provider, model); got != window {
+				t.Fatalf("window = %d, want %d", got, window)
+			}
+			caps := reg.Capabilities(provider, model)
+			if !caps.SupportsVision || !caps.SupportsThinking || !caps.SupportsTools || caps.SupportsVideo {
+				t.Fatalf("capabilities = %+v", caps)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name          string
+		tokens        int
+		input, output float64
+	}{
+		{"standard", 272_000, 271*0.008 + 0.0004, 0.040},
+		{"long", 272_001, 271.001*0.016 + 0.0008, 0.060},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reg := newModelInfoRegistry()
+			usage := llm.Usage{PromptTokens: tc.tokens, CachedTokens: 1000, CompletionTokens: 1000}
+			est, ok := reg.EstimateCost(t.Context(), "openai", model, usage)
+			if !ok || est.Incomplete || math.Abs(est.InputUSD-tc.input) > 1e-12 || math.Abs(est.OutputUSD-tc.output) > 1e-12 || math.Abs(est.TotalUSD-tc.input-tc.output) > 1e-12 {
+				t.Fatalf("API estimate = %+v (%v)", est, ok)
+			}
+			if _, ok := reg.EstimateCost(t.Context(), "openai-codex", model, usage); ok {
+				t.Fatal("Codex subscription inherited API billing")
+			}
+		})
+	}
+	t.Run("unpriced cache writes", func(t *testing.T) {
+		t.Parallel()
+		reg := newModelInfoRegistry()
+		usage := llm.Usage{PromptTokens: 3000, CachedTokens: 1000, CacheCreationTokens: 1000}
+		est, ok := reg.EstimateCost(t.Context(), "openai", model, usage)
+		if !ok || !est.Incomplete || est.Reason != "cache_write_pricing_unknown" || math.Abs(est.InputUSD-0.0084) > 1e-12 {
+			t.Fatalf("cache write estimate = %+v (%v)", est, ok)
+		}
+	})
+	t.Run("explicit rates do not imply cache pricing", func(t *testing.T) {
+		t.Parallel()
+		def, _ := backends.Builtin("openai")
+		def.InputCostPerMTok, def.OutputCostPerMTok = 8, 40
+		override := backends.NewRegistry(backends.WithProviderDefinitions([]backends.ProviderDefinition{def}))
+		usage := llm.Usage{PromptTokens: 2000, CachedTokens: 1000}
+		est, ok := override.EstimateCost(t.Context(), "openai", model, usage)
+		if !ok || !est.Incomplete || est.Reason != "cached_token_discount_unknown" || est.InputUSD != 0.008 {
+			t.Fatalf("explicit rate estimate = %+v (%v)", est, ok)
+		}
+	})
+}

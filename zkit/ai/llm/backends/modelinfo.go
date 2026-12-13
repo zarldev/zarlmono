@@ -131,7 +131,7 @@ func (r *ProviderRegistry) ResolveCost(ctx context.Context, name, model string) 
 	if def.InputCostPerMTok > 0 || def.OutputCostPerMTok > 0 {
 		return def.InputCostPerMTok / 1000, def.OutputCostPerMTok / 1000, true
 	}
-	if def.AdapterType == AdapterTypes.GOOGLEVERTEX {
+	if def.AdapterType == AdapterTypes.GOOGLEVERTEX || def.AdapterType == AdapterTypes.LITELLM {
 		return 0, 0, false
 	}
 	if def.AdapterType == AdapterTypes.GOOGLECOMPATIBLE || def.AdapterType == AdapterTypes.DEEPSEEKCOMPATIBLE {
@@ -158,17 +158,21 @@ func (r *ProviderRegistry) ResolveCostForPrompt(ctx context.Context, name, model
 	if err != nil {
 		return 0, 0, false
 	}
+	return r.costForPrompt(ctx, def, model, promptTokens)
+}
+
+func (r *ProviderRegistry) costForPrompt(ctx context.Context, def ProviderDefinition, model string, promptTokens int) (float64, float64, bool) {
 	if def.InputCostPerMTok > 0 || def.OutputCostPerMTok > 0 {
 		return def.InputCostPerMTok / 1000, def.OutputCostPerMTok / 1000, true
 	}
-	if def.AdapterType == AdapterTypes.GOOGLEVERTEX {
+	if def.AdapterType == AdapterTypes.GOOGLEVERTEX || def.AdapterType == AdapterTypes.LITELLM {
 		return 0, 0, false
 	}
 	if def.AdapterType == AdapterTypes.GOOGLECOMPATIBLE || def.AdapterType == AdapterTypes.DEEPSEEKCOMPATIBLE {
 		return costForAdapter(def.AdapterType, model)
 	}
 	if r.modelsDevSource != nil {
-		if entry, ok := r.modelsDevSource.Lookup(ctx, name, model); ok && (entry.InputCostPerMTok > 0 || entry.OutputCostPerMTok > 0) {
+		if entry, ok := r.modelsDevSource.Lookup(ctx, def.Name, model); ok && (entry.InputCostPerMTok > 0 || entry.OutputCostPerMTok > 0) {
 			input, output := entry.InputCostPerMTok/1000, entry.OutputCostPerMTok/1000
 			input, output = adjustCostForPrompt(def.AdapterType, model, promptTokens, input, output)
 			return input, output, true
@@ -197,7 +201,7 @@ func (r *ProviderRegistry) ResolveCostCached(name, model string) (float64, float
 		return def.InputCostPerMTok / 1000, def.OutputCostPerMTok / 1000, true
 	}
 	// Shared intrinsic metadata does not establish route/account billing.
-	if def.AdapterType == AdapterTypes.GOOGLEVERTEX {
+	if def.AdapterType == AdapterTypes.GOOGLEVERTEX || def.AdapterType == AdapterTypes.LITELLM {
 		return 0, 0, false
 	}
 	if def.AdapterType == AdapterTypes.GOOGLECOMPATIBLE || def.AdapterType == AdapterTypes.DEEPSEEKCOMPATIBLE {
@@ -226,6 +230,10 @@ func (r *ProviderRegistry) ResolveCapabilities(ctx context.Context, name, model 
 	if err != nil {
 		return llm.ModelCapabilities{}
 	}
+	// Gateway aliases establish no native or bridged capability evidence.
+	if def.AdapterType == AdapterTypes.LITELLM {
+		return llm.ModelCapabilities{}
+	}
 	caps := capabilitiesForAdapter(def.AdapterType, model)
 	if r.modelsDevSource != nil {
 		entry, ok := r.modelsDevSource.Lookup(ctx, name, model)
@@ -249,6 +257,10 @@ func (r *ProviderRegistry) ResolveCapabilities(ctx context.Context, name, model 
 func (r *ProviderRegistry) ResolveCapabilitiesCached(name, model string) llm.ModelCapabilities {
 	def, err := r.Parse(name)
 	if err != nil {
+		return llm.ModelCapabilities{}
+	}
+	// Gateway aliases establish no native or bridged capability evidence.
+	if def.AdapterType == AdapterTypes.LITELLM {
 		return llm.ModelCapabilities{}
 	}
 	caps := capabilitiesForAdapter(def.AdapterType, model)
@@ -311,22 +323,35 @@ type CostEstimate struct {
 // ok=false means the provider/model has no metered token rate known to the
 // registry (local, subscription, unknown, or unavailable).
 func (r *ProviderRegistry) EstimateCost(ctx context.Context, provider, model string, usage llm.Usage) (CostEstimate, bool) {
-	inPer1K, outPer1K, ok := r.ResolveCostForPrompt(ctx, provider, model, usage.PromptTokens)
+	def, err := r.Parse(provider)
+	if err != nil || r.IsLocal(provider) {
+		return CostEstimate{Incomplete: true, Reason: "unknown_or_unmetered"}, false
+	}
+	inPer1K, outPer1K, ok := r.costForPrompt(ctx, def, model, usage.PromptTokens)
 	if !ok {
 		return CostEstimate{Incomplete: true, Reason: "unknown_or_unmetered"}, false
 	}
 	freshPromptTokens := max(usage.PromptTokens-usage.CachedTokens-usage.CacheCreationTokens, 0)
 	inputUSD := float64(freshPromptTokens) / 1000 * inPer1K
+	missingReadRate := usage.CachedTokens > 0
+	if missingReadRate && provider == "openai" && def.InputCostPerMTok == 0 && def.OutputCostPerMTok == 0 {
+		// Do not mix published cache prices with custom or newer token rates.
+		in, out, known := openai.CostPer1kForPrompt(model, usage.PromptTokens)
+		if cached, priced := openai.CachedInputCostPer1k(model, usage.PromptTokens); priced && known && in == inPer1K && out == outPer1K {
+			inputUSD += float64(usage.CachedTokens) / 1000 * cached
+			missingReadRate = false
+		}
+	}
 	outputUSD := float64(usage.CompletionTokens) / 1000 * outPer1K
 	est := CostEstimate{
 		InputUSD:   inputUSD,
 		OutputUSD:  outputUSD,
 		TotalUSD:   inputUSD + outputUSD,
-		Incomplete: usage.CachedTokens > 0 || usage.CacheCreationTokens > 0,
+		Incomplete: missingReadRate || usage.CacheCreationTokens > 0,
 	}
 	if usage.CacheCreationTokens > 0 {
 		est.Reason = "cache_write_pricing_unknown"
-	} else if usage.CachedTokens > 0 {
+	} else if missingReadRate {
 		est.Reason = "cached_token_discount_unknown"
 	}
 	return est, true

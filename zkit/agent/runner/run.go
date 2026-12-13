@@ -225,10 +225,11 @@ iterations:
 
 		assistantContent := strings.TrimSpace(sr.content)
 
-		// Tool fallback: if no structured calls, try parsing them from the
-		// visible text — see appendTextToolCalls.
+		// Native output has provider-defined replay order. A call inferred
+		// from visible text has no position in that order and would make
+		// the completed turn impossible to checkpoint.
 		clean := assistantContent
-		if len(toolCalls) == 0 && clean != "" {
+		if len(toolCalls) == 0 && sr.contentOutputIndex == nil && len(sr.continuationItems) == 0 && clean != "" {
 			toolCallOrder, clean = appendTextToolCalls(clean, toolCalls, toolCallOrder)
 		}
 		// Keep dispatch/audit input separate from repaired provider context.

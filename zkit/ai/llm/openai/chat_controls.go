@@ -15,7 +15,7 @@ func (p *Provider) chatControlOptions(req llm.CompletionRequest) []option.Reques
 	}
 	model := strings.ToLower(strings.TrimSpace(p.model))
 	gpt5 := model == "gpt-5" || model == "gpt-5-mini" || model == "gpt-5-nano" || model == "gpt-5-2025-08-07" || model == "gpt-5-mini-2025-08-07" || model == "gpt-5-nano-2025-08-07"
-	gpt6 := model == modelGPT61Sol || model == modelGPT6Astra || isGPT6SolOrLuna(model)
+	gpt6 := isGPT6(model)
 	if !gpt5 && !gpt6 {
 		return nil
 	}
