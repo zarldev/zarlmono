@@ -58,18 +58,19 @@ func TestToolReplayMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, output  string
 		contentIndex, callIndex *int
+		err                     error
 	}{
-		{"duplicate projected index", "openai-codex", "result", llm.OutputPosition(0), llm.OutputPosition(0)},
-		{"ambiguous projected index", "anthropic", "result", llm.OutputPosition(0), nil},
-		{"empty codex result", "openai-codex", "", nil, nil},
+		{"duplicate projected index", "openai-codex", "result", llm.OutputPosition(0), llm.OutputPosition(0), rewind.ErrInvalid},
+		{"ambiguous projected index", "anthropic", "result", llm.OutputPosition(0), nil, rewind.ErrInvalid},
+		{"empty codex result", "openai-codex", "", nil, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			call := toolCall("call")
 			call.OutputIndex = tc.callIndex
 			messages := []llm.Message{{Role: llm.RoleAssistant, Content: "answer", ContentOutputIndex: tc.contentIndex, ToolCalls: []llm.ToolCall{call}}, {Role: llm.RoleTool, ToolCallID: "call", Content: tc.output}}
-			if err := rewind.ValidateContext(messages, tc.provider); !errors.Is(err, rewind.ErrInvalid) {
-				t.Fatalf("ValidateContext: %v", err)
+			if err := rewind.ValidateContext(messages, tc.provider); !errors.Is(err, tc.err) {
+				t.Fatalf("ValidateContext: %v, want %v", err, tc.err)
 			}
 		})
 	}

@@ -26,7 +26,11 @@ func providerMessageValid(message llm.Message, provider string) bool {
 			(message.Parts[0].Type == llm.ContentTypeText && message.Parts[0].Text == message.Content)
 	}
 	if message.Role == llm.RoleTool {
-		return provider != providerCodex || message.Content != ""
+		// A plain empty result (e.g. a read past EOF) is distinct from a
+		// missing result. Codex sends "(no output)" both live and on replay;
+		// keep the original empty body in history. Call pairing is checked
+		// separately. Do not extend this exception to multipart results.
+		return provider != providerCodex || message.Content != "" || len(message.Parts) == 0
 	}
 	return outputOrderValid(message, provider)
 }
