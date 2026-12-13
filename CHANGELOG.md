@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Save and resume Codex sessions after a tool returns an empty string, such as a read past the end of a file. Preserve the original result and continue to reject missing or mismatched tool replies.
 - Keep indexed tool-shaped examples as assistant text across consecutive session saves.
+- Resume ordinary Gemini and Vertex sessions with ordered native text, thought signatures and tool calls intact. This does not enable exact rewind for Google providers.
 
 ## [zkit/v0.25.0] — 2026-12-12
 
