@@ -16,10 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
 
+## [zarlcode/v0.25.0] — 2026-12-13
+
+- Save and resume Codex sessions after a tool returns an empty string, such as a read past the end of a file. Preserve the original result and continue to reject missing or mismatched tool replies.
+- Keep indexed tool-shaped examples as assistant text across consecutive session saves.
+
 ## [zkit/v0.25.0] — 2026-12-12
 
 - Select `gpt-6.3-astra` with OpenAI or Codex without changing the default model. Use reasoning efforts from low through max.
 - Estimate OpenAI standard token charges for GPT-6.3 Astra, including cached input and the long-context tier above 272,000 prompt tokens. Codex subscriptions remain unmetered.
+- Route LiteLLM aliases through explicitly selected protocols and cache policies. Resolve model capabilities and estimate token costs from cached model metadata.
+- Persist route settings and provider accounting in SQLite. Schema migrations 36–44 require a compatible build to reopen the database.
+- Keep indexed and native provider text out of the runner's tool-call fallback. A JSON example in a response no longer dispatches a synthetic call when the provider supplied native output.
 
 ## [zarlcode/v0.24.0] — 2026-12-07
 
