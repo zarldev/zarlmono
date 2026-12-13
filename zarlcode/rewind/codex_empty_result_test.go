@@ -103,6 +103,7 @@ func TestCodexEmptyToolResultBoundaries(t *testing.T) {
 		{"parts without text body", []llm.Message{call, {Role: llm.RoleTool, ToolCallID: "a", Parts: []llm.ContentPart{llm.TextPart("attachment")}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if err := rewind.ValidateContext(tc.messages, "openai-codex"); !errors.Is(err, rewind.ErrInvalid) {
 				t.Fatalf("expected invalid checkpoint, got %v", err)
 			}
