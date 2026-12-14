@@ -2,6 +2,7 @@ package backends_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,24 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{providers: map[string]backends.StoredProvider{}}
+}
+
+func TestDisabledBuiltinCannotBeShadowed(t *testing.T) {
+	store := newFakeStore()
+	def, _ := backends.Builtin("litellm")
+	def.Enabled = false
+	reg := backends.NewRegistry(backends.WithStore(store), backends.WithProviderDefinitions([]backends.ProviderDefinition{def}))
+	if err := store.UpsertProvider(t.Context(), backends.StoredProvider{
+		Name: def.Name, AdapterType: def.AdapterType.String(), Enabled: true, BaseURL: "https://other.invalid",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Parse(def.Name); !errors.Is(err, backends.ErrProviderDisabled) {
+		t.Fatalf("stored row replaced disabled built-in: %v", err)
+	}
 }
 
 func (s *fakeStore) ListProviders(context.Context) ([]backends.StoredProvider, error) {

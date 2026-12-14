@@ -93,6 +93,11 @@ func (r *ProviderRegistry) rebuild(builtins []ProviderDefinition, customs []Stor
 		merged = append(merged, b)
 	}
 	for _, c := range customs {
+		// A disabled built-in reserves its credential identity. A stored row
+		// must not silently redirect that key while the user repairs the route.
+		if seed, ok := byName[c.Name]; ok && seed.Builtin && !seed.Enabled {
+			continue
+		}
 		at, err := ParseAdapterType(c.AdapterType)
 		if err != nil {
 			continue

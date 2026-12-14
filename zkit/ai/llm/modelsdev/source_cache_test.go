@@ -15,6 +15,68 @@ import (
 	"github.com/zarldev/zarlmono/zkit/cache"
 )
 
+// Hold the first cache read so a caller waiting for the refresh lock would
+// deadlock in the test bubble instead of falling back to static metadata.
+type gatedCache struct {
+	cache.Cache[string, modelsdev.Snapshot]
+	ready <-chan struct{}
+}
+
+func (c gatedCache) Get(ctx context.Context, key string) (modelsdev.Snapshot, error) {
+	select {
+	case <-ctx.Done():
+		return modelsdev.Snapshot{}, ctx.Err()
+	case <-c.ready:
+		return c.Cache.Get(ctx, key)
+	}
+}
+
+func TestSourceNonblockingRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		ready := make(chan struct{})
+		store := gatedCache{cache.NewMemoryCache[string, modelsdev.Snapshot](), ready}
+		snapshot := modelsdev.Snapshot{
+			Schema: 4, FetchedAt: time.Now(), Revision: "test",
+			Entries: map[string]map[string]modelsdev.Entry{"openai": {"gpt-test": {
+				Evidence: modelsdev.Evidence{Limits: llm.ModelLimits{ContextTokens: 128_000}},
+			}}},
+		}
+		if err := store.Set(ctx, "models.dev", snapshot); err != nil {
+			t.Fatal(err)
+		}
+		refresh := make(chan struct{}, 1)
+		source := modelsdev.New(store, modelsdev.WithRefreshSignal(refresh), modelsdev.WithTTL(time.Minute))
+		done := make(chan error, 1)
+		go func() { done <- source.Warm(ctx) }()
+		synctest.Wait()
+		check := func(want bool) {
+			t.Helper()
+			_, exact := source.Lookup(ctx, "openai", "gpt-test")
+			_, intrinsic := source.LookupIntrinsic(ctx, "gpt-test")
+			_, evidence := source.LookupEvidence(ctx, "openai", "gpt-test")
+			if exact != want || intrinsic != want || evidence != want {
+				t.Errorf("exact=%t intrinsic=%t evidence=%t, want all %t", exact, intrinsic, evidence, want)
+			}
+		}
+		check(false)
+		close(ready)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		<-refresh
+		check(true)
+		if len(refresh) != 0 {
+			t.Fatal("fresh metadata requested a refresh")
+		}
+		time.Sleep(2 * time.Minute)
+		check(true)
+		if len(refresh) != 1 {
+			t.Fatal("stale metadata did not request a refresh")
+		}
+	})
+}
+
 type countingSnapshotCache struct {
 	inner cache.Cache[string, modelsdev.Snapshot]
 	gets  atomic.Int64

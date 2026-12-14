@@ -102,12 +102,21 @@ type Source struct {
 	hasSnap   bool
 	refreshMu sync.Mutex
 	retryAt   time.Time
+	refresh   chan<- struct{}
 }
 
 // WithTTL sets the duration after which a cached snapshot is
 // considered stale and re-fetched. Default is 6h.
 func WithTTL(d time.Duration) options.Option[Source] {
 	return func(s *Source) { s.ttl = d }
+}
+
+// WithRefreshSignal makes ordinary lookups use only the in-memory snapshot.
+// Missing or stale data triggers a nonblocking signal. The caller owns the
+// channel, must keep it open, and calls Warm from its own worker. With a nil
+// channel lookups load synchronously, as they do by default.
+func WithRefreshSignal(ch chan<- struct{}) options.Option[Source] {
+	return func(s *Source) { s.refresh = ch }
 }
 
 // WithBaseURL overrides the models.dev endpoint (test seam).
@@ -135,7 +144,7 @@ func New(store cache.Cache[string, Snapshot], opts ...options.Option[Source]) *S
 // "gemini", "deepseek", "google-vertex", etc.) — the alias map
 // translates to models.dev keys internally.
 func (s *Source) Lookup(ctx context.Context, providerKey, model string) (Entry, bool) {
-	snap, ok, _ := s.ensureSnapshot(ctx)
+	snap, ok := s.lookupSnapshot(ctx)
 	if !ok {
 		return Entry{}, false
 	}
@@ -187,7 +196,7 @@ func (s *Source) LookupModelCached(providerKey string, model llm.ModelID) (Model
 // match when matching catalogue entries disagree on intrinsic limits or
 // capabilities.
 func (s *Source) LookupIntrinsic(ctx context.Context, model string) (Intrinsic, bool) {
-	snap, ok, _ := s.ensureSnapshot(ctx)
+	snap, ok := s.lookupSnapshot(ctx)
 	if !ok {
 		return Intrinsic{}, false
 	}
@@ -264,6 +273,23 @@ func modelBaseName(model string) string {
 		return model[i+1:]
 	}
 	return model
+}
+
+func (s *Source) lookupSnapshot(ctx context.Context) (Snapshot, bool) {
+	if s.refresh == nil {
+		snap, ok, _ := s.ensureSnapshot(ctx)
+		return snap, ok
+	}
+	s.mu.RLock()
+	snap, ok, retryAt := s.snapshot, s.hasSnap, s.retryAt
+	s.mu.RUnlock()
+	if (!ok || time.Since(snap.FetchedAt) > s.ttl) && !time.Now().Before(retryAt) && ctx.Err() == nil {
+		select {
+		case s.refresh <- struct{}{}:
+		default:
+		}
+	}
+	return snap, ok
 }
 
 // Warm ensures a fresh-enough snapshot is cached, fetching one when the

@@ -64,7 +64,7 @@ type PriceEvidence struct {
 // Like Lookup, it can load/refresh the snapshot and serve stale data on failure;
 // use Warm to observe load errors and Provenance to assess the snapshot age.
 func (s *Source) LookupEvidence(ctx context.Context, providerKey, model string) (Evidence, bool) {
-	snap, ok, _ := s.ensureSnapshot(ctx)
+	snap, ok := s.lookupSnapshot(ctx)
 	if !ok {
 		return Evidence{}, false
 	}
