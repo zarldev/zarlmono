@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+// ErrInvalidLiteLLMGateway distinguishes a malformed saved endpoint from a
+// storage failure. Never include a rejected URL in diagnostics.
+var ErrInvalidLiteLLMGateway = errors.New("invalid saved LiteLLM gateway")
+
 // LiteLLMBaseURL returns the saved gateway root, or empty for the built-in default.
 func (s *Service) LiteLLMBaseURL(ctx context.Context) (string, error) {
 	value, err := s.GetSetting(ctx, ScopeEffective, KeyLiteLLMBaseURL)
@@ -17,7 +21,11 @@ func (s *Service) LiteLLMBaseURL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return gatewayRoot(value.Value)
+	root, err := gatewayRoot(value.Value)
+	if err != nil {
+		return "", ErrInvalidLiteLLMGateway
+	}
+	return root, nil
 }
 
 // SetLiteLLMBaseURL saves a workspace gateway root. Blank clears the override.

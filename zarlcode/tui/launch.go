@@ -119,7 +119,11 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 	// Apply the same effective resolution before and after vault unlock.
 	UseTheme(peekTheme(ctx, root))
 
-	settings, err := engine.OpenSettings(ctx, root, vaultPassphraseFunc(ctx, !p.Headless))
+	openSettings := engine.OpenInteractiveSettings
+	if p.Headless {
+		openSettings = engine.OpenSettings
+	}
+	settings, err := openSettings(ctx, root, vaultPassphraseFunc(ctx, !p.Headless))
 	if errors.Is(err, context.Canceled) && !p.Headless {
 		return &Zarlcode{startupCancelled: true}, nil
 	}

@@ -39,4 +39,16 @@ func TestLiteLLMBaseURL(t *testing.T) {
 	if _, err := svc.GetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyLiteLLMBaseURL); !errors.Is(err, prefs.ErrNotFound) {
 		t.Fatalf("cleared gateway error = %v", err)
 	}
+	if err := svc.SetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyLiteLLMBaseURL, root+"?token=secret"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.LiteLLMBaseURL(ctx); got != "" || !errors.Is(err, prefs.ErrInvalidLiteLLMGateway) || strings.Contains(err.Error(), "secret") {
+		t.Fatal("expected empty endpoint and a redacted validation error")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LiteLLMBaseURL(ctx); err == nil || errors.Is(err, prefs.ErrInvalidLiteLLMGateway) {
+		t.Fatalf("store failure treated as a repairable endpoint: %v", err)
+	}
 }

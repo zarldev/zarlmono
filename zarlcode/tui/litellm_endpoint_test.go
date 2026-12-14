@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -91,5 +92,78 @@ func TestLiteLLMGatewayEditor(t *testing.T) {
 	other, err := open(t.TempDir()).Registry.Parse("litellm")
 	if err != nil || other.BaseURL != "http://localhost:4000" {
 		t.Fatalf("other workspace = %+v, %v", other, err)
+	}
+}
+
+func TestLiteLLMInvalidGatewayRecovery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, root := t.Context(), t.TempDir()
+	open := func() *engine.Settings {
+		t.Helper()
+		s, err := engine.OpenInteractiveSettings(ctx, root, func(bool, bool) (string, error) { return "test-passphrase", nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	seed := open()
+	if err := seed.SetupCredentialVault(ctx, "test-passphrase"); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Svc.SetKey(ctx, prefs.ScopeGlobal, "litellm", "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	const rejected = "https://example.invalid/?token=secret-canary"
+	if err := seed.Svc.SetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyLiteLLMBaseURL, rejected); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := open()
+	if _, err := s.Registry.Parse("openai"); err != nil {
+		t.Fatalf("unrelated provider unavailable: %v", err)
+	}
+	if _, err := s.Registry.FetchModels(ctx, "litellm"); !errors.Is(err, backends.ErrProviderDisabled) {
+		t.Fatalf("model discovery not disabled: %v", err)
+	}
+	prov, _, err := s.BuildActive(ctx, engine.ProviderSpec{Name: "litellm", Model: "test"})
+	if prov != nil || !errors.Is(err, backends.ErrProviderDisabled) || strings.Contains(err.Error(), "secret-canary") {
+		t.Fatalf("expected disabled provider with safe error, got %v", err)
+	}
+	ui := tui.New()
+	ui.SetSettings(s)
+	ui.SetOnboarding(err.Error(), true)
+	ui.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	openSettings(t, ui)
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	for _, def := range s.Registry.All() {
+		if def.Name == "litellm" {
+			break
+		}
+		ui.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	ui.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	view := ansi.Strip(ui.View().Content)
+	if !strings.Contains(view, "LiteLLM gateway root") || strings.Contains(view, "secret-canary") {
+		t.Fatal("expected a redacted gateway repair editor")
+	}
+	const replacement = "https://trusted.example/proxy"
+	ui.Update(tea.PasteMsg{Content: replacement})
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if _, err := s.Registry.Parse("litellm"); !errors.Is(err, backends.ErrProviderDisabled) {
+		t.Fatal("repair re-enabled the provider before restart")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := open()
+	if def, err := restarted.Registry.Parse("litellm"); err != nil || def.BaseURL != replacement {
+		t.Fatalf("repair did not take effect: %v", err)
+	}
+	if key, err := restarted.Svc.GetKey(ctx, prefs.ScopeEffective, "litellm"); err != nil || key != "test-key" {
+		t.Fatal("gateway repair lost the saved key")
 	}
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -306,11 +307,12 @@ func (d *providersDialog) startEditProvider() {
 	def := d.cur()
 	if def.Builtin && def.AdapterType == backends.AdapterTypes.LITELLM {
 		endpoint, err := d.s.Svc.LiteLLMBaseURL(d.ctx)
-		if err != nil {
+		invalid := errors.Is(err, prefs.ErrInvalidLiteLLMGateway)
+		if err != nil && !invalid {
 			d.status = "load: " + err.Error()
 			return
 		}
-		if endpoint == "" {
+		if !invalid && endpoint == "" {
 			builtin, _ := backends.Builtin(def.Name)
 			endpoint = builtin.BaseURL
 		}
@@ -319,6 +321,9 @@ func (d *providersDialog) startEditProvider() {
 		d.addIdx = 0
 		d.addEds[0] = newComposer(endpoint)
 		d.status = ""
+		if invalid {
+			d.status = "Invalid saved gateway. Enter a trusted URL or leave blank to reset."
+		}
 		return
 	}
 	if def.Builtin {
@@ -766,6 +771,9 @@ func (d *providersDialog) draw(scr uv.Screen, area uv.Rectangle) {
 // tags renders the per-provider status badges (active / origin / credential)
 // from the shared word-badge vocabulary.
 func (d *providersDialog) tags(def backends.ProviderDefinition) string {
+	if def.Builtin && def.AdapterType == backends.AdapterTypes.LITELLM && !def.Enabled {
+		return "disabled · e to edit gateway"
+	}
 	return providerBadges(
 		def.Name == d.active,
 		!def.Builtin,

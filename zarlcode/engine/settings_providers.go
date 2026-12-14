@@ -107,6 +107,9 @@ func (s *Settings) resolveProvider(ctx context.Context, def string) string {
 func (s *Settings) BuildActive(ctx context.Context, fb ProviderSpec) (llm.Provider, ProviderSpec, error) {
 	spec := s.ActiveProvider(ctx, fb)
 	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
+	if errors.Is(err, backends.ErrProviderDisabled) && spec.Name == llm.LLMProviders.LITELLM.String() {
+		return nil, spec, fmt.Errorf("edit the LiteLLM gateway in Settings → Providers (e) and restart: %w", err)
+	}
 	return prov, spec, err
 }
 
