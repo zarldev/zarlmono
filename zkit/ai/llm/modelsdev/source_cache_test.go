@@ -2,10 +2,12 @@ package modelsdev_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -44,6 +46,59 @@ func TestSourceStaleSnapshotBacksOffAfterRefreshFailure(t *testing.T) {
 	if got := requests.Load(); got != 3 {
 		t.Fatalf("refresh requests = %d, want one three-attempt refresh during backoff", got)
 	}
+}
+
+func TestSourceColdFailureBacksOff(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unavailable", http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	store := cache.NewMemoryCache[string, modelsdev.Snapshot]()
+	source := modelsdev.New(store, modelsdev.WithBaseURL(server.URL))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := source.Warm(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled warm: got %v, want context.Canceled", err)
+	}
+	if err := source.Warm(t.Context()); err == nil || requests.Load() != 1 {
+		t.Fatalf("warm after cancellation: err=%v, requests=%d, want one unsuccessful fetch", err, requests.Load())
+	}
+	if _, ok := source.Lookup(t.Context(), "openai", "gpt-test"); ok {
+		t.Fatal("lookup found a model without a snapshot")
+	}
+	if _, ok := source.LookupIntrinsic(t.Context(), "gpt-test"); ok {
+		t.Fatal("intrinsic lookup found a model without a snapshot")
+	}
+	if err := source.Warm(t.Context()); err == nil {
+		t.Fatal("warm reported success during cold backoff")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("requests = %d, want one fetch during cold backoff", got)
+	}
+}
+
+func TestSourceColdFailureRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := cache.NewMemoryCache[string, modelsdev.Snapshot]()
+		// Fail request construction without real network I/O in the time bubble.
+		source := modelsdev.New(store, modelsdev.WithBaseURL("://"))
+		if err := source.Warm(t.Context()); err == nil {
+			t.Fatal("invalid endpoint accepted")
+		}
+		snapshot := modelsdev.Snapshot{
+			Schema: 4, FetchedAt: time.Now(),
+			Entries: map[string]map[string]modelsdev.Entry{"openai": {"gpt-test": {}}},
+		}
+		if err := store.Set(t.Context(), "models.dev", snapshot); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		if _, ok := source.Lookup(t.Context(), "openai", "gpt-test"); !ok {
+			t.Fatal("did not recover from cold failure after backoff")
+		}
+	})
 }
 
 func (c *countingSnapshotCache) Get(ctx context.Context, key string) (modelsdev.Snapshot, error) {

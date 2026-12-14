@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -271,6 +272,8 @@ func modelBaseName(model string) string {
 // and never block the caller on HTTP. The returned error is for logging
 // only — a failure is non-fatal, since Lookup serves a stale snapshot
 // when one exists and the static tables when one doesn't.
+// After a cold fetch fails, Warm reports unavailability without retrying
+// for one minute. Caller cancellation does not start this cooldown.
 func (s *Source) Warm(ctx context.Context) error {
 	_, _, err := s.ensureSnapshot(ctx)
 	return err
@@ -298,14 +301,21 @@ func (s *Source) ensureSnapshot(ctx context.Context) (Snapshot, bool, error) {
 	defer s.refreshMu.Unlock()
 
 	s.mu.RLock()
-	snap, ok = s.snapshot, s.hasSnap
+	snap, ok, retryAt = s.snapshot, s.hasSnap, s.retryAt
 	s.mu.RUnlock()
-	if ok && time.Since(snap.FetchedAt) <= s.ttl {
+	if ok && (time.Since(snap.FetchedAt) <= s.ttl || time.Now().Before(retryAt)) {
 		return snap, true, nil
 	}
 
 	cached, gotFromCache := snap, ok
 	if !ok {
+		// Another cold lookup may have finished while we waited for refreshMu.
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, false, fmt.Errorf("modelsdev: load snapshot: %w", err)
+		}
+		if time.Now().Before(retryAt) {
+			return Snapshot{}, false, errors.New("modelsdev: no snapshot available during refresh backoff")
+		}
 		var gerr error
 		cached, gerr = s.store.Get(ctx, snapshotKey)
 		gotFromCache = gerr == nil && cached.Schema == snapshotSchema
@@ -321,15 +331,16 @@ func (s *Source) ensureSnapshot(ctx context.Context) (Snapshot, bool, error) {
 	}
 	fresh, ferr := s.fetch(ctx)
 	if ferr != nil {
-		// Serve stale if we had one in memory or on disk; otherwise no usable
-		// snapshot. Keep it process-local so subsequent lookups do not repeat the
-		// same disk read while the upstream is unavailable.
+		// Back off even without a stale snapshot. Otherwise every metadata
+		// lookup during an outage pays for another blocking HTTP refresh.
+		s.mu.Lock()
 		if gotFromCache {
-			s.mu.Lock()
 			s.snapshot, s.hasSnap = cached, true
-			s.retryAt = time.Now().Add(time.Minute)
-			s.mu.Unlock()
 		}
+		if gotFromCache || ctx.Err() == nil {
+			s.retryAt = time.Now().Add(time.Minute)
+		}
+		s.mu.Unlock()
 		return cached, gotFromCache, ferr
 	}
 	s.mu.Lock()
