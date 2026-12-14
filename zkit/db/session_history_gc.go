@@ -2,8 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/zarldev/zarlmono/zkit/db/gen"
@@ -127,31 +125,35 @@ func (m *historyReachability) value(ctx context.Context, s *Store, id string) er
 
 func (m *historyReachability) chain(ctx context.Context, s *Store, head string) error {
 	visiting := make(map[string]bool)
-	for head != "" {
+	for head != "" && !m.nodes[head] {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if visiting[head] {
-			return ErrCheckpointCorrupt
+		page, err := s.q.ListHistoryChainPage(ctx, head)
+		if err != nil {
+			return fmt.Errorf("read history links: %w", err)
 		}
-		if m.nodes[head] {
-			break
-		}
-		visiting[head] = true
-		node, err := s.q.GetHistoryNode(ctx, head)
-		if errors.Is(err, sql.ErrNoRows) {
+		if len(page) == 0 {
+			// A nonempty parent must resolve to both a node and its value.
 			return ErrCheckpointUnavailable
 		}
-		if err != nil {
-			return fmt.Errorf("read history GC node: %w", err)
+		for _, link := range page {
+			if m.nodes[head] {
+				break // already checked this shared prefix in the same transaction
+			}
+			if visiting[head] || link.ID != head || link.ValueID == "" || historyDigest([]byte(link.ParentID+":"+link.ValueID)) != head {
+				return ErrCheckpointCorrupt
+			}
+			if link.Missing != 0 {
+				return ErrCheckpointUnavailable
+			}
+			if !m.values[link.ValueID] && historyDigest(link.Payload) != link.ValueID {
+				return ErrCheckpointCorrupt
+			}
+			visiting[head] = true
+			m.values[link.ValueID] = true
+			head = link.ParentID
 		}
-		if historyDigest([]byte(node.ParentID+":"+node.ValueID)) != head {
-			return ErrCheckpointCorrupt
-		}
-		if err := m.value(ctx, s, node.ValueID); err != nil {
-			return err
-		}
-		head = node.ParentID
 	}
 	for id := range visiting {
 		m.nodes[id] = true

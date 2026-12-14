@@ -10,6 +10,29 @@ INSERT INTO session_history_nodes (id, parent_id, value_id) VALUES (?, ?, ?) ON 
 -- name: GetHistoryNode :one
 SELECT parent_id, value_id FROM session_history_nodes WHERE id = ?;
 
+-- name: CountStoredHistoryLinks :one
+SELECT count(*) FROM session_history_nodes n
+JOIN session_history_values v ON v.id = n.value_id
+WHERE n.id IN (sqlc.slice('ids'));
+
+-- name: ListHistoryChainPage :many
+-- Fetch a bounded page even for malformed cycles. Stop after a large value
+-- rather than materializing a page of attachment-sized blobs at once.
+WITH RECURSIVE chain(id, parent_id, depth, size) AS (
+    SELECT n.id, n.parent_id, 1, length(v.payload)
+    FROM session_history_nodes n LEFT JOIN session_history_values v ON v.id = n.value_id
+    WHERE n.id = sqlc.arg(head)
+    UNION ALL
+    SELECT n.id, n.parent_id, c.depth + 1, c.size + length(v.payload)
+    FROM chain c JOIN session_history_nodes n ON n.id = c.parent_id
+    LEFT JOIN session_history_values v ON v.id = n.value_id
+    WHERE c.parent_id <> '' AND c.depth < 128 AND c.size < 1048576
+)
+SELECT n.id, n.parent_id, n.value_id, v.payload, CAST(v.id IS NULL AS INTEGER) AS missing
+FROM chain c JOIN session_history_nodes n ON n.id = c.id
+LEFT JOIN session_history_values v ON v.id = n.value_id
+ORDER BY c.depth;
+
 -- name: GetHistoryHead :one
 SELECT head FROM session_history_heads WHERE session_id = ? AND kind = ?;
 

@@ -108,15 +108,38 @@ func (s *Store) readHistory(ctx context.Context, head string) ([][]byte, error) 
 }
 
 func (s *Store) transcriptHistory(ctx context.Context, entries []TranscriptEntry) (string, error) {
-	values := make([][]byte, len(entries))
-	for i, entry := range entries {
-		data, err := json.Marshal(entry)
-		if err != nil {
-			return "", fmt.Errorf("encode history entry: %w", err)
+	// Each link hashes its parent and payload, so an edit changes the entire
+	// suffix. Skip redundant inserts only for complete, already stored pages.
+	// This is not an integrity check: publication still verifies every digest.
+	const pageSize = 128
+	var head string
+	for page := range slices.Chunk(entries, pageSize) {
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		values[i] = data
+		parent := head
+		ids := make([]string, len(page))
+		values := make([][]byte, len(page))
+		for i, entry := range page {
+			data, err := json.Marshal(entry)
+			if err != nil {
+				return "", fmt.Errorf("encode history entry: %w", err)
+			}
+			values[i] = data
+			head = historyDigest([]byte(head + ":" + historyDigest(data)))
+			ids[i] = head
+		}
+		stored, err := s.q.CountStoredHistoryLinks(ctx, ids)
+		if err != nil {
+			return "", fmt.Errorf("check transcript history links: %w", err)
+		}
+		if stored != int64(len(page)) {
+			if _, err := s.appendHistory(ctx, parent, values); err != nil {
+				return "", err
+			}
+		}
 	}
-	return s.appendHistory(ctx, "", values)
+	return head, nil
 }
 
 // CaptureSessionHistory stores immutable transcript versions and boundary
