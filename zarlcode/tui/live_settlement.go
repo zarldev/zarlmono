@@ -25,6 +25,7 @@ type liveTurnOperation struct {
 	generation     uint64
 	turnID         string
 	promptID       string
+	pendingPreview string // display only; never part of the canonical transcript
 	queuedID       int
 	ended          bool
 	failed         bool
@@ -68,6 +69,9 @@ func (m *UI) runLiveTurnInput(prompt string, attachments []llm.ContentPart, queu
 	m.session.EnsureIdentity(uuid.NewString(), time.Now())
 	m.liveGeneration++
 	op := liveTurnOperation{sessionID: m.session.ID, generation: m.liveGeneration, promptID: uuid.NewString(), queuedID: queuedID}
+	if queuedID == 0 {
+		op.pendingPreview = normalizeSessionLabel(prompt)
+	}
 	m.liveOperation = &op
 	if m.durableDispatch() && m.unsavedTurnError == nil {
 		return m.enqueueBeforeTurn(op, prompt, attachments, queuedID)
@@ -125,6 +129,7 @@ func (m *UI) bindStartedLiveTurn(e teasink.ConversationStartedMsg) {
 		return
 	}
 	m.liveOperation.turnID = e.TaskID
+	m.liveOperation.pendingPreview = ""
 	if m.liveOperation.queuedID != 0 {
 		m.timeline.removeQueueIntent()
 	}

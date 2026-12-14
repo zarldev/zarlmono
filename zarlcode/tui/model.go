@@ -417,23 +417,29 @@ func (m *UI) Init() tea.Cmd {
 // a running turn while ctrl+c handles quitting. Runner events (teasink
 // messages) are handled here too.
 func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	inputLen := len(m.composer.value)
 	model, cmd := m.update(msg)
 	cmd = tea.Batch(cmd, m.inspectionCmd())
 	if persist := m.transcriptPersistenceCmd(); persist != nil {
 		cmd = tea.Batch(cmd, persist)
-	}
-	if m.graphics != nil {
-		if _, raw := msg.(tea.RawMsg); !raw {
-			// Layout now so image-only changes can wake the terminal writer.
-			m.View()
-			cmd = tea.Batch(cmd, m.graphics.refreshCmd())
-		}
 	}
 	if routeCmd := m.scheduledModeTargetCmd; routeCmd != nil {
 		m.scheduledModeTargetCmd = nil
 		cmd = tea.Batch(cmd, routeCmd)
 	}
 	cmd = tea.Batch(cmd, m.readyStartupPrompt())
+	if m.graphics != nil {
+		_, raw := msg.(tea.RawMsg)
+		_, key := msg.(tea.KeyPressMsg)
+		// Inserting or deleting text already wakes the renderer. Let its View
+		// publish the new layout once. Image-only changes still need an eager
+		// layout and an explicit write when the text diff is empty.
+		textChanged := key && len(m.composer.value) != inputLen
+		if !raw && !textChanged {
+			m.View()
+			cmd = tea.Batch(cmd, m.graphics.refreshCmd())
+		}
+	}
 	return model, cmd
 }
 

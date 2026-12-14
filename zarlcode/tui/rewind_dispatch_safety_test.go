@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
@@ -23,7 +25,9 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		f.ui.SetStartupReady(true)
 		called := false
 		f.provider.check = func(context.Context) { called = true }
-		cmd := f.ui.Submit("protected")
+		f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		f.ui.Update(tea.KeyPressMsg{Code: 'p', Text: "protected"})
+		_, cmd := f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		locked, release := make(chan struct{}), make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -36,8 +40,14 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 			}
 		})
 		<-locked
-		wg.Go(func() { cmd() })
+		wg.Go(func() { runBeforeCommands(cmd) })
 		synctest.Wait()
+		if view := ansi.Strip(f.ui.View().Content); !strings.Contains(view, "Pending · protected") || f.ui.ComposerText() != "" {
+			t.Error("accepted prompt not acknowledged during blocked save")
+		}
+		if strings.Contains(strings.Join(f.ui.RenderTranscript(100, 30), "\n"), "protected") {
+			t.Error("pending prompt entered the transcript before dispatch")
+		}
 		if called {
 			t.Error("provider called while persistence blocked")
 		}
@@ -53,6 +63,11 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		wg.Wait()
 		if !called {
 			t.Error("provider not called after commit")
+		}
+		f.applyEvents()
+		transcript := ansi.Strip(strings.Join(f.ui.RenderTranscript(100, 30), "\n"))
+		if strings.Contains(ansi.Strip(f.ui.View().Content), "Pending ·") || strings.Count(transcript, "protected") != 1 {
+			t.Error("expected one bound prompt and no pending preview after dispatch")
 		}
 	})
 }

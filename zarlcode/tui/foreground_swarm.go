@@ -212,7 +212,7 @@ func (m *UI) enqueueSwarmBeforeTurn(op liveTurnOperation, handle *engine.Recorde
 		return m.rejectSwarmBeforeTurn(op, handle, rewind.ErrTarget)
 	}
 
-	snapshot, err := m.sessionSnapshotWithContext(nil)
+	snapshot, err := m.snapshotBeforeTurn(canonical)
 	if err != nil {
 		return m.rejectSwarmBeforeTurn(op, handle, err)
 	}

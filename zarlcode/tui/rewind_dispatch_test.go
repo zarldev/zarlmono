@@ -99,12 +99,16 @@ func TestBeforeCheckpointFailureRetainsPromptAndReleasesReservation(t *testing.T
 	fixture := newBeforeFixture(t)
 	fixture.provider.check = func(context.Context) { t.Fatal("provider dispatched without BEFORE") }
 	fixture.ui.SetStartupReady(true)
+	fixture.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	cmd := fixture.ui.Submit("keep this prompt")
 	if err := fixture.store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	cmd()
 	fixture.applyEvents()
+	if strings.Contains(fixture.ui.View().Content, "Pending ·") || strings.Contains(strings.Join(fixture.ui.RenderTranscript(100, 30), "\n"), "keep this prompt") {
+		t.Fatal("rejected input remained pending or entered the transcript")
+	}
 	if fixture.ui.ComposerText() != "keep this prompt" {
 		t.Fatal("prompt lost")
 	}
@@ -129,7 +133,7 @@ type beforeFixture struct {
 	events   []tea.Msg
 }
 
-func newBeforeFixture(t *testing.T, opts ...options.Option[engine.LiveRunner]) *beforeFixture {
+func newBeforeFixture(t testing.TB, opts ...options.Option[engine.LiveRunner]) *beforeFixture {
 	t.Helper()
 	ws, err := code.NewWorkspace(t.TempDir())
 	if err != nil {

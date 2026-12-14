@@ -651,6 +651,14 @@ func (m *UI) sessionSnapshotWithContext(contextCache []llm.Message) (*sessionSna
 }
 
 func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID string, watermark uint64, initial rewind.InitialContinuation) (*sessionSnapshot, error) {
+	return m.captureSessionSnapshot(contextCache, turnID, watermark, initial, nil)
+}
+
+func (m *UI) snapshotBeforeTurn(canonical transcript.Checkpoint) (*sessionSnapshot, error) {
+	return m.captureSessionSnapshot(nil, m.settledTurnID, m.settledWatermark, m.initialContinuation, &canonical)
+}
+
+func (m *UI) captureSessionSnapshot(contextCache []llm.Message, turnID string, watermark uint64, initial rewind.InitialContinuation, before *transcript.Checkpoint) (*sessionSnapshot, error) {
 	if m.settings == nil || m.settings.Store == nil || m.live == nil {
 		return nil, errSessionSnapshotEmpty
 	}
@@ -663,18 +671,30 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 	target := m.live.RunTarget()
 	var contextJSON []byte
 	var err error
-	if m.exactResume {
-		// Admission checks the entire retained history, not just this turn's
-		// delta. Serialize only the independently owned validated snapshot.
+	var records []transcript.Record
+	switch {
+	case before != nil:
+		// The reservation already captured and validated the whole thread.
+		// Use its independently owned rows for the recovery save. For exact
+		// dispatch, PrepareHistory validates their round trip before commit.
+		records, err = before.Records()
+	case m.exactResume:
 		checkpoint, captureErr := thread.CaptureCheckpoint()
 		if captureErr != nil {
 			return nil, fmt.Errorf("%w: %w", rewind.ErrInvalid, captureErr)
 		}
-		thread, err = checkpoint.Restore()
-		if err != nil {
+		if _, err := checkpoint.Restore(); err != nil {
 			return nil, err
 		}
-		contextJSON, err = rewind.EncodeResume(checkpoint.Revision(), contextCache, rewindTarget(target), turnID, watermark, initial)
+		records, err = checkpoint.Records()
+	default:
+		records, err = thread.RecordsSince(0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if m.exactResume {
+		contextJSON, err = rewind.EncodeResume(thread.Revision(), contextCache, rewindTarget(target), turnID, watermark, initial)
 	} else {
 		contextJSON, err = rewind.EncodeLegacyContext(contextCache)
 	}
@@ -717,10 +737,7 @@ func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID strin
 	if m.exactResume {
 		provider, model = target.Spec.Name, target.Model
 	}
-	transcriptUpdate, allEntries, err := m.transcriptUpdate(thread, m.persistedTranscriptRevision(m.session.ID))
-	if err != nil {
-		return nil, err
-	}
+	transcriptUpdate, allEntries := m.transcriptUpdateFromRecords(thread, records, m.persistedTranscriptRevision(m.session.ID))
 	return &sessionSnapshot{record: db.SessionRecord{
 		ID:                 m.session.ID,
 		Workspace:          m.settings.WorkspaceRoot(),
@@ -1070,6 +1087,11 @@ func (m *UI) transcriptUpdate(thread transcript.Thread, expected uint64) (db.Tra
 	if err != nil {
 		return db.TranscriptUpdate{}, nil, err
 	}
+	update, entries := m.transcriptUpdateFromRecords(thread, records, expected)
+	return update, entries, nil
+}
+
+func (m *UI) transcriptUpdateFromRecords(thread transcript.Thread, records []transcript.Record, expected uint64) (db.TranscriptUpdate, []db.TranscriptEntry) {
 	entries := make([]db.TranscriptEntry, len(records))
 	for i, record := range records {
 		entries[i] = db.TranscriptEntry{
@@ -1084,7 +1106,7 @@ func (m *UI) transcriptUpdate(thread transcript.Thread, expected uint64) (db.Tra
 		CreatedAt: m.session.CreatedAt, Revision: thread.Revision(), Entries: entries,
 	}
 	rebaseTranscriptUpdate(&update, entries, expected)
-	return update, entries, nil
+	return update, entries
 }
 
 func rebaseTranscriptUpdate(update *db.TranscriptUpdate, allEntries []db.TranscriptEntry, revision uint64) {

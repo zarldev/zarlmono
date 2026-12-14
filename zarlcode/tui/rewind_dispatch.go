@@ -102,7 +102,7 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 		m.liveOperation.promotingExact = true
 		m.exactResume = true
 	}
-	snapshot, err := m.sessionSnapshotWithContext(nil)
+	snapshot, err := m.snapshotBeforeTurn(canonical)
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
