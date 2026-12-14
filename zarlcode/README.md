@@ -102,6 +102,8 @@ There is no passphrase recovery or environment-variable fallback. Use
 
 zarlcode configures model endpoints but does not start model servers. Start Ollama, llama.cpp, LM Studio, or another OpenAI-compatible server yourself, then launch zarlcode and select or add the provider in **Settings → Providers** (`Ctrl+S`) or the model picker (`Ctrl+E`). Do not assume zero-config local inference unless you have already tested the server and model outside zarlcode.
 
+For the built-in **LiteLLM** provider, open **Settings → Providers**, highlight **LiteLLM**, and press **`e`**. Press **Ctrl+U** to clear the field, enter the trusted gateway root (e.g. `https://gateway.example.com/proxy`), then press **Enter** and restart zarlcode. The endpoint is saved for this workspace. A trailing `/v1` is removed automatically; save a blank field to reset the override. The native adapter adds its own protocol paths and sends your existing LiteLLM key to this gateway. Set the key separately with **Enter** on the provider row.
+
 ### The loop to try first
 
 1. Start in **Plan** mode and ask for a design before mutation: “read the code and propose the smallest safe change.”

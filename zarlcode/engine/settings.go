@@ -116,7 +116,12 @@ func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.Passphras
 			v = nil
 		}
 	}
-	s := NewSettings(store, v, newModelsDevSource(), wsRoot)
+	endpoint, err := svc.LiteLLMBaseURL(ctx)
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("load LiteLLM gateway: %w", err)
+	}
+	s := newSettings(store, v, newModelsDevSource(), wsRoot, endpoint)
 	s.ownsStore = true
 	if v != nil {
 		if n, merr := s.Svc.MigrateCredentialProtection(ctx); merr != nil {
@@ -138,19 +143,23 @@ func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.Passphras
 // application-lifecycle operations; callers using this composition seam retain
 // ownership of store and must close it themselves.
 func NewSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot string) *Settings {
+	return newSettings(store, v, src, wsRoot, "")
+}
+
+func newSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot, endpoint string) *Settings {
+	defs := backends.BuiltinDefinitions()
+	for i, def := range defs {
+		if endpoint != "" && def.AdapterType == backends.AdapterTypes.LITELLM {
+			defs[i].BaseURL = endpoint
+		}
+	}
 	svc := prefs.NewService(store, v, wsRoot)
 	reg := backends.NewRegistry(
+		backends.WithProviderDefinitions(defs),
 		backends.WithStore(store),
 		backends.WithSettingsService(providerKeyResolver{svc: svc}),
 		backends.WithModelsDevSource(src),
 	)
-	return newSettings(store, svc, reg, src, wsRoot)
-}
-
-// newSettings joins ready dependencies into a Settings value. It lets engine
-// tests provide every dependency without opening resources, reloading rows, or
-// starting workers.
-func newSettings(store *db.Store, svc *prefs.Service, reg *backends.ProviderRegistry, src *modelsdev.Source, wsRoot string) *Settings {
 	return &Settings{Store: store, Svc: svc, Registry: reg, wsRoot: wsRoot, modelsDev: src}
 }
 
