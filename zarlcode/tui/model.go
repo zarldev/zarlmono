@@ -10,6 +10,7 @@ import (
 	"context"
 	"maps"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -34,6 +35,8 @@ type UI struct {
 	graphics         *terminalGraphics
 	timelineGraphics string // rebuilt by Draw; never part of the styled text grid
 	composer         composer
+	inputStarted     time.Time
+	lastInputFrame   time.Duration
 	// inputHistory is the in-memory prompt history for the editor pane. historyPos
 	// is an index into inputHistory while browsing, or len(inputHistory) when the
 	// user is editing a fresh draft; historyDraft preserves that fresh draft while
@@ -417,6 +420,10 @@ func (m *UI) Init() tea.Cmd {
 // a running turn while ctrl+c handles quitting. Runner events (teasink
 // messages) are handled here too.
 func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		m.inputStarted = time.Now()
+	}
 	inputLen := len(m.composer.value)
 	model, cmd := m.update(msg)
 	cmd = tea.Batch(cmd, m.inspectionCmd())
@@ -652,6 +659,10 @@ func (m *UI) View() tea.View {
 			}
 		}
 		m.graphics.publish(frame, v.Content)
+	}
+	if !m.inputStarted.IsZero() {
+		m.lastInputFrame = time.Since(m.inputStarted)
+		m.inputStarted = time.Time{}
 	}
 	return v
 }

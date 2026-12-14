@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -26,6 +27,7 @@ type beforeTurn struct {
 	expectedActive string
 	expectedSource sourceObservation
 	sourceWritten  *atomic.Pointer[sourceWrite]
+	saveNanos      atomic.Int64 // published by the FIFO before the runner starts
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
 	swarm          *engine.RecordedSwarmActivation
@@ -190,9 +192,11 @@ func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot
 	if b.swarm == nil {
 		defer reservation.Release()
 	}
+	started := time.Now()
 	if err := b.save(saveCtx, store, snapshot); err != nil {
 		return nil, err
 	}
+	b.saveNanos.Store(time.Since(started).Nanoseconds())
 	if b.protectExact {
 		if err := reservation.ProtectDurableExactContext(); err != nil {
 			return beforeTurnFailedMsg{prompt: b.input.Boundary.PromptText, attachments: b.attachments, err: err, checkpointSaved: true}, nil

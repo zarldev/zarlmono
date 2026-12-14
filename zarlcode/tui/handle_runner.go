@@ -75,6 +75,7 @@ func (m *UI) handleRunnerLifecycleMsg(msg tea.Msg) (bool, tea.Cmd) {
 		// --- Timeline / cockpit ---
 		switch {
 		case e.Depth == 0:
+			m.observeBeforeSaveTiming()
 			m.timeline.closeGroups()
 			if effect.PromptToRender != "" || len(effect.Attachments) > 0 {
 				m.addBoundPrompt(effect.PromptToRender, effect.Attachments)
