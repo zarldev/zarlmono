@@ -327,6 +327,9 @@ func (m *UI) enqueueSessionPersist(op sessionPersistOp) tea.Cmd {
 	case sessionPersistDelete:
 		m.dropQueuedSession(op.sessionID())
 	}
+	if op.before != nil {
+		op.before.enqueued = time.Now()
+	}
 	m.sessionPersistQueue = append(m.sessionPersistQueue, op)
 	return m.startNextSessionPersist()
 }
@@ -409,6 +412,9 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		return nil
 	}
 	op := m.sessionPersistQueue[0]
+	if op.before != nil {
+		op.before.queueWait = time.Since(op.before.enqueued)
+	}
 	m.sessionPersistQueue = m.sessionPersistQueue[1:]
 	if m.sourceConflict && op.sessionID() == m.session.ID && op.before == nil {
 		op.sourceErr = db.ErrCheckpointConflict

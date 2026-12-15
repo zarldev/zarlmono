@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -202,17 +203,19 @@ func (m *UI) handleForegroundSwarmActivation(msg foregroundSwarmActivationMsg) t
 
 func (m *UI) enqueueSwarmBeforeTurn(op liveTurnOperation, handle *engine.RecordedSwarmActivation) tea.Cmd {
 	reservation := handle.Reservation
-	canonical, err := m.timeline.transcriptThread().CaptureCheckpoint()
+	started := time.Now()
+	thread := m.timeline.transcriptThread()
+	canonical, err := thread.CaptureCheckpoint()
 	if err != nil {
 		return m.rejectSwarmBeforeTurn(op, handle, err)
 	}
-	if _, _, exact, err := reservation.PersistenceSnapshot(); err != nil {
+	if exact, err := reservation.SupportsExactCheckpoint(); err != nil {
 		return m.rejectSwarmBeforeTurn(op, handle, err)
 	} else if !exact {
 		return m.rejectSwarmBeforeTurn(op, handle, rewind.ErrTarget)
 	}
 
-	snapshot, err := m.snapshotBeforeTurn(canonical)
+	snapshot, err := m.snapshotBeforeTurn(thread, canonical)
 	if err != nil {
 		return m.rejectSwarmBeforeTurn(op, handle, err)
 	}
@@ -225,6 +228,7 @@ func (m *UI) enqueueSwarmBeforeTurn(op liveTurnOperation, handle *engine.Recorde
 
 	prompt := handle.Spec.Prompt
 	before := &beforeTurn{
+		captureStarted: started,
 		input: rewind.CaptureInput{
 			ID: uuid.NewString(), SessionID: op.sessionID, Workspace: m.settings.WorkspaceRoot(),
 			Boundary: rewind.Boundary{

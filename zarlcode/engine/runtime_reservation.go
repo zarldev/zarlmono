@@ -217,6 +217,17 @@ func (r *RuntimeReservation) Snapshot() ([]llm.Message, rewind.Target, error) {
 	return messages, target, nil
 }
 
+// SupportsExactCheckpoint checks the reserved route without copying conversation
+// history. The writer still takes the authoritative snapshot before publication.
+func (r *RuntimeReservation) SupportsExactCheckpoint() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return false, ErrRuntimeBusy
+	}
+	return r.owner.checkpointTargetSupported(r.owner.RunTarget()), nil
+}
+
 // PersistenceSnapshot returns owned context and non-secret target metadata for
 // ordinary durable saves. exact reports whether this route supports exact
 // checkpoints; false does not prevent ordinary conversation dispatch or saving.

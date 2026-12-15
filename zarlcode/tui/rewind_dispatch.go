@@ -27,7 +27,10 @@ type beforeTurn struct {
 	expectedActive string
 	expectedSource sourceObservation
 	sourceWritten  *atomic.Pointer[sourceWrite]
-	saveNanos      atomic.Int64 // published by the FIFO before the runner starts
+	captureStarted time.Time
+	enqueued       time.Time
+	queueWait      time.Duration // set by the UI when this row reaches the FIFO head
+	saveNanos      atomic.Int64  // published by the FIFO before the runner starts
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
 	swarm          *engine.RecordedSwarmActivation
@@ -74,6 +77,7 @@ func (m *UI) durableDispatch() bool {
 }
 
 func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments []llm.ContentPart, queuedID int) tea.Cmd {
+	started := time.Now()
 	reservation, err := m.modeTargetReservation(prompt, queuedID)
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
@@ -87,11 +91,12 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 			}
 		}
 	}()
-	canonical, err := m.timeline.transcriptThread().CaptureCheckpoint()
+	thread := m.timeline.transcriptThread()
+	canonical, err := thread.CaptureCheckpoint()
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
-	_, _, exact, err := reservation.PersistenceSnapshot()
+	exact, err := reservation.SupportsExactCheckpoint()
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
@@ -104,7 +109,7 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 		m.liveOperation.promotingExact = true
 		m.exactResume = true
 	}
-	snapshot, err := m.snapshotBeforeTurn(canonical)
+	snapshot, err := m.snapshotBeforeTurn(thread, canonical)
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
@@ -121,6 +126,7 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
 	before := &beforeTurn{
+		captureStarted: started,
 		input: rewind.CaptureInput{
 			ID: uuid.NewString(), SessionID: op.sessionID, Workspace: m.settings.WorkspaceRoot(),
 			Boundary: rewind.Boundary{PromptID: op.promptID, PromptText: prompt, HasAttachments: len(attachments) != 0,
@@ -250,9 +256,10 @@ func (b *beforeTurn) save(ctx context.Context, store *db.Store, snapshot *sessio
 	if err != nil {
 		return err
 	}
-	snapshot.record.ContextJSON, err = encodeSessionJSON(input.Context, "[]")
 	if snapshot.exact {
 		snapshot.record.ContextJSON, err = rewind.EncodeResume(snapshot.transcript.Revision, input.Context, input.Target, input.Boundary.SettledTurnID, input.Boundary.EventWatermark, input.Boundary.InitialContinuation)
+	} else {
+		snapshot.record.ContextJSON, err = encodeSessionJSON(input.Context, "[]")
 	}
 	if err != nil {
 		return err

@@ -168,63 +168,63 @@ func (m *UI) resumeSession(ctx context.Context, id string) error {
 }
 
 func (m *UI) resumeLatestSession(ctx context.Context) error {
-	var ids []string
 	var activeID string
+	var errs []error
 	if m.settings != nil && m.settings.Svc != nil {
-		if active, err := m.settings.Svc.GetSetting(ctx, prefs.ScopeWorkspace, activeSessionKey); err == nil {
-			ids = append(ids, active.Value)
+		if active, err := m.settings.Svc.GetSetting(ctx, prefs.ScopeWorkspace, activeSessionKey); err == nil && active.Value != "" {
 			activeID = active.Value
+			err := m.resumeSession(ctx, activeID)
+			if err == nil {
+				return nil
+			}
+			if stop := m.resumeFailure(ctx, activeID, err); stop != nil {
+				return stop
+			}
+			// A committed continuation must not silently resume its source.
+			if _, branchErr := m.settings.Store.GetSessionBranch(ctx, activeID); !errors.Is(branchErr, db.ErrNotFound) {
+				return fmt.Errorf("active continuation requires recovery: %w", errors.Join(err, branchErr))
+			}
+			errs = append(errs, fmt.Errorf("session %q: %w", activeID, err))
 		}
 	}
+	// Only enumerate workspace summaries if the active session was absent or
+	// allowed fallback. Each summary is keyed by its unique session ID.
 	summaries, err := listSavedSessions(ctx, m.settings.Store, m.settings.WorkspaceRoot())
 	if err != nil {
 		return err
 	}
 	for _, summary := range summaries {
-		ids = append(ids, summary.ID)
-	}
-	seen := make(map[string]struct{}, len(ids))
-	var errs []error
-	for _, id := range ids {
-		if id == "" {
+		if summary.ID == "" || summary.ID == activeID {
 			continue
 		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		if err := m.resumeSession(ctx, id); err == nil {
+		err := m.resumeSession(ctx, summary.ID)
+		if err == nil {
 			return nil
-		} else {
-			errs = append(errs, fmt.Errorf("session %q: %w", id, err))
-			// Exact heads are authoritative even without branch provenance.
-			// Never silently continue another conversation after exact rejection.
-			var exactErr *exactSessionError
-			if errors.As(err, &exactErr) {
-				return errs[len(errs)-1]
-			}
-			record, readErr := m.settings.Store.GetSession(ctx, id)
-			if (readErr != nil && !errors.Is(readErr, db.ErrNotFound)) ||
-				(readErr == nil && strings.HasPrefix(strings.TrimSpace(string(record.ContextJSON)), "{")) {
-				return errs[len(errs)-1]
-			}
-			if m.rewindRecovery != "" {
-				return errs[len(errs)-1]
-			}
-			if id == activeID {
-				// A committed continuation is authoritative. Missing/corrupt exact
-				// state or unavailable credentials must not silently resume its source.
-				_, branchErr := m.settings.Store.GetSessionBranch(ctx, id)
-				if !errors.Is(branchErr, db.ErrNotFound) {
-					return fmt.Errorf("active continuation requires recovery: %w", errors.Join(err, branchErr))
-				}
-			}
 		}
+		if stop := m.resumeFailure(ctx, summary.ID, err); stop != nil {
+			return stop
+		}
+		errs = append(errs, fmt.Errorf("session %q: %w", summary.ID, err))
 	}
 	if len(errs) == 0 {
 		return errors.New("no resumable session in this workspace")
 	}
 	return fmt.Errorf("no valid resumable session in this workspace: %w", errors.Join(errs...))
+}
+
+// resumeFailure returns a terminal error for authoritative exact heads or
+// uncertain storage. Only a rejected ordinary session permits fallback.
+func (m *UI) resumeFailure(ctx context.Context, id string, cause error) error {
+	var exactErr *exactSessionError
+	if errors.As(cause, &exactErr) || m.rewindRecovery != "" {
+		return fmt.Errorf("session %q: %w", id, cause)
+	}
+	record, err := m.settings.Store.GetSession(ctx, id)
+	if (err != nil && !errors.Is(err, db.ErrNotFound)) ||
+		(err == nil && strings.HasPrefix(strings.TrimSpace(string(record.ContextJSON)), "{")) {
+		return fmt.Errorf("session %q: %w", id, cause)
+	}
+	return nil
 }
 
 func loadSavedSession(ctx context.Context, store *db.Store, id, workspace string) (*savedSession, error) {
@@ -651,14 +651,14 @@ func (m *UI) sessionSnapshotWithContext(contextCache []llm.Message) (*sessionSna
 }
 
 func (m *UI) sessionSnapshotForBoundary(contextCache []llm.Message, turnID string, watermark uint64, initial rewind.InitialContinuation) (*sessionSnapshot, error) {
-	return m.captureSessionSnapshot(contextCache, turnID, watermark, initial, nil)
+	return m.captureSessionSnapshot(m.timeline.transcriptThread(), contextCache, turnID, watermark, initial, nil)
 }
 
-func (m *UI) snapshotBeforeTurn(canonical transcript.Checkpoint) (*sessionSnapshot, error) {
-	return m.captureSessionSnapshot(nil, m.settledTurnID, m.settledWatermark, m.initialContinuation, &canonical)
+func (m *UI) snapshotBeforeTurn(thread transcript.Thread, canonical transcript.Checkpoint) (*sessionSnapshot, error) {
+	return m.captureSessionSnapshot(thread, nil, m.settledTurnID, m.settledWatermark, m.initialContinuation, &canonical)
 }
 
-func (m *UI) captureSessionSnapshot(contextCache []llm.Message, turnID string, watermark uint64, initial rewind.InitialContinuation, before *transcript.Checkpoint) (*sessionSnapshot, error) {
+func (m *UI) captureSessionSnapshot(thread transcript.Thread, contextCache []llm.Message, turnID string, watermark uint64, initial rewind.InitialContinuation, before *transcript.Checkpoint) (*sessionSnapshot, error) {
 	if m.settings == nil || m.settings.Store == nil || m.live == nil {
 		return nil, errSessionSnapshotEmpty
 	}
@@ -667,17 +667,19 @@ func (m *UI) captureSessionSnapshot(contextCache []llm.Message, turnID string, w
 		contextCache = []llm.Message{}
 	}
 
-	thread := m.timeline.transcriptThread()
+	expected := m.persistedTranscriptRevision(m.session.ID)
 	target := m.live.RunTarget()
 	var contextJSON []byte
 	var err error
 	var records []transcript.Record
 	switch {
 	case before != nil:
-		// The reservation already captured and validated the whole thread.
-		// Use its independently owned rows for the recovery save. For exact
-		// dispatch, PrepareHistory validates their round trip before commit.
-		records, err = before.Records()
+		// The FIFO can only advance the persisted revision. An already
+		// durable thread needs no update rows. PrepareHistory still owns
+		// the full checkpoint for independent validation and publication.
+		if before.Revision() != expected {
+			records, err = before.Records()
+		}
 	case m.exactResume:
 		checkpoint, captureErr := thread.CaptureCheckpoint()
 		if captureErr != nil {
@@ -737,7 +739,7 @@ func (m *UI) captureSessionSnapshot(contextCache []llm.Message, turnID string, w
 	if m.exactResume {
 		provider, model = target.Spec.Name, target.Model
 	}
-	transcriptUpdate, allEntries := m.transcriptUpdateFromRecords(thread, records, m.persistedTranscriptRevision(m.session.ID))
+	transcriptUpdate, allEntries := m.transcriptUpdateFromRecords(thread, records, expected)
 	return &sessionSnapshot{record: db.SessionRecord{
 		ID:                 m.session.ID,
 		Workspace:          m.settings.WorkspaceRoot(),
@@ -1111,6 +1113,10 @@ func (m *UI) transcriptUpdateFromRecords(thread transcript.Thread, records []tra
 
 func rebaseTranscriptUpdate(update *db.TranscriptUpdate, allEntries []db.TranscriptEntry, revision uint64) {
 	update.ExpectedRevision = revision
+	if revision == update.Revision {
+		update.Entries = nil
+		return
+	}
 	entries := make([]db.TranscriptEntry, 0, len(allEntries))
 	for _, entry := range allEntries {
 		if entry.Revision > revision {

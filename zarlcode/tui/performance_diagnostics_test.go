@@ -28,11 +28,12 @@ func TestPerformanceDiagnosticsInputAndSave(t *testing.T) {
 	}
 	settleRewindTurn(t, f, "timing")
 	p := f.ui.PerformanceDiagnostics()
-	if p.BeforeSaveDuration <= 0 || p.LastInputFrame != frame {
+	if p.BeforeCaptureDuration <= 0 || p.BeforeQueueDuration < 0 || p.BeforeSaveDuration <= 0 || p.LastInputFrame != frame {
 		t.Fatal("missing recovery-save timing or unrelated event replaced input timing")
 	}
 	f.ui.Update(teasink.ConversationStartedMsg{TaskID: "independent"})
-	if f.ui.PerformanceDiagnostics().BeforeSaveDuration != 0 {
+	p = f.ui.PerformanceDiagnostics()
+	if p.BeforeCaptureDuration != 0 || p.BeforeQueueDuration != 0 || p.BeforeSaveDuration != 0 {
 		t.Fatal("unrelated task inherited the previous recovery-save timing")
 	}
 }
