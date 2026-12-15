@@ -55,6 +55,61 @@ func BenchmarkInputFrame(b *testing.B) {
 	}
 }
 
+func TestBeforeFirstAndSecondEnterFrame(t *testing.T) {
+	f := newBeforeFixture(t)
+	f.ui.SetStartupReady(true)
+	f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	for _, prompt := range []string{"first prompt", "second prompt"} {
+		var called time.Time
+		f.provider.check = func(context.Context) { called = time.Now() }
+		f.ui.Update(tea.KeyPressMsg{Code: 'p', Text: prompt})
+		_ = f.ui.View()
+		start := time.Now()
+		_, cmd := f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		view := f.ui.View()
+		frame := time.Since(start)
+		if !singleUserRow(view.Content, prompt) || f.ui.ComposerText() != "" {
+			t.Errorf("%s missing from Enter frame or duplicated", prompt)
+		}
+		driveBeforeCommand(f, cmd)
+		f.sink.Drain()
+		f.mu.Lock()
+		events := f.events
+		f.events = nil
+		f.mu.Unlock()
+		if called.IsZero() || len(events) == 0 {
+			t.Fatalf("no dispatch: %s", f.ui.ToastText())
+		}
+		for i, event := range events {
+			_, next := f.ui.Update(event)
+			if i == len(events)-1 {
+				driveBeforeCommand(f, next)
+			}
+		}
+		p := f.ui.PerformanceDiagnostics()
+		t.Logf("%s: frame=%v capture=%v queue=%v save=%v dispatch=%v", prompt, frame, p.BeforeCaptureDuration, p.BeforeQueueDuration, p.BeforeSaveDuration, called.Sub(start))
+		if !singleUserRow(f.ui.View().Content, prompt) {
+			t.Errorf("%s missing or duplicated after settlement: %s", prompt, ansi.Strip(f.ui.View().Content))
+		}
+	}
+}
+
+func singleUserRow(content, prompt string) bool {
+	plain := ansi.Strip(content)
+	// The session title and composer can also contain the prompt. Only
+	// count message bodies immediately beneath their role heading.
+	matches := 0
+	heading := false
+	for line := range strings.SplitSeq(plain, "\n") {
+		line = strings.TrimSpace(line)
+		if heading && strings.HasPrefix(line, prompt) {
+			matches++
+		}
+		heading = strings.HasPrefix(line, "you")
+	}
+	return matches == 1
+}
+
 // BenchmarkEnterFrame measures durable dispatch against an immediate provider.
 // Run with -benchtime=1x -count=5. Replay buffered events in order, painting
 // each one; this measures local work, not network latency or terminal refresh.
@@ -83,7 +138,7 @@ func BenchmarkEnterFrame(b *testing.B) {
 				_, cmd := f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 				view := f.ui.View()
 				frame += time.Since(start)
-				visible := strings.Contains(ansi.Strip(view.Content), text)
+				visible := singleUserRow(view.Content, text)
 				if visible {
 					prompt += time.Since(start)
 				}
@@ -102,7 +157,7 @@ func BenchmarkEnterFrame(b *testing.B) {
 					f.ui.Update(event)
 					content := ansi.Strip(f.ui.View().Content)
 					_, after, found := strings.Cut(content, text)
-					if !visible && found {
+					if !visible && singleUserRow(content, text) {
 						visible = true
 						prompt += time.Since(start)
 					}

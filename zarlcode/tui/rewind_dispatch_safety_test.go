@@ -19,6 +19,28 @@ import (
 	"github.com/zarldev/zarlmono/zkit/db"
 )
 
+func TestBeforeFirstEnterDuringStartup(t *testing.T) {
+	f := newBeforeFixture(t)
+	f.ui.SetStartupReady(false)
+	f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	f.ui.Update(tea.KeyPressMsg{Code: 'a', Text: "await startup"})
+	f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !singleUserRow(f.ui.View().Content, "await startup") || f.ui.ComposerText() != "" {
+		t.Fatal("prompt not visible in conversation during startup")
+	}
+	f.ui.SetStartupReady(true)
+	_, cmd := f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !singleUserRow(f.ui.View().Content, "await startup") {
+		t.Fatal("prompt missing or duplicated during handoff to BEFORE")
+	}
+	f.provider.check = func(context.Context) {}
+	driveBeforeCommand(f, cmd)
+	f.applyEvents()
+	if !singleUserRow(f.ui.View().Content, "await startup") || f.ui.StartupPrompt() != "" {
+		t.Fatal("startup handoff did not yield one prompt")
+	}
+}
+
 func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newBeforeFixture(t)
@@ -42,7 +64,7 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		<-locked
 		wg.Go(func() { runBeforeCommands(cmd) })
 		synctest.Wait()
-		if view := ansi.Strip(f.ui.View().Content); !strings.Contains(view, "Pending · protected") || f.ui.ComposerText() != "" {
+		if view := f.ui.View().Content; !singleUserRow(view, "protected") || f.ui.ComposerText() != "" {
 			t.Error("accepted prompt not acknowledged during blocked save")
 		}
 		if strings.Contains(strings.Join(f.ui.RenderTranscript(100, 30), "\n"), "protected") {
@@ -66,7 +88,7 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		}
 		f.applyEvents()
 		transcript := ansi.Strip(strings.Join(f.ui.RenderTranscript(100, 30), "\n"))
-		if strings.Contains(ansi.Strip(f.ui.View().Content), "Pending ·") || strings.Count(transcript, "protected") != 1 {
+		if view := f.ui.View().Content; !singleUserRow(view, "protected") || strings.Contains(view, "Pending…") || strings.Count(transcript, "protected") != 1 {
 			t.Error("expected one bound prompt and no pending preview after dispatch")
 		}
 	})

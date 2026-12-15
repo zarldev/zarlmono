@@ -16,7 +16,7 @@ func (m *UI) drawInputActivity(scr uv.Screen, area uv.Rectangle) {
 	}
 	if !run.Running {
 		if op := m.liveOperation; op != nil && op.sessionID == m.session.ID && !op.cancelled && op.pendingPreview != "" {
-			label := ansi.Truncate("Pending · "+op.pendingPreview, area.Dx()-4, "…")
+			label := ansi.Truncate("Pending…", area.Dx()-4, "…")
 			drawLine(scr, uv.Rect(area.Min.X+1, area.Min.Y, ansi.StringWidth(label)+2, 1), " "+palette.Muted.On(label)+" ")
 		}
 		return

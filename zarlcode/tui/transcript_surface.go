@@ -69,7 +69,9 @@ func (tl *timeline) drawRows(scr uv.Screen, g transcriptPaneGeometry, lines []st
 		y := g.content.Min.Y + row
 		bg := neutral
 		index := tl.visItem[row]
-		if index >= 0 {
+		if index == pendingUserRow {
+			bg = user
+		} else if index >= 0 {
 			bg = transcriptBackground(tl.items[index], user, assistant, queued)
 		}
 		cursor := tl.browsing && !tl.selectionActive() && index == tl.sel && tl.visLocal[row] == tl.selLocal
@@ -84,7 +86,9 @@ func (tl *timeline) drawRows(scr uv.Screen, g transcriptPaneGeometry, lines []st
 		surface.background, surface.selected = bg, selected && selectedBg != nil
 		// Resolve resets as cells are written, without a second content pass.
 		x := g.content.Min.X
-		if index >= 0 && tl.visLocal[row] == 0 {
+		if index == pendingUserRow && tl.visLocal[row] == 0 {
+			x--
+		} else if index >= 0 && tl.visLocal[row] == 0 {
 			switch tl.items[index].(type) {
 			case *userItem, *queuedUserItem, *assistantItem:
 				x-- // Role headings sit one cell left of their body, outside the browse marker.

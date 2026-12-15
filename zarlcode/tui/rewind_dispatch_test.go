@@ -106,7 +106,7 @@ func TestBeforeCheckpointFailureRetainsPromptAndReleasesReservation(t *testing.T
 	}
 	cmd()
 	fixture.applyEvents()
-	if strings.Contains(fixture.ui.View().Content, "Pending ·") || strings.Contains(strings.Join(fixture.ui.RenderTranscript(100, 30), "\n"), "keep this prompt") {
+	if view := fixture.ui.View().Content; singleUserRow(view, "keep this prompt") || strings.Contains(view, "Pending…") || strings.Contains(strings.Join(fixture.ui.RenderTranscript(100, 30), "\n"), "keep this prompt") {
 		t.Fatal("rejected input remained pending or entered the transcript")
 	}
 	if fixture.ui.ComposerText() != "keep this prompt" {

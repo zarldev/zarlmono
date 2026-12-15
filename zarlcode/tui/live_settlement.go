@@ -70,7 +70,7 @@ func (m *UI) runLiveTurnInput(prompt string, attachments []llm.ContentPart, queu
 	m.liveGeneration++
 	op := liveTurnOperation{sessionID: m.session.ID, generation: m.liveGeneration, promptID: uuid.NewString(), queuedID: queuedID}
 	if queuedID == 0 {
-		op.pendingPreview = normalizeSessionLabel(prompt)
+		op.pendingPreview = prompt
 	}
 	m.liveOperation = &op
 	if m.durableDispatch() && m.unsavedTurnError == nil {
