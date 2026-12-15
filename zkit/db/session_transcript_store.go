@@ -292,7 +292,7 @@ func (s *Store) updateActiveTranscriptTx(ctx context.Context, update TranscriptU
 	if err != nil {
 		return err
 	}
-	if err := tx.q.SetHistoryHead(ctx, gen.SetHistoryHeadParams{SessionID: update.SessionID, Kind: "transcript", Head: head}); err != nil {
+	if err := tx.q.SetHistoryHead(ctx, gen.SetHistoryHeadParams{SessionID: update.SessionID, Kind: transcriptHistoryKind, Head: head}); err != nil {
 		return fmt.Errorf("advance immutable transcript: %w", err)
 	}
 	if err := tx.SetSetting(ctx, update.Workspace, activeSessionSettingKey, update.SessionID); err != nil {

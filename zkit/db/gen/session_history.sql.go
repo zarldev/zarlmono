@@ -199,20 +199,18 @@ func (q *Queries) InsertHistoryValue(ctx context.Context, arg InsertHistoryValue
 }
 
 const listHistoryChainPage = `-- name: ListHistoryChainPage :many
-WITH RECURSIVE chain(id, parent_id, depth, size) AS (
-    SELECT n.id, n.parent_id, 1, length(v.payload)
+WITH RECURSIVE chain(id, parent_id, value_id, payload, missing, depth, size) AS (
+    SELECT n.id, n.parent_id, n.value_id, v.payload, v.id IS NULL, 1, length(v.payload)
     FROM session_history_nodes n LEFT JOIN session_history_values v ON v.id = n.value_id
     WHERE n.id = ?1
     UNION ALL
-    SELECT n.id, n.parent_id, c.depth + 1, c.size + length(v.payload)
+    SELECT n.id, n.parent_id, n.value_id, v.payload, v.id IS NULL, c.depth + 1, c.size + length(v.payload)
     FROM chain c JOIN session_history_nodes n ON n.id = c.parent_id
     LEFT JOIN session_history_values v ON v.id = n.value_id
     WHERE c.parent_id <> '' AND c.depth < 128 AND c.size < 1048576
 )
-SELECT n.id, n.parent_id, n.value_id, v.payload, CAST(v.id IS NULL AS INTEGER) AS missing
-FROM chain c JOIN session_history_nodes n ON n.id = c.id
-LEFT JOIN session_history_values v ON v.id = n.value_id
-ORDER BY c.depth
+SELECT id, parent_id, value_id, payload, CAST(missing AS INTEGER) AS missing
+FROM chain ORDER BY depth
 `
 
 type ListHistoryChainPageRow struct {
@@ -240,6 +238,60 @@ func (q *Queries) ListHistoryChainPage(ctx context.Context, head string) ([]List
 			&i.ValueID,
 			&i.Payload,
 			&i.Missing,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTranscriptHistoryLinks = `-- name: ListTranscriptHistoryLinks :many
+SELECT n.id, n.parent_id, n.value_id,
+       CAST(CASE WHEN typeof(v.payload) = 'blob' AND length(v.payload) <= 8192 THEN v.payload END AS BLOB) AS payload
+FROM session_history_nodes n LEFT JOIN session_history_values v ON v.id = n.value_id
+WHERE n.id IN (/*SLICE:ids*/?)
+`
+
+type ListTranscriptHistoryLinksRow struct {
+	ID       string
+	ParentID string
+	ValueID  string
+	Payload  []byte
+}
+
+// A page has at most 128 links. Keep inline payloads within 1 MiB even for
+// damaged storage; read larger values individually by digest.
+func (q *Queries) ListTranscriptHistoryLinks(ctx context.Context, ids []string) ([]ListTranscriptHistoryLinksRow, error) {
+	query := listTranscriptHistoryLinks
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTranscriptHistoryLinksRow{}
+	for rows.Next() {
+		var i ListTranscriptHistoryLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.ValueID,
+			&i.Payload,
 		); err != nil {
 			return nil, err
 		}

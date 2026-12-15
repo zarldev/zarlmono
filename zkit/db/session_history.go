@@ -14,7 +14,11 @@ import (
 	"github.com/zarldev/zarlmono/zkit/db/gen"
 )
 
-const replayHistoryKind = "replay"
+const (
+	replayHistoryKind     = "replay"
+	transcriptHistoryKind = "transcript"
+	historyPageSize       = 128
+)
 
 // CheckpointHistory identifies immutable transcript and replay prefixes and the
 // separately stored application boundary metadata. Empty prefixes are valid.
@@ -111,9 +115,8 @@ func (s *Store) transcriptHistory(ctx context.Context, entries []TranscriptEntry
 	// Each link hashes its parent and payload, so an edit changes the entire
 	// suffix. Skip redundant inserts only for complete, already stored pages.
 	// This is not an integrity check: publication still verifies every digest.
-	const pageSize = 128
 	var head string
-	for page := range slices.Chunk(entries, pageSize) {
+	for page := range slices.Chunk(entries, historyPageSize) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -154,7 +157,7 @@ func (s *Store) CaptureSessionHistory(ctx context.Context, sessionID string, ent
 			return fmt.Errorf("acquire capture write: %w", err)
 		}
 		var err error
-		ref, err = tx.captureSessionHistory(ctx, sessionID, entries, state)
+		ref, err = tx.captureSessionHistory(ctx, sessionID, entries, state, "")
 		if err != nil {
 			return err
 		}
@@ -171,7 +174,7 @@ func (s *Store) CaptureSessionHistory(ctx context.Context, sessionID string, ent
 	return ref, nil
 }
 
-func (s *Store) captureSessionHistory(ctx context.Context, sessionID string, entries []TranscriptEntry, state []byte) (CheckpointHistory, error) {
+func (s *Store) captureSessionHistory(ctx context.Context, sessionID string, entries []TranscriptEntry, state []byte, committedHead string) (CheckpointHistory, error) {
 	var ref CheckpointHistory
 	replay, err := s.q.GetHistoryHead(ctx, gen.GetHistoryHeadParams{SessionID: sessionID, Kind: replayHistoryKind})
 	if errors.Is(err, sql.ErrNoRows) && len(entries) == 0 {
@@ -184,9 +187,12 @@ func (s *Store) captureSessionHistory(ctx context.Context, sessionID string, ent
 		return ref, fmt.Errorf("read replay boundary: %w", err)
 	}
 	ref.ReplayHead = replay
-	ref.TranscriptHead, err = s.transcriptHistory(ctx, entries)
-	if err != nil {
-		return ref, err
+	ref.TranscriptHead = committedHead
+	if committedHead == "" {
+		ref.TranscriptHead, err = s.transcriptHistory(ctx, entries)
+		if err != nil {
+			return ref, err
+		}
 	}
 	ref.StateID, err = s.putHistoryValue(ctx, state)
 	return ref, err
@@ -361,7 +367,61 @@ func (s *Store) GetSessionModelContext(ctx context.Context, sessionID string) (M
 	return ModelContext{HistoryHead: row.HistoryHead, Generation: uint64(row.Generation), RequestJSON: row.RequestJson}, nil
 }
 
-func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionCheckpoint) error {
+// verifyTranscriptHistory derives every expected link from the validated BEFORE
+// boundary. Fetch each page by primary key, in any order, rather than finding
+// the same links again by walking parents backwards. Nothing survives this call.
+func (s *Store) verifyTranscriptHistory(ctx context.Context, head string, entries []TranscriptEntry) error {
+	type link struct{ parent, value string }
+	capacity := min(len(entries), historyPageSize)
+	expected := make(map[string]link, capacity)
+	ids := make([]string, 0, capacity)
+	var parent string
+	for page := range slices.Chunk(entries, historyPageSize) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ids = ids[:0]
+		for _, entry := range page {
+			data, err := json.Marshal(entry)
+			if err != nil {
+				return fmt.Errorf("encode history entry: %w", err)
+			}
+			value := historyDigest(data)
+			id := historyDigest([]byte(parent + ":" + value))
+			expected[id] = link{parent: parent, value: value}
+			ids = append(ids, id)
+			parent = id
+		}
+		rows, err := s.q.ListTranscriptHistoryLinks(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("read transcript history links: %w", err)
+		}
+		for _, row := range rows {
+			want, ok := expected[row.ID]
+			if !ok || row.ParentID != want.parent || row.ValueID != want.value {
+				return ErrCheckpointCorrupt
+			}
+			if row.Payload == nil {
+				// Large values are fetched and digest-checked one at a time.
+				if _, err := s.historyValue(ctx, row.ValueID); err != nil {
+					return err
+				}
+			} else if historyDigest(row.Payload) != want.value {
+				return ErrCheckpointCorrupt
+			}
+			delete(expected, row.ID)
+		}
+		if len(expected) != 0 {
+			return ErrCheckpointUnavailable
+		}
+	}
+	if parent != head {
+		return ErrCheckpointCorrupt
+	}
+	return nil
+}
+
+func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionCheckpoint, entries []TranscriptEntry) error {
 	if checkpoint.History == (CheckpointHistory{}) {
 		return nil
 	}
@@ -372,10 +432,15 @@ func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionChe
 	// Detached legacy/released references may have lost their roots to explicit
 	// GC. Never publish a checkpoint whose reachable chains are unavailable.
 	mark := historyReachability{nodes: make(map[string]bool), values: make(map[string]bool)}
-	for _, head := range []string{ref.TranscriptHead, ref.ReplayHead} {
-		if err := mark.chain(ctx, s, head); err != nil {
+	if len(entries) != 0 {
+		if err := s.verifyTranscriptHistory(ctx, ref.TranscriptHead, entries); err != nil {
 			return err
 		}
+	} else if err := mark.chain(ctx, s, ref.TranscriptHead); err != nil {
+		return err
+	}
+	if err := mark.chain(ctx, s, ref.ReplayHead); err != nil {
+		return err
 	}
 	if err := s.q.InsertCheckpointHistory(ctx, gen.InsertCheckpointHistoryParams{
 		SessionID: checkpoint.SessionID, CheckpointID: checkpoint.ID,
@@ -383,7 +448,7 @@ func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionChe
 	}); err != nil {
 		return fmt.Errorf("save checkpoint history: %w", err)
 	}
-	for kind, head := range map[string]string{"transcript": ref.TranscriptHead, "replay": ref.ReplayHead} {
+	for kind, head := range map[string]string{transcriptHistoryKind: ref.TranscriptHead, replayHistoryKind: ref.ReplayHead} {
 		// Only initial sessions and freshly-created branches lack a head. Saving an
 		// older checkpoint must never rewind the owning session's current history.
 		_, err := s.q.GetHistoryHead(ctx, gen.GetHistoryHeadParams{SessionID: checkpoint.SessionID, Kind: kind})

@@ -167,7 +167,7 @@ func (s *Store) createCheckpointBranch(ctx context.Context, branch CheckpointBra
 		checkpoint.SessionID = branch.Child.ID
 		checkpoint.Pinned = false
 		checkpoint.Checksum = checkpointChecksum(checkpoint)
-		if err := tx.insertCheckpoint(ctx, checkpoint); err != nil {
+		if err := tx.insertCheckpoint(ctx, checkpoint, nil); err != nil {
 			return err
 		}
 		if checkpoint.History != (CheckpointHistory{}) {
