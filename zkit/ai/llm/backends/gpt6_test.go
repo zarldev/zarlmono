@@ -97,8 +97,11 @@ func TestGPT63AstraRegistry(t *testing.T) {
 			t.Parallel()
 			reg := newModelInfoRegistry()
 			def, ok := backends.Builtin(provider)
-			if !ok || !slices.Contains(def.SeedModels, model) || def.DefaultModel == model {
-				t.Fatalf("expected %s to be selectable but not the default", model)
+			if !ok || !slices.Contains(def.SeedModels, model) {
+				t.Fatalf("expected %s to be selectable", model)
+			}
+			if wantDefault := provider == "openai-codex"; (def.DefaultModel == model) != wantDefault {
+				t.Fatalf("default model = %q, want %s as default only for openai-codex", def.DefaultModel, model)
 			}
 			caps := reg.Capabilities(provider, model)
 			if !caps.SupportsVision || !caps.SupportsThinking || !caps.SupportsTools || caps.SupportsVideo {

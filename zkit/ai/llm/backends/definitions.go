@@ -198,7 +198,7 @@ func BuiltinDefinitions() []ProviderDefinition {
 			DisplayName:  "OpenAI Codex (OAuth)",
 			AdapterType:  AdapterTypes.OAUTHOPENAICODEX,
 			BaseURL:      "",
-			DefaultModel: "",
+			DefaultModel: openaicodex.DefaultModel,
 			// The Codex backend does expose /codex/models for OAuth-authenticated
 			// clients, but the generic registry has no OAuth TokenSource. The
 			// picker falls back to these presets; zarlcode's Settings layer uses

@@ -50,7 +50,7 @@ zarlcode keys oauth openai-codex
 ```
 
 On an interactive first run with no explicit provider, zarlcode opens the setup
-screen. The default target is `openai-codex/gpt-6-astra` with high reasoning;
+screen. The default target is `openai-codex/gpt-6.3-astra` with high reasoning;
 connect your Codex account or use `Ctrl+S` to choose another provider/model.
 When the selected provider is usable, `Enter` accepts it without making a model
 request. Credentials remain encrypted, and headless runs never enter the wizard.

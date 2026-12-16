@@ -148,7 +148,7 @@ func TestApplicationCodexEffortAndNotifications(t *testing.T) {
 	s := newJudgeTestSettings(t)
 	ctx := t.Context()
 	target := engine.ProviderSpec{Name: prefs.DefaultProvider, Model: prefs.DefaultModel}
-	if got := s.ActiveProvider(ctx, target); got.Name != "openai-codex" || got.Model != "gpt-6-astra" || got.CodexEffort != "high" {
+	if got := s.ActiveProvider(ctx, target); got.Name != "openai-codex" || got.Model != "gpt-6.3-astra" || got.CodexEffort != "high" {
 		t.Fatalf("default target = %+v", got)
 	}
 	if got := s.CodexEffort(ctx, target); got != "high" {

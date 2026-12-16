@@ -124,7 +124,7 @@ func FetchContextWindow(ctx context.Context, tokens TokenSource, baseURL, model 
 	}
 	baseModel, _ := resolveModel(model)
 	if baseModel == "" {
-		baseModel = defaultModel
+		baseModel = DefaultModel
 	}
 	for _, m := range models {
 		if m.ID == baseModel || m.ID == model {

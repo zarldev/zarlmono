@@ -112,6 +112,9 @@ func TestProvider_Streaming_TextResponse(t *testing.T) {
 	}
 
 	// Wire-shape assertions.
+	if got := cb.lastBody["model"]; got != "gpt-6.3-astra" {
+		t.Errorf("default wire model = %v, want gpt-6.3-astra", got)
+	}
 	if cb.lastHeader.Get("Authorization") == "" {
 		t.Errorf("auth header missing")
 	}

@@ -108,7 +108,7 @@ func TestClearMainModelAppliesSameDefaultAsRestart(t *testing.T) {
 			ui, live := newTargetUI(t, settings, old)
 			cmd := ui.SwitchTarget(prefs.ModelSelection{Provider: old.Provider})
 			step(t, ui, cmd())
-			want := "gpt-6-astra"
+			want := prefs.DefaultModel
 			if global != "" {
 				want = global
 			}
