@@ -69,61 +69,51 @@ func (s Scope) InvokeObserved(ctx context.Context, call Call, source client, req
 		present = true
 		record = Observation{Operation: call.Operation, Provider: call.Provider, Model: call.Model, TaskID: taskscope.IDFrom(ctx), Depth: taskscope.DepthFrom(ctx)}
 		started := time.Now()
-		interrupted, stopped, finalized := true, false, false
-		var streamErr error
-		cancelled := false
-		finalize := func() {
-			if finalized {
-				return
-			}
-			finalized = true
-			record.Duration = time.Since(started)
-			switch {
-			case interrupted:
-				record.Outcome = StreamOutcomes.INTERRUPTED
-			case streamErr != nil:
-				if cancelled {
-					record.Outcome = StreamOutcomes.CANCELLED
-				} else {
-					record.Outcome = StreamOutcomes.FAILED
-				}
-			case stopped:
-				record.Outcome = StreamOutcomes.STOPPED
-			default:
-				record.Outcome = StreamOutcomes.COMPLETED
+		record.Outcome = StreamOutcomes.INTERRUPTED
+		finished := false
+		finish := func() {
+			if !finished {
+				record.Duration = time.Since(started)
+				finished = true
 			}
 		}
-		// This fallback must be inside admission: construction panic or a consumer
-		// that never invokes the stream still finalizes before account settlement.
-		defer finalize()
+		// Construction panic or an unconsumed stream must still finish before settlement.
+		defer finish()
 		stream := source.Complete(ctx, req)
 		consume(account(func(yield func(llm.CompletionChunk, error) bool) {
-			defer finalize()
+			defer finish()
+			outcome := StreamOutcomes.COMPLETED
 			stream(func(chunk llm.CompletionChunk, err error) bool {
-				if chunk.UsageReported {
-					usage := chunk.Usage
-					record.Usage = &usage
-				}
-				if chunk.PricingUsage != nil {
-					usage := chunk.PricingUsage.Clone()
-					record.PricingUsage = &usage
-				}
-				if chunk.Execution != nil {
-					execution := chunk.Execution.Clone()
-					record.Execution = &execution
-				}
+				record.capture(chunk)
 				if err != nil {
-					streamErr = err
-					cause := context.Cause(ctx)
-					cancelled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || (cause != nil && errors.Is(err, cause))
+					outcome = streamFailure(ctx, err)
 				}
 				keep := yield(chunk, err)
-				if !keep {
-					stopped = true
+				if !keep && outcome == StreamOutcomes.COMPLETED {
+					outcome = StreamOutcomes.STOPPED
 				}
 				return keep
 			})
-			interrupted = false
+			record.Outcome = outcome
 		}))
 	})
+}
+
+func (o *Observation) capture(chunk llm.CompletionChunk) {
+	if chunk.UsageReported {
+		o.Usage = new(chunk.Usage)
+	}
+	if chunk.PricingUsage != nil {
+		o.PricingUsage = new(chunk.PricingUsage.Clone())
+	}
+	if chunk.Execution != nil {
+		o.Execution = new(chunk.Execution.Clone())
+	}
+}
+
+func streamFailure(ctx context.Context, err error) StreamOutcome {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Cause(ctx)) {
+		return StreamOutcomes.CANCELLED
+	}
+	return StreamOutcomes.FAILED
 }

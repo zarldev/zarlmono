@@ -119,17 +119,17 @@ type usageDelta struct {
 }
 
 type usageSettlement struct {
-	task      recordingTask
-	usage     *llm.Usage
-	compactor bool
-	duration  time.Duration
+	provider, model string
+	root, compactor bool
+	usage           *llm.Usage
+	duration        time.Duration
 }
 
-func (d *usageDelta) settle(task recordingTask, u *llm.Usage) {
-	if u != nil {
-		u = new(*u)
+func (d *usageDelta) settle(event usageSettlement) {
+	if event.usage != nil {
+		event.usage = new(*event.usage)
 	}
-	d.tasks = append(d.tasks, usageSettlement{task: task, usage: u})
+	d.tasks = append(d.tasks, event)
 }
 
 func (d usageDelta) apply(s *SessionUsageSnapshot, provider, model string) {
@@ -137,15 +137,15 @@ func (d usageDelta) apply(s *SessionUsageSnapshot, provider, model string) {
 	for _, settlement := range d.tasks {
 		// Ordinary (non-swarm) starts intentionally omit event identity.
 		// Only the root may take identity from its reserved execution target.
-		if !settlement.compactor && settlement.task.depth == 0 && settlement.task.provider == "" {
-			settlement.task.provider, settlement.task.model = provider, model
+		if settlement.root && settlement.provider == "" {
+			settlement.provider, settlement.model = provider, model
 		}
 		settlement.apply(s)
 	}
 }
 
 func (event usageSettlement) apply(s *SessionUsageSnapshot) {
-	root := event.task.depth == 0 && !event.compactor
+	root := event.root
 	if root {
 		s.Turns++
 	}
@@ -154,14 +154,14 @@ func (event usageSettlement) apply(s *SessionUsageSnapshot) {
 	const billingClass = "metered"
 	index := -1
 	for i, target := range s.CacheTargets {
-		if target.Provider == event.task.provider && target.Model == event.task.model && target.BillingClass == billingClass {
+		if target.Provider == event.provider && target.Model == event.model && target.BillingClass == billingClass {
 			index = i
 			break
 		}
 	}
 	if index < 0 {
 		index = len(s.CacheTargets)
-		s.CacheTargets = append(s.CacheTargets, CacheTargetDiagnostics{Provider: event.task.provider, Model: event.task.model, BillingClass: billingClass})
+		s.CacheTargets = append(s.CacheTargets, CacheTargetDiagnostics{Provider: event.provider, Model: event.model, BillingClass: billingClass})
 	}
 	d := s.CacheTargets[index]
 	u := event.usage

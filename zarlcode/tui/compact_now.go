@@ -1,23 +1,15 @@
 package tui
 
-import (
-	"fmt"
-	"time"
-
-	tea "charm.land/bubbletea/v2"
-)
+import "fmt"
 
 type compactNowFinishedMsg struct {
 	Before       int
 	After        int
 	BytesTrimmed int
 	Engine       string
-	Duration     time.Duration
 }
 
 type compactNowFailedMsg struct{ Error string }
-
-func (m *UI) compactNowCmd() tea.Cmd { return m.startManualCompaction() }
 
 func (m *UI) applyCompactNowFinished(msg compactNowFinishedMsg) {
 	m.session.logEvent("manual compact", fmt.Sprintf("%d→%d msgs engine=%s", msg.Before, msg.After, msg.Engine))

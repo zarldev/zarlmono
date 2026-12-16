@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,14 +36,14 @@ type manualCompaction struct {
 type manualReturned struct{ op *manualCompaction }
 
 // CompactNow admits one settled conversation for manual compaction.
-func (m *UI) CompactNow() tea.Cmd { return m.compactNowCmd() }
-
-func (m *UI) startManualCompaction() tea.Cmd {
+func (m *UI) CompactNow() tea.Cmd {
 	failure := func(reason string) tea.Cmd { return func() tea.Msg { return compactNowFailedMsg{Error: reason} } }
 	if m.live == nil {
 		return failure("live runner is not available")
 	}
-	if m.manualCompaction != nil || m.liveOperation != nil || m.sessionRetry != nil || m.unsavedTurnError != nil || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0 || m.sourceConflict || m.rewindRecovery != "" || m.foreground != nil || m.session.Run.Running || m.inspectionClosed {
+	if m.manualCompaction != nil || m.liveOperation != nil || m.foreground != nil || m.session.Run.Running ||
+		m.sessionRetry != nil || m.unsavedTurnError != nil || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0 ||
+		m.sourceConflict || m.rewindRecovery != "" || m.inspectionClosed {
 		return failure("session is not settled")
 	}
 	reservation, err := m.live.ReserveTurn()
@@ -59,6 +60,11 @@ func (m *UI) startManualCompaction() tea.Cmd {
 		ctx, cancel := context.WithTimeout(m.appContext(), sessionSaveCommandTTL)
 		record, version, err := m.settings.Store.GetSessionWithVersion(ctx, id)
 		cancel()
+		if err != nil && !errors.Is(err, db.ErrNotFound) && !errors.Is(err, context.Canceled) {
+			reservation.Release()
+			slog.ErrorContext(m.appContext(), "check manual compaction source", "err", err)
+			return failure("cannot check saved session")
+		}
 		if err != nil || record.Workspace != m.settings.WorkspaceRoot() {
 			reservation.Release()
 			return failure("session is not durably saved")
@@ -113,6 +119,8 @@ func (m *UI) releaseManual(op *manualCompaction) {
 	m.manualCompaction = nil
 }
 
+const manualAccountingNotice = "Invalid compaction accounting; retry cannot repair it. Export the conversation before quitting."
+
 func (m *UI) persistManual(op *manualCompaction) tea.Cmd {
 	if m.session.ID != op.sessionID || m.sourceConflict {
 		op.saveErr = db.ErrCheckpointConflict
@@ -122,6 +130,10 @@ func (m *UI) persistManual(op *manualCompaction) tea.Cmd {
 		snapshot, err := m.sessionSnapshotWithContext(m.live.ContextSnapshot())
 		if err != nil {
 			op.saveErr = fmt.Errorf("snapshot manual compaction: %w", err)
+			if errors.Is(err, engine.ErrInvalidRecordedSessionManualAccounting) {
+				m.session.SetErrorToast(manualAccountingNotice)
+				return nil
+			}
 			m.session.SetErrorToast("compact save: snapshot unavailable; correct the draft or export before quitting")
 			return nil
 		}
@@ -144,6 +156,9 @@ func (m *UI) finishManualPersist(op *manualCompaction, err error) tea.Cmd {
 			m.releaseManual(op)
 			m.session.SetErrorToast(sourceConflictNotice)
 		} else {
+			if !m.inspectionClosed && !errors.Is(err, context.Canceled) {
+				slog.ErrorContext(m.appContext(), "save manual compaction", "err", err)
+			}
 			m.session.SetErrorToast("compact save: not saved; use session recovery to retry")
 		}
 		return nil
@@ -172,7 +187,7 @@ func (m *UI) resumeManualSettings(op *manualCompaction) tea.Cmd {
 // permit a fresh snapshot; storage errors retain the original bytes and CAS.
 func (m *UI) RetryManualCompactionSave() tea.Cmd {
 	op := m.manualCompaction
-	if op == nil || op.saveErr == nil || m.sessionPersistRunning || m.sourceConflict {
+	if op == nil || op.saveErr == nil || m.sessionSaveRetryUnavailable() != "" {
 		return nil
 	}
 	return m.persistManual(op)

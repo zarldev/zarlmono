@@ -321,7 +321,7 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 	// A fast Run flush can time out while a command still owns the DB/sink.
 	// Join it before closing live, sink, or settings. If this cleanup deadline
 	// also expires, zapp skips dependent closers rather than racing their users.
-	_ = app.AddContextCloser("session persistence", zapp.ContextCloseFunc(m.FlushSessionPersistence))
+	_ = app.AddContextCloser("session persistence", zapp.ContextCloseFunc(m.CloseSessionPersistence))
 	m.askpass = askpassSrv
 
 	// Resume applies to both interactive and headless runs; only the intro is

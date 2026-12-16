@@ -767,6 +767,18 @@ func (m *UI) sessionDeletionPending() bool {
 	return false
 }
 
+// CloseSessionPersistence makes the final flush before the application closes
+// the runner. A joined manual save that still fails has no remaining retry
+// owner. Release its reservation without acknowledging the failed write.
+// On timeout, keep ownership and call again before closing dependencies.
+func (m *UI) CloseSessionPersistence(ctx context.Context) error {
+	err := m.FlushSessionPersistence(ctx)
+	if op := m.manualCompaction; op != nil && op.saveErr != nil && ctx.Err() == nil {
+		m.releaseManual(op)
+	}
+	return err
+}
+
 // FlushSessionPersistence completes queued writes in FIFO order, then writes
 // the final resumable snapshot. It is called after the Bubble Tea loop stops,
 // when no command can concurrently mutate the queue.

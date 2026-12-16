@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -14,6 +15,12 @@ import (
 // A setup rejection follows the same undispatched return as cancellation
 // between the BEFORE receipt and admission. No runner terminal event exists.
 func TestContinuationReleasesUndispatchedClaim(t *testing.T) {
+	t.Run("immediate", func(t *testing.T) { checkClaimRelease(t, false) })
+	t.Run("retry after close", func(t *testing.T) { checkClaimRelease(t, true) })
+}
+
+func checkClaimRelease(t *testing.T, rejectRelease bool) {
+	t.Helper()
 	ctx := t.Context()
 	f := newBeforeFixture(t)
 	f.provider.check = func(context.Context) {}
@@ -39,8 +46,30 @@ func TestContinuationReleasesUndispatchedClaim(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = c.Close(context.WithoutCancel(ctx)) })
 	before := c.Restored()
+	if rejectRelease {
+		// Let BEFORE publish the second checkpoint, then reject its cleanup.
+		if _, err := f.store.DB().ExecContext(ctx, `CREATE TRIGGER reject_release BEFORE UPDATE ON sessions
+			WHEN (SELECT count(*) FROM session_checkpoints WHERE session_id = OLD.id) = 2
+			BEGIN SELECT RAISE(ABORT, 'blocked release'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := c.Continue(ctx, "blocked"); err == nil {
 		t.Fatal("setup unexpectedly succeeded")
+	}
+	if rejectRelease {
+		if err := c.Close(ctx); err == nil {
+			t.Fatal("close hid the failed claim release")
+		}
+		if _, err := f.store.DB().ExecContext(ctx, "DROP TRIGGER reject_release"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.RetrySave(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.RetrySave(ctx); !errors.Is(err, engine.ErrRuntimeBusy) {
+		t.Fatalf("retry after release: %v", err)
 	}
 	if err := c.Close(ctx); err != nil {
 		t.Fatal(err)
@@ -49,7 +78,11 @@ func TestContinuationReleasesUndispatchedClaim(t *testing.T) {
 	if err != nil || len(checkpoints) != 2 {
 		t.Fatalf("expected a committed BEFORE: count=%d err=%v", len(checkpoints), err)
 	}
-	reopened, err := engine.OpenContinuation(ctx, f.store, id, f.ws, target)
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := reopenContinuationStore(t, f.storePath)
+	reopened, err := engine.OpenContinuation(ctx, store, id, f.ws, target)
 	if err != nil {
 		t.Fatal(err)
 	}

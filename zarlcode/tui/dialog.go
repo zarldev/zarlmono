@@ -274,7 +274,7 @@ func (m *UI) handleAction(a action) tea.Cmd {
 		return m.clearContextAndTimeline()
 	case actionCompactNow:
 		m.dismissConversationDialogs()
-		return m.compactNowCmd()
+		return m.CompactNow()
 	case actionSetTheme:
 		if t, ok := theme.ByName(a.name); ok {
 			UseTheme(t)

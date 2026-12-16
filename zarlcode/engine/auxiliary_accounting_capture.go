@@ -9,16 +9,14 @@ import (
 
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
-	"github.com/zarldev/zarlmono/zkit/ai/llm/backends"
 	"github.com/zarldev/zarlmono/zkit/db"
 )
 
 // auxiliaryTarget binds evidence to the actual construction, independently of
-// the model label retained by helper diagnostics. Its optional card is owned.
+// the model label retained by helper diagnostics.
 type auxiliaryTarget struct {
 	provider             llm.Provider
 	providerLabel, model string
-	rateCard             *llm.RateCard
 }
 
 func helperTarget(provider llm.Provider, route, model string) auxiliaryTarget {
@@ -76,17 +74,8 @@ func (c *recordedTurnCapture) settleAuxiliary(invocationID string, purpose Auxil
 	record := RecordedSessionAuxiliaryAccounting{
 		InvocationID: invocationID, Purpose: purpose, StreamOutcome: observation.Outcome,
 		Provider: target.providerLabel, Model: target.model,
-		Usage: observation.Usage, PricingUsage: observation.PricingUsage, RateCard: target.rateCard,
-	}
-	if observation.Execution != nil {
-		cost := observation.Execution.ReportedCost
-		cost.Source = ""
-		record.ReportedCost = &cost
-	}
-	record = record.Clone()
-	if record.RateCard != nil && record.PricingUsage != nil {
-		estimate := backends.EstimatePrice(*record.RateCard, *record.PricingUsage)
-		record.ConfiguredEstimate = &estimate
+		Usage: observation.Usage, PricingUsage: observation.PricingUsage,
+		ReportedCost: reportedCost(observation.Execution),
 	}
 	c.buffer.mu.Lock()
 	defer c.buffer.mu.Unlock()

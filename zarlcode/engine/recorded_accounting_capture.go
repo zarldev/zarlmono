@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
+	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/llm/backends"
 	"github.com/zarldev/zarlmono/zkit/db"
 )
@@ -38,6 +39,15 @@ func (s recordedAccountingSink) OnProviderAttemptSettled(ctx context.Context, ev
 	s.EventSink.OnProviderAttemptSettled(ctx, event)
 }
 
+// The accounting codec projects the storage allowlist; never retain the
+// execution observation itself in a captured row.
+func reportedCost(execution *llm.ExecutionObservation) *llm.ReportedCost {
+	if execution == nil {
+		return nil
+	}
+	return new(execution.ReportedCost)
+}
+
 func (c *recordedTurnCapture) settle(event runner.ProviderAttemptSettled) {
 	c.buffer.mu.Lock()
 	defer c.buffer.mu.Unlock()
@@ -48,11 +58,7 @@ func (c *recordedTurnCapture) settle(event runner.ProviderAttemptSettled) {
 		RequestBatchID: c.receipt, TaskID: string(event.TaskID), Attempt: event.Attempt,
 		Provider: c.provider, Model: c.model,
 		Usage: event.Usage, PricingUsage: event.PricingUsage, RateCard: event.RateCard,
-	}
-	if event.Execution != nil {
-		cost := event.Execution.ReportedCost
-		cost.Source = ""
-		record.ReportedCost = &cost
+		ReportedCost: reportedCost(event.Execution),
 	}
 	record = record.Clone()
 	if record.RateCard != nil && record.PricingUsage != nil {

@@ -72,11 +72,7 @@ func (l *LiveRunner) manualAccounting(sessionID string) auxiliaryProviderFactory
 		record := RecordedSessionManualAccounting{
 			SessionID: sessionID, InvocationID: id, Purpose: purpose, StreamOutcome: observation.Outcome,
 			Provider: target.providerLabel, Model: target.model, Usage: observation.Usage, PricingUsage: observation.PricingUsage,
-		}
-		if observation.Execution != nil {
-			cost := observation.Execution.ReportedCost
-			cost.Source = ""
-			record.ReportedCost = &cost
+			ReportedCost: reportedCost(observation.Execution),
 		}
 		data, err := EncodeRecordedSessionManualAccounting(record)
 		buffer.mu.Lock()

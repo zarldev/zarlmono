@@ -155,8 +155,8 @@ func (c *Continuation) Continue(ctx context.Context, prompt string) error {
 		return err
 	}
 	defer r.Release()
-	unclaimed := TurnWrite{Record: c.record, Exact: true}
-	if err := c.before(ctx, r, prompt, &unclaimed); err != nil {
+	unclaimed, err := c.claimTurn(ctx, r, prompt)
+	if err != nil {
 		return fmt.Errorf("save BEFORE checkpoint: %w", err)
 	}
 	c.consumed = true
@@ -189,39 +189,43 @@ func (c *Continuation) finalSave(ctx context.Context) error {
 	return c.commit(saveCtx)
 }
 
-func (c *Continuation) before(ctx context.Context, r *RuntimeReservation, prompt string, row *TurnWrite) error {
-	s := c.original.Snapshot()
+// claimTurn saves the BEFORE checkpoint and returns the original row so a
+// rejected dispatch can release the claim without changing the saved draft.
+func (c *Continuation) claimTurn(ctx context.Context, r *RuntimeReservation, prompt string) (TurnWrite, error) {
+	s := c.original.snapshot
 	checkpoint, err := s.Transcript.CaptureCheckpoint()
 	if err != nil {
-		return err
+		return TurnWrite{}, err
 	}
 	messages, target, err := r.Snapshot()
 	if err != nil {
-		return err
+		return TurnWrite{}, err
 	}
 	plan, err := r.PlanSnapshot()
 	if err != nil {
-		return err
+		return TurnWrite{}, err
 	}
-	c.sink.prompt = transcript.UserSubmitted{EntryID: uuid.NewString(), Text: prompt}
+	submission := transcript.UserSubmitted{EntryID: uuid.NewString(), Text: prompt}
 	input := rewind.CaptureInput{
 		ID: uuid.NewString(), SessionID: s.ID, Workspace: s.Workspace,
 		Transcript: checkpoint, Context: messages, Target: target, Plan: plan,
-		Boundary: rewind.Boundary{PromptID: c.sink.prompt.EntryID, PromptText: prompt,
+		Boundary: rewind.Boundary{PromptID: submission.EntryID, PromptText: submission.Text,
 			SettledTurnID: s.ExactHead.SettledTurnID, EventWatermark: s.ExactHead.EventWatermark},
 	}
 	// The checkpoint already retains this submission. PendingJSON belongs
 	// to the unsent composer draft, even across interruption or save failure.
-	row.Transcript, err = TranscriptUpdate(row.Record, s.StoredRevision, s.Transcript)
+	update, err := TranscriptUpdate(c.record, s.StoredRevision, s.Transcript)
 	if err != nil {
-		return err
+		return TurnWrite{}, err
 	}
-	version, err := row.Before(ctx, c.store, input, s.ID, c.version)
+	unclaimed := TurnWrite{Record: c.record, Exact: true, Transcript: update}
+	version, err := unclaimed.Before(ctx, c.store, input, s.ID, c.version)
 	if err != nil {
-		return err
+		return TurnWrite{}, err
 	}
 	c.version = version
-	return nil
+	c.sink.prompt = submission
+	return unclaimed, nil
 }
 
 func (c *Continuation) capture() error {

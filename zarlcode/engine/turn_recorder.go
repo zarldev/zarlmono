@@ -256,7 +256,10 @@ func (s *TurnRecorder) endTask(e runner.ConversationEnded) {
 	if !s.active(id, e.Depth) {
 		return
 	}
-	s.usage.settle(s.tasks[id], e.TotalUsage)
+	task := s.tasks[id]
+	s.usage.settle(usageSettlement{
+		provider: task.provider, model: task.model, root: task.depth == 0, usage: e.TotalUsage,
+	})
 	delete(s.tasks, id)
 	end := transcript.ConversationEnd(id, e.Depth, e.Reason)
 	notice := transcript.TerminalNotice(e.Reason, e.Iterations)
@@ -332,12 +335,8 @@ func (s *TurnRecorder) OnCompactionSettled(_ context.Context, e runner.Compactio
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inference := e.Inference
-	event := usageSettlement{
-		task:      recordingTask{provider: inference.Provider, model: inference.Model},
+	s.usage.settle(usageSettlement{
+		provider: inference.Provider, model: inference.Model, usage: inference.Usage,
 		compactor: true, duration: inference.Duration,
-	}
-	if inference.Usage != nil {
-		event.usage = new(*inference.Usage)
-	}
-	s.usage.tasks = append(s.usage.tasks, event)
+	})
 }

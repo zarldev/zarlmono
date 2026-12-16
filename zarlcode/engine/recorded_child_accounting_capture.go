@@ -19,11 +19,7 @@ func (c *recordedTurnCapture) settleChild(event runner.ProviderAttemptSettled, p
 	record := RecordedChildProviderAccounting{
 		OwnerRequestBatchID: c.firstReceipt, ChildTaskID: string(event.TaskID), Attempt: event.Attempt,
 		Provider: provider, Model: model, Usage: event.Usage, PricingUsage: event.PricingUsage, RateCard: event.RateCard,
-	}
-	if event.Execution != nil {
-		cost := event.Execution.ReportedCost
-		cost.Source = ""
-		record.ReportedCost = &cost
+		ReportedCost: reportedCost(event.Execution),
 	}
 	record = record.Clone()
 	if record.RateCard != nil && record.PricingUsage != nil {

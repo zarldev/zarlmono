@@ -163,6 +163,9 @@ func (m *UI) sessionSaveRetryUnavailable() string {
 	case m.liveOperation != nil || m.session.Run.Running || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0:
 		return "Retry unavailable until the current turn and writes settle."
 	case m.manualCompaction != nil:
+		if errors.Is(m.manualCompaction.saveErr, engine.ErrInvalidRecordedSessionManualAccounting) {
+			return manualAccountingNotice
+		}
 		if m.manualCompaction.saveErr != nil {
 			return ""
 		}
