@@ -71,19 +71,34 @@ func TestGPT6SolLunaRegistryMetadata(t *testing.T) {
 	}
 }
 
+func TestAstraContextWindows(t *testing.T) {
+	t.Parallel()
+	reg := newModelInfoRegistry()
+	for _, provider := range []string{"openai", "openai-codex"} {
+		for _, model := range []string{"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra"} {
+			t.Run(provider+"/"+model, func(t *testing.T) {
+				t.Parallel()
+				if got := reg.ContextWindow(provider, model); got != 1_050_000 {
+					t.Fatalf("startup window = %d, want 1050000", got)
+				}
+				if got := reg.ResolveContextWindowCached(provider, model); got != 1_050_000 {
+					t.Fatalf("cached window = %d, want 1050000", got)
+				}
+			})
+		}
+	}
+}
+
 func TestGPT63AstraRegistry(t *testing.T) {
 	t.Parallel()
 	const model = "gpt-6.3-astra"
-	for provider, window := range map[string]int{"openai": 1_050_000, "openai-codex": 922_000} {
+	for _, provider := range []string{"openai", "openai-codex"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			reg := newModelInfoRegistry()
 			def, ok := backends.Builtin(provider)
 			if !ok || !slices.Contains(def.SeedModels, model) || def.DefaultModel == model {
 				t.Fatalf("expected %s to be selectable but not the default", model)
-			}
-			if got := reg.ContextWindow(provider, model); got != window {
-				t.Fatalf("window = %d, want %d", got, window)
 			}
 			caps := reg.Capabilities(provider, model)
 			if !caps.SupportsVision || !caps.SupportsThinking || !caps.SupportsTools || caps.SupportsVideo {

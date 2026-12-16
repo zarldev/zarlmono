@@ -35,6 +35,8 @@ type execFakeProvider struct {
 	err  error
 }
 
+func (execFakeProvider) Name() string { return "executive-fixture" }
+
 func (f execFakeProvider) Complete(_ context.Context, _ llm.CompletionRequest) llm.CompletionStream {
 	return func(yield func(llm.CompletionChunk, error) bool) {
 		if f.err != nil {

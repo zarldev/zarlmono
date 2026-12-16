@@ -14,14 +14,11 @@ package spawn
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
@@ -85,6 +82,7 @@ type Tool struct {
 	maxDepth       int
 	spawnMaxIter   int
 	resolveAgent   AgentResolver
+	resolveProfile ProfileResolver
 	planner        SpawnPlanner
 	plannerAgents  []AgentCandidate
 	probeOnce      sync.Once
@@ -103,8 +101,8 @@ type Tool struct {
 type AgentResolver func(name string) (*runner.Runner, error)
 
 // AgentCandidate is one named sub-agent the spawn planner may choose.
-// Description and Mode are optional hints used only for routing; Name is the
-// closed-set value returned in SpawnPlan.Agent.
+// Description is a routing hint. Mode bounds authority even when a profile
+// resolver subsequently returns a less restrictive mode.
 type AgentCandidate struct {
 	Name        string
 	Description string
@@ -301,6 +299,10 @@ func (m SpawnMode) Valid() bool {
 	return false
 }
 
+// Restrict returns the stricter of two validated profile modes. The empty
+// mode contributes no restriction.
+func (m SpawnMode) Restrict(other SpawnMode) SpawnMode { return stricterMode(m, other) }
+
 // SpawnPlan is what a SpawnPlanner returns. Rationale is the model's
 // chain-of-thought, captured ahead of the constrained enums per the
 // established "rationale first" schema pattern (see
@@ -445,92 +447,16 @@ func (*Tool) Definition() tools.ToolSpec {
 // with the work mode and mode tool-gate planted on the child ctx. Only the
 // shaped summary (notices + final content + iterations/reason) is returned.
 func (t *Tool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	args, derr := tools.DecodeArgs[Args](call.Arguments)
-	if derr != nil {
-		return tools.Failure(call.ID, derr), nil
+	args, failure := validatePreparation(ctx, call, t)
+	if failure != nil {
+		return failure, nil
 	}
-	depth := taskscope.DepthFrom(ctx)
-	if depth >= t.maxDepth {
-		return tools.Failure(call.ID, tools.Budget("agent_spawn",
-			fmt.Sprintf("max recursion depth %d reached — flatten the work or stop calling tools", t.maxDepth))), nil
+	inv, failure := prepare(ctx, call, t, args)
+	if failure != nil {
+		return failure, nil
 	}
-	args.Prompt = strings.TrimSpace(args.Prompt)
-	if args.Prompt == "" {
-		return tools.Failure(call.ID, tools.Validation("agent_spawn", "prompt is required")), nil
-	}
-	if args.MaxIterations < 0 {
-		return tools.Failure(call.ID, tools.Validation("agent_spawn", "max_iterations must be non-negative")), nil
-	}
-	explicitMode := argsModeExplicit(call.Arguments)
-	if explicitMode && strings.TrimSpace(args.Mode) != "" && !normalizeMode(args.Mode).Valid() {
-		return tools.Failure(call.ID, tools.Validation("agent_spawn",
-			fmt.Sprintf("mode %q is invalid; use explore, verify, or implement", args.Mode))), nil
-	}
-	t.applyDefaultAgent(&args)
-
-	// Optional planner rescue: when the agent omitted the name or
-	// picked one not in the registered set, ask a grammar-constrained
-	// planner to pick from the closed set. On success the planner's
-	// rationale is appended to the child's summary so the parent sees
-	// what was decided and why. On any failure (no planner wired,
-	// planner errored, returned invalid output) the original args
-	// flow through unchanged — today's soft-fallback path catches it
-	// later.
-	plannerNote := ""
-	if t.fallback == FallbackPlanner {
-		plannerNote = t.applyPlanner(ctx, &args)
-	}
-	if err := t.strictRoutingError(args); err != nil {
-		return tools.Failure(call.ID, err), nil
-	}
-
-	// Pick the runner the child should execute on (parent, or a named
-	// agent via the resolver — see resolveTarget for the soft-fallback).
-	profileMode := SpawnMode("")
-	if candidate, ok := findAgentCandidate(t.plannerAgents, args.Agent); ok {
-		profileMode = candidate.Mode
-	}
-	target, agentLoaded, fallbackNotice := t.resolveTarget(args)
-	if t.fallback == FallbackError && !agentLoaded && strings.TrimSpace(args.Agent) != "" {
-		return tools.Failure(call.ID, tools.Validation("agent_spawn", fmt.Sprintf("agent %q could not be loaded and fallback=error", strings.TrimSpace(args.Agent)))), nil
-	}
-	if target == nil {
-		return tools.Failure(call.ID, tools.Fatal("agent_spawn", errors.New("parent runner is nil"))), nil
-	}
-
-	mode := t.effectiveMode(ctx, args, profileMode, explicitMode)
-	childSpec := runner.TaskSpec{
-		ID:                taskscope.ID(uuid.NewString()),
-		Prompt:            childPromptWithMode(args.Prompt, mode),
-		MaxIterations:     t.spawnMaxIterations(mode, args.MaxIterations),
-		Depth:             depth + 1,
-		ParentToolCallID:  call.ID.String(),
-		ParentExecutionID: call.ExecutionID,
-	}
-	if agentLoaded {
-		childSpec.AgentName = args.Agent
-	}
-
-	// Enforce the child's work mode as policy on the child Run's ctx.
-	// Two layers: the mode itself is planted (via taskscope) so per-call
-	// policy can act on it — the shell guardrail's verify profile blocks
-	// workspace-mutating bash in verify mode — and, when a mode policy
-	// is wired, a tool gate hides and refuses the tools the mode
-	// disallows. With no valid mode the child keeps the full surface.
-	runCtx := ctx
-	if mode != "" {
-		if wm, err := taskscope.ParseWorkMode(string(mode)); err == nil {
-			runCtx = taskscope.WithWorkMode(runCtx, wm)
-		}
-		if t.modePolicy != nil {
-			runCtx = runner.WithAdditionalToolGate(runCtx, func(spec tools.ToolSpec) bool {
-				return t.modePolicy(mode, spec)
-			})
-		}
-	}
-
-	res := target.Run(runCtx, childSpec)
-	return shapeResult(call, res, args.Agent, agentLoaded, plannerNote, fallbackNotice), nil
+	res := inv.target.Run(inv.ctx, inv.spec)
+	return shapeResult(call, res, inv.agent, inv.agentLoaded, inv.notices...), nil
 }
 
 // resolveTarget uses a mode-specific default runner for unnamed tasks when
@@ -546,6 +472,9 @@ func (t *Tool) resolveTarget(args Args) (*runner.Runner, bool, string) {
 			return target, false, ""
 		}
 		return t.parent, false, ""
+	}
+	if t.resolveProfile != nil {
+		return t.parent, false, fmt.Sprintf("note: agent=%q is not registered; running on the default runner. Call list_agents for available profiles.", args.Agent)
 	}
 	if t.resolveAgent == nil {
 		return t.parent, false, fmt.Sprintf(
@@ -570,7 +499,7 @@ func (t *Tool) strictRoutingError(args Args) *tools.Error {
 	}
 	name := strings.TrimSpace(args.Agent)
 	if name != "" {
-		if len(t.plannerAgents) > 0 {
+		if t.resolveProfile == nil && len(t.plannerAgents) > 0 {
 			if _, registered := findAgentCandidate(t.plannerAgents, name); !registered {
 				return tools.Validation("agent_spawn", fmt.Sprintf("agent %q is not registered and fallback=error", name))
 			}

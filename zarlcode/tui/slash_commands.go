@@ -16,9 +16,10 @@ type slashCommand struct {
 var slashCommands = []slashCommand{
 	{name: "/clear", desc: "clear the conversation"},
 	{name: "/help", desc: "open key help"},
-	{name: "/init", desc: "create or update AGENTS.md"},
+	{name: "/init", desc: "update AGENTS.md"},
 	{name: "/export", desc: "export Markdown"},
-	{name: "/name", desc: "name this session"},
+	{name: "/name", desc: "name session"},
+	{name: "/reload", desc: "refresh"},
 	{name: "/swarm", desc: "run a goal"},
 }
 
@@ -36,7 +37,12 @@ func slashStatusHint(input string) string {
 	if len(parts) == 0 {
 		return " slash command not found  ·  enter to dismiss"
 	}
-	return " slash commands  ·  " + strings.Join(parts, "  ·  ")
+	return " slash commands  ·  " + strings.Join(parts, " · ")
+}
+
+func isReloadCommand(text string) bool {
+	fields := strings.Fields(text)
+	return len(fields) != 0 && fields[0] == "/reload"
 }
 
 func (m *UI) handleSlashSubmit(text string) tea.Cmd {
@@ -45,6 +51,12 @@ func (m *UI) handleSlashSubmit(text string) tea.Cmd {
 		return nil
 	}
 	switch name[0] {
+	case "/reload":
+		if len(name) != 1 {
+			m.session.SetErrorToast("usage: /reload")
+			return m.toastExpiryCmd()
+		}
+		return m.reloadDiscovery()
 	case "/clear":
 		return m.clearContextAndTimeline()
 	case "/help":

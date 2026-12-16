@@ -127,25 +127,24 @@ func (c *ContextCache) compactNow(ctx context.Context, compactor agentcompact.Co
 	if before == 0 {
 		return ManualCompactionResult{MessagesBefore: 0, MessagesAfter: 0, Engine: agentcompact.EngineTiered}, nil
 	}
-	repaired, changed := c.context, 0
+	repaired, changed := cloneMessages(c.context), 0
 	if !c.exact {
-		repaired, changed = agentcompact.RepairToolPairing(c.context)
+		repaired, changed = agentcompact.RepairToolPairing(repaired)
 	}
 	if changed > 0 {
 		slog.WarnContext(ctx, "manual compact: repaired unbalanced tool-call pairing before compaction",
 			"stripped_or_dropped", changed, "before", len(c.context), "after", len(repaired))
 	}
-	c.context = repaired
-	before = len(c.context)
-	keep := agentcompact.AdaptiveKeepRecent(c.context, coderunner.AdaptiveKeepTargetTokens, coderunner.AdaptiveKeepMin, coderunner.AdaptiveKeepMax)
-	keep = agentcompact.KeepRecentExchange(c.context, keep)
-	res, err := compactor.Compact(ctx, cloneMessages(c.context), keep)
+	keep := agentcompact.AdaptiveKeepRecent(repaired, coderunner.AdaptiveKeepTargetTokens, coderunner.AdaptiveKeepMin, coderunner.AdaptiveKeepMax)
+	keep = agentcompact.KeepRecentExchange(repaired, keep)
+	res, err := compactor.Compact(ctx, cloneMessages(repaired), keep)
 	if sink != nil && res.Inference != nil {
-		sink.OnCompactionSettled(ctx, runner.CompactionSettled{TaskID: "manual-compact", Inference: *res.Inference, Err: err})
+		sink.OnCompactionSettled(ctx, runner.CompactionSettled{TaskID: "manual-compact", Inference: res.Inference.Clone(), Err: err})
 	}
 	if err != nil {
 		return ManualCompactionResult{}, fmt.Errorf("compact now: %w", err)
 	}
+	c.context = repaired
 	if len(res.History) > 0 {
 		c.context = cloneMessages(res.History)
 	}

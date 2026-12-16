@@ -143,11 +143,15 @@ func LoadAgentsContext(ctx context.Context, workspaceRoot string) ([]Agent, []er
 	var out []Agent
 	idx := map[string]int{}
 	var errs []error
+	// Keep diagnostics in scan order. A valid definition supersedes only
+	// earlier rejections of that same name, never a later broken override.
+	validAfter := make(map[string]int)
 	walkMarkdown(ctx, agentDirs(workspaceRoot), &errs, func(path string) error {
 		a, err := loadAgentFile(path)
 		if err != nil {
 			return err
 		}
+		validAfter[a.Name] = len(errs)
 		if i, ok := idx[a.Name]; ok {
 			out[i] = a // later dir wins, position preserved
 			return nil
@@ -158,6 +162,11 @@ func LoadAgentsContext(ctx context.Context, workspaceRoot string) ([]Agent, []er
 	})
 	if err := context.Cause(ctx); err != nil {
 		return nil, append(errs, err)
+	}
+	for i, err := range errs {
+		if rejected, ok := errors.AsType[*InvalidAgentError](err); ok {
+			rejected.Shadowed = i < validAfter[rejected.Name]
+		}
 	}
 	return out, errs
 }
@@ -370,6 +379,18 @@ func sourceFamilyDir(workspaceRoot string) string {
 	return root
 }
 
+// InvalidAgentError identifies a rejected definition whose frontmatter
+// established its name. A lower-priority profile with that name must not
+// silently become the authority for this delegation.
+type InvalidAgentError struct {
+	Name     string
+	Shadowed bool // A later valid definition took precedence during discovery.
+	err      error
+}
+
+func (e *InvalidAgentError) Error() string { return e.err.Error() }
+func (e *InvalidAgentError) Unwrap() error { return e.err }
+
 func loadAgentFile(path string) (Agent, error) {
 	front, body, err := readFrontmatter(path)
 	if err != nil {
@@ -377,17 +398,27 @@ func loadAgentFile(path string) (Agent, error) {
 	}
 	var fm agentFrontmatter
 	if err := yaml.Unmarshal(front, &fm); err != nil {
-		return Agent{}, fmt.Errorf("parse frontmatter: %w", err)
+		parseErr := fmt.Errorf("parse frontmatter: %w", err)
+		// A type error in another field need not make every name ambiguous.
+		// Do not rely on partially decoded data or guess from the filename.
+		var identity struct {
+			Name string `yaml:"name"`
+		}
+		if yaml.Unmarshal(front, &identity) == nil && strings.TrimSpace(identity.Name) != "" {
+			return Agent{}, &InvalidAgentError{Name: strings.TrimSpace(identity.Name), err: parseErr}
+		}
+		return Agent{}, parseErr
 	}
+	fm.Name = strings.TrimSpace(fm.Name)
 	if fm.Name == "" {
 		return Agent{}, errors.New("frontmatter is missing required field `name`")
 	}
 	if fm.Description == "" {
-		return Agent{}, errors.New("frontmatter is missing required field `description`")
+		return Agent{}, &InvalidAgentError{Name: fm.Name, err: errors.New("frontmatter is missing required field `description`")}
 	}
 	mode, err := parseAgentMode(fm.Mode)
 	if err != nil {
-		return Agent{}, err
+		return Agent{}, &InvalidAgentError{Name: fm.Name, err: err}
 	}
 	thinking := false
 	if fm.Thinking != nil {
@@ -466,7 +497,12 @@ func loadHookFile(path string) (Hook, error) {
 	}
 	matcher := strings.TrimSpace(fm.Matcher)
 	if matcher != "" {
+		// Validate both the expression and the exact wrapper used by
+		// hooks.NewGuardrail. An open \Q quote can swallow the closing group.
 		if _, err := regexp.Compile(matcher); err != nil {
+			return Hook{}, fmt.Errorf("compile matcher %q: %w", matcher, err)
+		}
+		if _, err := regexp.Compile("^(?:" + matcher + ")$"); err != nil {
 			return Hook{}, fmt.Errorf("compile matcher %q: %w", matcher, err)
 		}
 	}

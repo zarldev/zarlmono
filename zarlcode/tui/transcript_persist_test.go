@@ -230,6 +230,9 @@ func TestMidTurnTranscriptPersistPreservesCompletedContext(t *testing.T) {
 	if err := ui.ResumeLatestSavedSession(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if got := ui.ToastText(); !strings.Contains(got, "Model context restored without visible history") {
+		t.Fatalf("missing legacy transcript warning: %q", got)
+	}
 	ui.AddPartialTranscript("turn", "next prompt", "next partial answer")
 	cmd := ui.ForceTranscriptPersist()
 	if cmd == nil {

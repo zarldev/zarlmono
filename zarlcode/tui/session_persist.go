@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,6 +60,7 @@ const (
 	sessionRestoreDiffBodiesCorrupt sessionRestoreDiagnostic = "diff bodies"
 	sessionRestoreUsageCorrupt      sessionRestoreDiagnostic = "usage"
 	sessionRestoreDraftCorrupt      sessionRestoreDiagnostic = "draft"
+	sessionRestoreHistoryMissing    sessionRestoreDiagnostic = "transcript"
 )
 
 type savedSession struct {
@@ -247,84 +249,59 @@ func loadSavedSessionSnapshot(ctx context.Context, store *db.Store, id, workspac
 	if err != nil {
 		return nil, err
 	}
+	prepared, err := engine.PrepareSavedSession(state, id, workspace)
+	if err != nil {
+		var classified *engine.SavedSessionPreparationError
+		if errors.As(err, &classified) && classified.ExactAttempt() {
+			return nil, &exactSessionError{cause: err}
+		}
+		return nil, err
+	}
+	snapshot := prepared.Snapshot()
 	rec := state.Session
-	if strings.HasPrefix(strings.TrimSpace(string(rec.ContextJSON)), "{") {
+	saved := &savedSession{
+		sessionSummary: savedSessionSummary(rec),
+		Plan:           snapshot.Plan, Context: snapshot.Context, MCPActivations: snapshot.MCPActivations,
+		Transcript: snapshot.Transcript, DraftText: snapshot.DraftText, DraftAttachments: snapshot.DraftAttachments,
+		rejectedDraftJSON: snapshot.RejectedDraftJSON, continuation: snapshot.Continuation,
+		exactHead: snapshot.ExactHead, contentVersion: snapshot.ContentVersion,
+	}
+	if saved.exactHead != nil {
+		saved.settledTurnID = saved.exactHead.SettledTurnID
 		defer func() {
 			if resultErr != nil {
 				resultErr = &exactSessionError{cause: resultErr}
 			}
 		}()
 	}
-	if rec.Workspace != workspace {
-		return nil, fmt.Errorf("session %q belongs to workspace %q, not %q", id, rec.Workspace, workspace)
+	if !snapshot.PlanAvailable {
+		saved.addRestoreDiagnostic(sessionRestorePlanCorrupt)
 	}
-	saved, err := decodeSavedSession(rec)
-	if err != nil {
-		return nil, err
+	if !snapshot.DraftAvailable {
+		saved.addRestoreDiagnostic(sessionRestoreDraftCorrupt)
 	}
-	saved.continuation = state.Branch != nil
-	saved.contentVersion = state.ContentVersion
-	if saved.exactHead != nil && saved.exactHead.InitialContinuation != (rewind.InitialContinuation{}) {
-		if state.Branch == nil || !saved.exactHead.InitialContinuation.Matches(*state.Branch) {
-			return nil, rewind.ErrInvalid
+	if !decodeSessionBlob(rec.DiffBodiesJSON, &saved.DiffBodies) {
+		saved.addRestoreDiagnostic(sessionRestoreDiffBodiesCorrupt)
+	}
+	if !decodeSessionBlob(rec.LastUsageJSON, &saved.Usage) {
+		saved.addRestoreDiagnostic(sessionRestoreUsageCorrupt)
+	}
+	if !snapshot.TranscriptPresent {
+		if len(snapshot.Context) != 0 {
+			saved.addRestoreDiagnostic(sessionRestoreHistoryMissing)
 		}
+		return saved, nil
 	}
-	if state.Branch != nil && (saved.exactHead == nil ||
-		(saved.exactHead.SettledTurnID == "" && saved.exactHead.InitialContinuation == (rewind.InitialContinuation{}))) {
-		return nil, rewind.ErrInvalid
-	}
-	if state.Transcript == nil {
-		if saved.exactHead != nil {
-			return nil, rewind.ErrInvalid
-		}
-		if rec.HasDraft {
-			saved.Transcript = transcript.NewBuilder().Thread()
-			return saved, nil
-		}
-		return nil, errors.New("session transcript not found")
-	}
-	storedTranscript := *state.Transcript
-	if storedTranscript.FormatVersion > db.SessionTranscriptFormatVersion {
-		return nil, fmt.Errorf("session transcript format %d is newer than supported format %d", storedTranscript.FormatVersion, db.SessionTranscriptFormatVersion)
-	}
-	checkpoint, strictErr := transcript.CheckpointFromRecords(storedTranscript.Revision, dbTranscriptRecords(storedTranscript.Entries))
-	var thread transcript.Thread
-	if strictErr == nil {
-		thread, err = checkpoint.Restore()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		if saved.exactHead != nil {
-			return nil, fmt.Errorf("%w: %w; view history or inspect recovery options", rewind.ErrInvalid, strictErr)
-		}
-		// Legacy sessions remain browsable/resumable, but crash repair is never
-		// used as proof of an exact historical settled boundary.
-		thread, err = transcript.FromRecords(storedTranscript.Revision, dbTranscriptRecords(storedTranscript.Entries))
-		if err != nil {
-			return nil, fmt.Errorf("session transcript is corrupted: %w", err)
-		}
-	}
-	if saved.exactHead != nil && saved.exactHead.Revision != storedTranscript.Revision {
-		return nil, rewind.ErrInvalid
-	}
-	if saved.exactHead != nil {
-		saved.settledTurnID = saved.exactHead.SettledTurnID
-	}
-	if thread.IsEmpty() && (storedTranscript.Revision != 0 || !rec.HasDraft || (string(rec.ContextJSON) != "[]" && saved.exactHead == nil)) {
-		return nil, errors.New("session transcript is empty")
-	}
-	recovered, _ := thread.RecoverInterrupted()
 	controls, err := engine.ReadRequestControls(ctx, store, id)
 	if err != nil {
 		return nil, err
 	}
-	thread, err = reconcileControls(recovered, controls)
+	thread, err := transcript.ReconcileControls(snapshot.Transcript, controls)
 	if err != nil {
 		return nil, err
 	}
-	if thread.Revision() > storedTranscript.Revision {
-		saved.contentVersion, err = persistTranscriptRecovery(ctx, store, rec, storedTranscript.Revision, thread, saved.exactHead, saved.contentVersion)
+	if thread.Revision() > snapshot.StoredRevision {
+		saved.contentVersion, err = persistTranscriptRecovery(ctx, store, rec, snapshot.StoredRevision, thread, saved.exactHead, saved.contentVersion)
 		if err != nil {
 			// A competing write invalidates the entire read snapshot, including
 			// context. Never combine it with a newer transcript; retry resume.
@@ -333,64 +310,6 @@ func loadSavedSessionSnapshot(ctx context.Context, store *db.Store, id, workspac
 	}
 	saved.Transcript = thread
 	return saved, nil
-}
-
-func decodeSavedSession(rec db.SessionRecord) (*savedSession, error) {
-	activations, err := engine.DecodeMCPActivations(rec.MCPActivationsJSON)
-	if err != nil {
-		return nil, err
-	}
-	var contextCache []llm.Message
-	var exactHead *rewind.ResumeState
-	if strings.HasPrefix(strings.TrimSpace(string(rec.ContextJSON)), "{") {
-		state, err := rewind.DecodeResume(rec.ContextJSON)
-		if err != nil {
-			return nil, err
-		}
-		if state.Target.Provider != rec.Provider || state.Target.Model != rec.Model {
-			return nil, rewind.ErrTarget
-		}
-		exactHead = &state
-		contextCache = state.Context
-	} else if len(rec.ContextJSON) > 0 {
-		contextCache, err = rewind.DecodeLegacyContext(rec.ContextJSON, rec.Provider)
-		if err != nil {
-			return nil, fmt.Errorf("decode context cache: %w", err)
-		}
-	}
-	s := &savedSession{
-		sessionSummary: savedSessionSummary(rec),
-		Context:        contextCache,
-		MCPActivations: activations,
-		exactHead:      exactHead,
-	}
-	if !decodeSessionBlob(rec.PlanJSON, &s.Plan) {
-		if exactHead != nil {
-			return nil, rewind.ErrInvalid
-		}
-		s.addRestoreDiagnostic(sessionRestorePlanCorrupt)
-	}
-	if !decodeSessionBlob(rec.DiffBodiesJSON, &s.DiffBodies) {
-		s.addRestoreDiagnostic(sessionRestoreDiffBodiesCorrupt)
-	}
-	if !decodeSessionBlob(rec.LastUsageJSON, &s.Usage) {
-		s.addRestoreDiagnostic(sessionRestoreUsageCorrupt)
-	}
-	draftText, err := draft.Decode(rec.PendingJSON)
-	if err != nil {
-		if exactHead != nil {
-			return nil, rewind.ErrInvalid
-		}
-		s.rejectedDraftJSON = append([]byte(nil), rec.PendingJSON...)
-		s.addRestoreDiagnostic(sessionRestoreDraftCorrupt)
-	} else {
-		s.DraftText = draftText
-		s.DraftAttachments, err = draft.DecodeAttachments(rec.PendingJSON)
-		if err != nil {
-			return nil, fmt.Errorf("decode draft attachments: %w", err)
-		}
-	}
-	return s, nil
 }
 
 // decodeSessionBlob unmarshals an optional session blob into dst. Empty and
@@ -541,7 +460,7 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 		}
 		return m.toastExpiryCmd(), nil
 	}
-	if m.liveOperation != nil || m.sessionRetry != nil {
+	if m.manualCompaction != nil || m.liveOperation != nil || m.sessionRetry != nil {
 		return nil, fmt.Errorf("wait for the current turn to settle before switching sessions: %w", engine.ErrRuntimeBusy)
 	}
 	useSavedTarget = useSavedTarget && s.Provider != "" && s.Model != ""
@@ -600,7 +519,12 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 	diagnostics := s.consumeRestoreDiagnostics()
 	if len(diagnostics) > 0 {
 		slog.WarnContext(m.appContext(), "resume session with incomplete saved details", "session", s.ID, "details", diagnostics)
-		notice += "; some saved details were unavailable"
+		if slices.Contains(diagnostics, sessionRestoreHistoryMissing) {
+			notice = "Model context restored without visible history; " + notice
+		}
+		if len(diagnostics) > 1 || diagnostics[0] != sessionRestoreHistoryMissing {
+			notice += "; some saved details were unavailable"
+		}
 		m.session.SetToastTone(notice, toastWarn)
 	} else {
 		m.session.SetSuccessToast(notice)
@@ -628,6 +552,7 @@ type sessionSnapshot struct {
 	exact          bool
 	history        *engine.LiveRunner       // borrowed until the full-save FIFO drains
 	historyBatches []db.SessionHistoryBatch // owned immutable retry snapshot
+	accounting     db.SessionAccountingBatch
 }
 
 func (m *UI) sessionSnapshot() (*sessionSnapshot, error) {
@@ -740,6 +665,10 @@ func (m *UI) captureSessionSnapshot(thread transcript.Thread, contextCache []llm
 		provider, model = target.Spec.Name, target.Model
 	}
 	transcriptUpdate, allEntries := m.transcriptUpdateFromRecords(thread, records, expected)
+	history, accounting, err := m.live.RecordedHistoryWithAccountingBatch(m.session.ID)
+	if err != nil {
+		return nil, err
+	}
 	return &sessionSnapshot{record: db.SessionRecord{
 		ID:                 m.session.ID,
 		Workspace:          m.settings.WorkspaceRoot(),
@@ -759,17 +688,17 @@ func (m *UI) captureSessionSnapshot(thread transcript.Thread, contextCache []llm
 		MessageCount:       messageCount,
 		CreatedAt:          m.session.CreatedAt,
 	}, transcript: transcriptUpdate, allEntries: allEntries, exact: m.exactResume, history: m.live,
-		historyBatches: m.live.RecordedHistory(m.session.ID)}, nil
+		historyBatches: history, accounting: accounting}, nil
 }
 
 func (s *sessionSnapshot) acknowledgeHistory() {
 	if s.history != nil {
-		s.history.AcknowledgeRecordedHistory(s.record.ID, s.historyBatches)
+		s.history.AcknowledgeRecordedHistoryWithAccountingBatch(s.record.ID, s.historyBatches, s.accounting)
 	}
 }
 
 func (s *sessionSnapshot) commitGuarded(ctx context.Context, store *db.Store, expected db.SessionContentVersion) error {
-	if err := store.CommitCheckpointTurn(ctx, s.record, s.transcript, expected, s.historyBatches...); err != nil {
+	if err := store.CommitCheckpointTurnWithAccountingBatch(ctx, s.record, s.transcript, expected, s.accounting, s.historyBatches...); err != nil {
 		return err
 	}
 	s.acknowledgeHistory()
@@ -780,7 +709,7 @@ func saveSessionSnapshot(ctx context.Context, settings *engine.Settings, snapsho
 	if settings == nil || settings.Store == nil || snapshot == nil {
 		return nil
 	}
-	if err := settings.Store.CommitCompletedTurn(ctx, snapshot.record, snapshot.transcript, snapshot.historyBatches...); err != nil {
+	if err := settings.Store.CommitCompletedTurnWithAccountingBatch(ctx, snapshot.record, snapshot.transcript, snapshot.accounting, snapshot.historyBatches...); err != nil {
 		return fmt.Errorf("save session snapshot: %w", err)
 	}
 	snapshot.acknowledgeHistory()
@@ -790,6 +719,9 @@ func saveSessionSnapshot(ctx context.Context, settings *engine.Settings, snapsho
 func (m *UI) SaveSession(ctx context.Context) error {
 	if m.sourceConflict {
 		return fmt.Errorf("%s: %w", sourceConflictNotice, db.ErrCheckpointConflict)
+	}
+	if m.manualCompaction != nil {
+		return engine.ErrRuntimeBusy
 	}
 	if m.liveOperation != nil && (m.exactResume || m.durableDispatch()) {
 		return nil // retain the last paired head until durable settlement
@@ -846,6 +778,26 @@ func (m *UI) FlushSessionPersistence(ctx context.Context) (result error) {
 		op.stop()
 	}
 	defer func() { result = errors.Join(result, m.closeInspection(ctx)) }()
+	if err := m.joinManual(ctx); err != nil {
+		return fmt.Errorf("settle manual compaction: %w", err)
+	}
+	return m.drainSessionPersistence(ctx)
+}
+
+// Capture an edit whose debounce never ran. The drain claims the command
+// through the same FIFO. Don't append a save after deletion or overwrite BEFORE.
+func (m *UI) captureFinalDraft(deletingSession, protectedInput bool) {
+	if !deletingSession && !protectedInput && !m.sourceConflict && m.rewindRecovery == "" &&
+		m.settings != nil && m.settings.Store != nil && m.intro == nil &&
+		(m.liveOperation == nil || (!m.exactResume && !m.durableDispatch())) &&
+		(m.composer.text() != "" || len(m.pendingAttachments) != 0 || len(m.rejectedDraftJSON) == 0) {
+		if _, err := m.sessionSnapshot(); errors.Is(err, errSessionSnapshotEmpty) {
+			_ = m.enqueueDraftPersist(m.draftGeneration)
+		}
+	}
+}
+
+func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	var firstErr error
 	// A recorded swarm activation must not block its worker past shutdown.
 	m.resolveSwarmSettle(m.liveOperation, errSwarmShutdown)
@@ -854,18 +806,7 @@ func (m *UI) FlushSessionPersistence(ctx context.Context) (result error) {
 	for _, op := range m.sessionPersistQueue {
 		protectedInput = protectedInput || op.before != nil
 	}
-	// Capture a final edit whose debounce was never delivered. Use the same
-	// versioned FIFO as normal draft saves, after any older captured writes.
-	// A delete barrier retires this identity; never append a final save behind it.
-	if !deletingSession && !protectedInput && !m.sourceConflict && m.rewindRecovery == "" &&
-		m.settings != nil && m.settings.Store != nil && m.intro == nil &&
-		(m.liveOperation == nil || (!m.exactResume && !m.durableDispatch())) &&
-		(m.composer.text() != "" || len(m.pendingAttachments) != 0 || len(m.rejectedDraftJSON) == 0) {
-		if _, err := m.sessionSnapshot(); errors.Is(err, errSessionSnapshotEmpty) {
-			// Flush below claims returned-but-unstarted commands itself.
-			_ = m.enqueueDraftPersist(m.draftGeneration)
-		}
-	}
+	m.captureFinalDraft(deletingSession, protectedInput)
 	// A timed-out flush retains queued reservation ownership for the lifecycle
 	// closer's subsequent join; dependencies must remain open until then.
 	for _, op := range m.sessionPersistQueue {
@@ -908,6 +849,19 @@ func (m *UI) FlushSessionPersistence(ctx context.Context) (result error) {
 			}
 			m.sessionPersistRunning = false
 			m.sessionPersistCurrent = nil
+			if current.manual != nil {
+				if result.err != nil {
+					m.finishManualPersist(current.manual, result.err)
+					return firstErr
+				}
+				m.releaseManual(current.manual)
+				if current.manual.draftGeneration != m.draftGeneration {
+					// The application context may be canceled. Persist any newer
+					// draft from the just-acknowledged head using the drain context.
+					return m.SaveSession(ctx)
+				}
+				return firstErr
+			}
 		case <-ctx.Done():
 			return fmt.Errorf("flush in-flight persistence: %w", ctx.Err())
 		}
@@ -985,7 +939,7 @@ func (m *UI) flushUnstartedSessionPersist(ctx context.Context, op *sessionPersis
 }
 
 func (m *UI) saveSessionCmd() tea.Cmd {
-	if m.unsavedTurnError != nil || (m.liveOperation != nil && (m.exactResume || m.durableDispatch())) {
+	if m.manualCompaction != nil || m.unsavedTurnError != nil || (m.liveOperation != nil && (m.exactResume || m.durableDispatch())) {
 		return nil
 	}
 	snapshot, err := m.sessionSnapshot()
@@ -1003,7 +957,7 @@ func (m *UI) clearContextAndTimeline() tea.Cmd {
 		m.session.SetErrorToast("wait for session persistence before clearing")
 		return m.toastExpiryCmd()
 	}
-	if m.session.Run.Running || m.liveOperation != nil || m.sessionRetry != nil {
+	if m.manualCompaction != nil || m.session.Run.Running || m.liveOperation != nil || m.sessionRetry != nil {
 		m.session.SetErrorToast("stop current turn before clearing")
 		return m.toastExpiryCmd()
 	}
@@ -1129,33 +1083,10 @@ func rebaseTranscriptUpdate(update *db.TranscriptUpdate, allEntries []db.Transcr
 	}
 }
 
-func dbTranscriptRecords(entries []db.TranscriptEntry) []transcript.Record {
-	records := make([]transcript.Record, len(entries))
-	for i, entry := range entries {
-		records[i] = transcript.Record{
-			Sequence: entry.Sequence, ID: entry.EntryID, ParentID: entry.ParentID,
-			TurnID: entry.TurnID, Kind: entry.Kind, Revision: entry.Revision, Payload: entry.PayloadJSON,
-		}
-	}
-	return records
+func transcriptRecoveryUpdate(record db.SessionRecord, expected uint64, thread transcript.Thread) (db.TranscriptUpdate, error) {
+	return engine.TranscriptUpdate(record, expected, thread)
 }
 
-func transcriptRecoveryUpdate(record db.SessionRecord, expected uint64, thread transcript.Thread) (db.TranscriptUpdate, error) {
-	records, err := thread.RecordsSince(expected)
-	if err != nil {
-		return db.TranscriptUpdate{}, err
-	}
-	entries := make([]db.TranscriptEntry, len(records))
-	for i, saved := range records {
-		entries[i] = db.TranscriptEntry{
-			Sequence: saved.Sequence, EntryID: saved.ID, ParentID: saved.ParentID,
-			TurnID: saved.TurnID, Kind: saved.Kind, PayloadJSON: saved.Payload, Revision: saved.Revision,
-		}
-	}
-	return db.TranscriptUpdate{
-		SessionID: record.ID, Workspace: record.Workspace, Label: record.Label,
-		LabelManual: record.LabelManual, AgentName: record.AgentName,
-		Provider: record.Provider, Model: record.Model, MessageCount: thread.MessageCount(),
-		CreatedAt: record.CreatedAt, ExpectedRevision: expected, Revision: thread.Revision(), Entries: entries,
-	}, nil
+func (s *sessionSnapshot) turnWrite() engine.TurnWrite {
+	return engine.TurnWrite{Record: s.record, Transcript: s.transcript, Exact: s.exact, History: s.historyBatches, Accounting: s.accounting}
 }

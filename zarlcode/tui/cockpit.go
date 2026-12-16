@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
@@ -172,47 +173,8 @@ type cockpitDerived struct {
 
 func (s *RunState) bumpRevision() { s.revision++ }
 
-type SessionUsageSnapshot struct {
-	Turns                       int `json:"turns"`
-	ToolCalls                   int `json:"tool_calls"`
-	In                          int `json:"in"`
-	Out                         int `json:"out"`
-	Cached                      int `json:"cached"`
-	CacheCreationTokens         int `json:"cache_creation_tokens,omitempty"`
-	CacheCreation5mTokens       int `json:"cache_creation_5m_tokens,omitempty"`
-	CacheCreation1hTokens       int `json:"cache_creation_1h_tokens,omitempty"`
-	InParent                    int `json:"in_parent"`
-	OutParent                   int `json:"out_parent"`
-	CachedParent                int `json:"cached_parent"`
-	CacheCreationTokensParent   int `json:"cache_creation_tokens_parent,omitempty"`
-	CacheCreation5mTokensParent int `json:"cache_creation_5m_tokens_parent,omitempty"`
-	CacheCreation1hTokensParent int `json:"cache_creation_1h_tokens_parent,omitempty"`
-	// CacheDetailsVersion is 1 when creation/TTL counters cover all historical
-	// usage in this snapshot. Zero identifies legacy or mixed restored history.
-	CacheDetailsVersion int `json:"cache_details_version,omitempty"`
-	// CostAccountingVersion is 1 when CostUSD and CostParentUSD use the current
-	// base-rate estimate. Zero identifies legacy unversioned amounts.
-	CostAccountingVersion int     `json:"cost_accounting_version,omitempty"`
-	CostUSD               float64 `json:"cost_usd,omitempty"`
-	CostParentUSD         float64 `json:"cost_parent_usd,omitempty"`
-	// CacheSavedUSD is retained only for decoding old snapshots. New snapshots
-	// preserve historical amounts in the explicitly labelled legacy fields.
-	CacheSavedUSD           float64        `json:"cache_saved_usd,omitempty"`
-	LegacyCostUSD           float64        `json:"legacy_cost_usd,omitempty"`
-	LegacyCostParentUSD     float64        `json:"legacy_cost_parent_usd,omitempty"`
-	LegacyCacheSavedUSD     float64        `json:"legacy_cache_saved_usd,omitempty"`
-	NestedCompleted         int            `json:"nested_completed,omitempty"`
-	NestedFailed            int            `json:"nested_failed,omitempty"`
-	NestedDuration          time.Duration  `json:"nested_duration,omitempty"`
-	NestedTools             map[string]int `json:"nested_tools,omitempty"`
-	UnpricedTasks           int            `json:"unpriced_tasks,omitempty"`
-	UnpricedCacheWriteTasks int            `json:"unpriced_cache_write_tasks,omitempty"`
-	// CacheDiagnosticsVersion is 1 when CacheTargets covers all terminal task
-	// usage. CacheDiagnosticsLegacy marks restored unattributed or mixed history.
-	CacheDiagnosticsVersion int                      `json:"cache_diagnostics_version,omitempty"`
-	CacheDiagnosticsLegacy  bool                     `json:"cache_diagnostics_legacy,omitempty"`
-	CacheTargets            []CacheTargetDiagnostics `json:"cache_targets,omitempty"`
-}
+// SessionUsageSnapshot is the shared durable rollup for a conversation.
+type SessionUsageSnapshot = engine.SessionUsageSnapshot
 
 // UsageSnapshot captures the session rollup for persistence.
 func (s *RunState) UsageSnapshot() SessionUsageSnapshot {

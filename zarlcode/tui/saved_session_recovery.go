@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/google/uuid"
 
-	"github.com/zarldev/zarlmono/zarlcode/draft"
+	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -33,30 +33,28 @@ func (m *UI) OpenSavedSessionInspection(ctx context.Context, id string) error {
 	if m.settings == nil || m.settings.Store == nil {
 		return errors.New("session store unavailable")
 	}
-	state, err := m.settings.Store.GetSessionResumeState(ctx, id)
-	if err != nil {
-		return errors.New("saved history unavailable or integrity check rejected")
-	}
-	if state.Session.Workspace != m.settings.WorkspaceRoot() || state.Transcript == nil || state.Transcript.FormatVersion != db.SessionTranscriptFormatVersion {
-		return rewind.ErrInvalid
-	}
-	records := dbTranscriptRecords(state.Transcript.Entries)
-	thread, err := transcript.InspectRecords(state.Transcript.Revision, records)
+	result, err := engine.InspectSavedSession(ctx, m.settings.Store, id, m.settings.WorkspaceRoot())
 	if err != nil {
 		return err
 	}
-	inspection := savedSessionInspection{id: id, thread: thread, diagnostic: "Read-only saved history. No provider or tools have been started."}
-	if _, err := transcript.CheckpointFromRecords(state.Transcript.Revision, records); errors.Is(err, transcript.ErrCheckpointUnsettled) {
-		inspection.diagnostic = fmt.Sprintf("Saved transcript contains %d unfinished entries; exact resume is unavailable. The original history is preserved.", thread.UnfinishedEntryCount())
-	} else if err != nil {
-		return err
+	inspection := savedSessionInspection{
+		id: result.ID, thread: result.Thread, draft: result.PendingText,
+		checkpoints: result.Checkpoints,
+		diagnostic:  "Read-only saved history. No provider or tools have been started.",
 	}
-	inspection.draft, err = draft.Decode(state.Session.PendingJSON)
-	if err != nil {
+	if !result.HasTranscript {
+		inspection.diagnostic += " No canonical saved history is present."
+	}
+	if result.DraftAvailable && (result.PendingText != "" || len(result.PendingAttachments) != 0) {
+		inspection.diagnostic += " Saved input may be unsent or already submitted; its execution outcome is unknown. Inspection does not resubmit it."
+	}
+	if result.UnfinishedEntries > 0 {
+		inspection.diagnostic += fmt.Sprintf(" Saved transcript contains %d unfinished entries (unresolved); exact resume is unavailable. The original history is preserved; execution outcome is unknown.", result.UnfinishedEntries)
+	}
+	if !result.DraftAvailable {
 		inspection.diagnostic += " Saved draft has an unsupported format; its bytes remain untouched."
 	}
-	inspection.checkpoints, err = m.settings.Store.ListSessionCheckpoints(ctx, id)
-	if err != nil {
+	if !result.ListingAvailable {
 		inspection.diagnostic += " Checkpoint listing unavailable; retry after storage recovers."
 	}
 	m.overlay.push(&savedSessionRecoveryDialog{inspection: inspection})

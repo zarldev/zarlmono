@@ -2,16 +2,13 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
-	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	boardtools "github.com/zarldev/zarlmono/zkit/agent/tools/board"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
@@ -39,7 +36,7 @@ type spawnTargets struct {
 	explore, verify, implement spawnTarget
 }
 
-func (l *LiveRunner) registerSpawnTools(ctx context.Context, reg *tools.Registry, parent *runner.Runner, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, maxDepth, spawnMaxIter int, scope inference.Scope, boardAccess ...boardtools.Board) {
+func (l *LiveRunner) registerSpawnTools(ctx context.Context, reg *tools.Registry, parent *runner.Runner, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, maxDepth, spawnMaxIter int, execution turnExecution, boardAccess ...boardtools.Board) {
 	if maxDepth <= 0 {
 		return
 	}
@@ -55,19 +52,19 @@ func (l *LiveRunner) registerSpawnTools(ctx context.Context, reg *tools.Registry
 	// before a single task can run. These runners are shared within this turn,
 	// just as they are shared by sibling tasks; taskscope enforces actual depth.
 	targets := spawnTargets{
-		explore:   l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Explore, scope, boardAccess...),
-		verify:    l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Verify, scope, boardAccess...),
-		implement: l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Implement, scope, boardAccess...),
+		explore:   l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Explore, execution, boardAccess...),
+		verify:    l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Verify, execution, boardAccess...),
+		implement: l.buildDefaultSpawnTarget(ctx, group, coordinator, modes.Implement, execution, boardAccess...),
 	}
-	l.registerSpawnTargets(ctx, reg, parent, group, coordinator, maxDepth, spawnMaxIter, modes, targets, scope, boardAccess...)
+	l.registerSpawnTargets(ctx, reg, parent, group, coordinator, maxDepth, spawnMaxIter, modes, targets, execution, boardAccess...)
 	for _, target := range [...]spawnTarget{targets.explore, targets.verify, targets.implement} {
 		if target.runner != nil {
-			l.registerSpawnTargets(ctx, target.registry, target.runner, group, coordinator, maxDepth, spawnMaxIter, modes, targets, scope, boardAccess...)
+			l.registerSpawnTargets(ctx, target.registry, target.runner, group, coordinator, maxDepth, spawnMaxIter, modes, targets, execution, boardAccess...)
 		}
 	}
 }
 
-func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Registry, parent *runner.Runner, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, maxDepth, spawnMaxIter int, modes SpawnModesConfig, targets spawnTargets, scope inference.Scope, boardAccess ...boardtools.Board) {
+func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Registry, parent *runner.Runner, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, maxDepth, spawnMaxIter int, modes SpawnModesConfig, targets spawnTargets, execution turnExecution, boardAccess ...boardtools.Board) {
 	awaitTimeout := 30 * time.Second
 	awaitMaxTimeout := 5 * time.Minute
 	if l.settings != nil {
@@ -87,14 +84,14 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 	var planner spawn.SpawnPlanner
 	var candidates []spawn.AgentCandidate
 	var plannerProv llm.Provider
-	var plannerModel string
+	var plannerModel, plannerRoute string
 	if l != nil {
 		l.mu.Lock()
-		plannerProv, plannerModel = l.target.Provider, l.target.Model
+		plannerProv, plannerModel, plannerRoute = l.target.Provider, l.target.Model, l.target.Spec.Name
 		l.mu.Unlock()
 	}
 	if l != nil && plannerProv != nil && l.catalog != nil {
-		for _, agent := range l.catalog.Agents() {
+		for _, agent := range execution.view.agents {
 			candidates = append(candidates, spawn.AgentCandidate{
 				Name:        agent.Name,
 				Description: agent.Description,
@@ -102,13 +99,14 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 			})
 		}
 		if len(candidates) > 0 {
-			planner = spawn.NewLLMSpawnPlanner(plannerProv, spawn.WithPlannerInferenceScope(scope, plannerModel))
+			provider := execution.bound.auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSESPAWNPLANNER, helperTarget(plannerProv, plannerRoute, plannerModel))
+			planner = spawn.NewLLMSpawnPlanner(provider, spawn.WithPlannerInferenceScope(execution.scope, plannerModel))
 		}
 	}
 	launch := spawn.NewAsync(parent, group,
 		spawn.WithMaxDepth(maxDepth),
-		spawn.WithAgentResolver(func(name string) (*runner.Runner, error) {
-			return l.resolveAgentRunner(ctx, group, coordinator, name, maxDepth, spawnMaxIter, modes, targets, scope, boardAccess...)
+		spawn.WithProfileResolver(func(ctx context.Context, name string) (spawn.ResolvedProfile, error) {
+			return l.resolveAgentRunner(ctx, group, coordinator, name, maxDepth, spawnMaxIter, modes, targets, execution, boardAccess...)
 		}),
 		spawn.WithSpawnPlannerCandidates(planner, candidates),
 		spawn.WithSpawnMaxIterations(spawnMaxIter),
@@ -127,14 +125,14 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 	launch.Register(reg, spawn.WithAwaitTimeout(awaitTimeout), spawn.WithAwaitMaxTimeout(awaitMaxTimeout))
 }
 
-func (l *LiveRunner) buildDefaultSpawnTarget(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, mode SpawnModeConfig, scope inference.Scope, boardAccess ...boardtools.Board) spawnTarget {
+func (l *LiveRunner) buildDefaultSpawnTarget(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, mode SpawnModeConfig, execution turnExecution, boardAccess ...boardtools.Board) spawnTarget {
 	if mode.DefaultAgent != "" || mode.DefaultTarget.Name == "" && mode.DefaultTarget.Model == "" {
 		return spawnTarget{}
 	}
 	target, err := l.buildAgentRunner(ctx, group, coordinator, catalog.Agent{
 		Provider: mode.DefaultTarget.Name,
 		Model:    mode.DefaultTarget.Model,
-	}, scope, boardAccess...)
+	}, execution, boardAccess...)
 	if err != nil {
 		slog.WarnContext(ctx, "spawn: default mode target unavailable", "provider", mode.DefaultTarget.Name, "model", mode.DefaultTarget.Model, "err", err)
 		return spawnTarget{}
@@ -142,31 +140,22 @@ func (l *LiveRunner) buildDefaultSpawnTarget(ctx context.Context, group *spawn.G
 	return target
 }
 
-func (l *LiveRunner) resolveAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, name string, maxDepth, spawnMaxIter int, modes SpawnModesConfig, targets spawnTargets, scope inference.Scope, boardAccess ...boardtools.Board) (*runner.Runner, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, errors.New("empty agent name")
-	}
-	if l == nil || l.catalog == nil {
-		return nil, errors.New("no agent catalog configured")
-	}
-	l.catalog.ReloadContext(ctx, l.ws.Root())
-	if err := context.Cause(ctx); err != nil {
-		return nil, err
-	}
-	agent, ok := l.catalog.Agent(name)
-	if !ok {
-		return nil, fmt.Errorf("unknown agent %q", name)
-	}
-	target, err := l.buildAgentRunner(ctx, group, coordinator, agent, scope, boardAccess...)
+func (l *LiveRunner) resolveAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, name string, maxDepth, spawnMaxIter int, modes SpawnModesConfig, targets spawnTargets, execution turnExecution, boardAccess ...boardtools.Board) (spawn.ResolvedProfile, error) {
+	view, mode, err := l.catalog.refreshProfiles(ctx, execution.profiles, name)
 	if err != nil {
-		return nil, err
+		return spawn.ResolvedProfile{}, err
 	}
-	l.registerSpawnTargets(ctx, target.registry, target.runner, group, coordinator, maxDepth, spawnMaxIter, modes, targets, scope, boardAccess...)
-	return target.runner, nil
+	execution.view = view
+	target, err := l.buildAgentRunner(ctx, group, coordinator, view.agentByName[name], execution, boardAccess...)
+	if err != nil {
+		return spawn.ResolvedProfile{}, err
+	}
+	l.registerSpawnTargets(ctx, target.registry, target.runner, group, coordinator, maxDepth, spawnMaxIter, modes, targets, execution, boardAccess...)
+	return spawn.ResolvedProfile{Runner: target.runner, Mode: mode}, nil
 }
 
-func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, agent catalog.Agent, scope inference.Scope, boardAccess ...boardtools.Board) (spawnTarget, error) {
+func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, agent catalog.Agent, execution turnExecution, boardAccess ...boardtools.Board) (spawnTarget, error) {
+	scope := execution.scope
 	l.mu.Lock()
 	parentProv, parentModel, parentSpec := l.target.Provider, l.target.Model, l.target.Spec
 	window, webSearch := l.target.Window, l.target.WebSearch
@@ -175,6 +164,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	l.mu.Unlock()
 
 	model := parentModel
+	providerName := parentSpec.Name
 	if agent.Model != "" {
 		model = agent.Model
 	}
@@ -193,6 +183,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 			return spawnTarget{}, fmt.Errorf("agent %q provider: %w", agent.Name, err)
 		}
 		prov = built
+		providerName = spec.Name
 		// A child's provider/model can have a much smaller context than its
 		// parent. Use the same resolved budget as foreground target selection.
 		window = settings.ContextWindow(ctx, spec)
@@ -210,11 +201,12 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		reserve = liveReserveTokens
 	}
 
-	engine, compactProv, compactModel := agentcompact.EngineTiered, parentProv, parentModel
+	engine := agentcompact.EngineTiered
+	compactTarget := helperTarget(parentProv, parentSpec.Name, parentModel)
 	var streamIdle time.Duration
 	if settings != nil {
 		engine = settings.CompactEngine(ctx)
-		compactProv, compactModel = settings.CompactorProvider(ctx, parentProv, parentModel)
+		compactTarget, _ = settings.resolveCompactor(ctx, compactTarget)
 		streamIdle = settings.ResponseTimeout(ctx)
 	}
 
@@ -227,14 +219,14 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	})
 	automaticCompletion := receivesAutomaticCompletion(prov)
 	opts = append(opts,
-		spawnRunnerPromptOption(l, agent, func() tools.Source { return visible }, automaticCompletion),
+		spawnRunnerPromptOption(l, execution.view, agent, func() tools.Source { return visible }, automaticCompletion),
 		runner.WithModelIdentity(prov.Name(), model),
 		runner.WithInferenceScope(scope),
 		runner.WithCompactor(coderunner.StandardCompactor(
 			// Empty wsRoot: a sub-agent handover reseeds its own context but
 			// does not write a file (sub-agents run unattended and would spam
 			// the handovers dir).
-			buildScopedCompactor(engine, window, compactProv, compactModel, l, "", scope), window, reserve)),
+			buildScopedCompactor(engine, window, compactTarget, l, "", scope, execution.bound.auxiliary), window, reserve)),
 		runner.WithResultTruncator(l.truncator),
 		// Sub-agent iterations feed the same cockpit context graph.
 		runner.WithContextBreakdown(),
@@ -244,10 +236,12 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	} else {
 		opts = append(opts, runner.WithTurnQuality(NewAgentAwareTurnQuality(nil, group)))
 	}
-	if l.sink != nil {
+	if execution.bound.child != nil {
+		opts = append(opts, runner.WithSink(execution.bound.child(RunTarget{Provider: prov, Spec: ProviderSpec{Name: providerName}, Model: model})))
+	} else if l.sink != nil {
 		opts = append(opts, runner.WithSink(l.sink))
 	}
-	src, reg, err := l.sourceWithExposure(ctx, webSearch, l.scopedGuardrailDeps(ctx, false, scope), l.childMCPExposure())
+	src, reg, err := l.source(ctx, webSearch, execution, l.childMCPExposure())
 	if err != nil {
 		return spawnTarget{}, err
 	}
@@ -263,12 +257,12 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	return spawnTarget{runner: r, registry: reg}, nil
 }
 
-func spawnRunnerPromptOption(l *LiveRunner, agent catalog.Agent, src func() tools.Source, automaticCompletion bool) options.Option[runner.Runner] {
+func spawnRunnerPromptOption(l *LiveRunner, view discoveryView, agent catalog.Agent, src func() tools.Source, automaticCompletion bool) options.Option[runner.Runner] {
 	var prompt runner.PromptFunc
 	if agent.Name == "" {
-		prompt = l.promptFunc(src)
+		prompt = l.promptFunc(view, src)
 	} else {
-		prompt = l.agentPromptFunc(agent, src)
+		prompt = l.agentPromptFunc(view, agent, src)
 	}
 	if automaticCompletion {
 		prompt = automaticCompletionPrompt(prompt)

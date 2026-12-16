@@ -72,7 +72,7 @@ func (l *LiveRunner) runHeadlessTurn(ctx context.Context, spec runner.TaskSpec) 
 	provider, model := l.headlessProviderModel()
 	rec.start(ctx, spec.Prompt, provider, model)
 
-	turn, err := l.buildTurnWithSource(ctx, l.headlessSource, runner.WithProgressUpdater(rec.progress))
+	turn, err := l.buildTurn(ctx, turnExecution{headless: true}, nil, runner.WithProgressUpdater(rec.progress))
 	if err != nil {
 		res := runner.TaskResult{ID: spec.ID, Reason: runner.TerminalError, Err: err}
 		rec.complete(ctx, res)

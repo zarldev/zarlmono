@@ -143,9 +143,16 @@ func (m *UI) markEndedLiveTurn(e teasink.ConversationEndedMsg, failed bool) {
 	}
 }
 
+func (op *liveTurnOperation) boundary() engine.TurnBoundary {
+	return engine.TurnBoundary{
+		SessionID: op.sessionID, Generation: op.generation, TurnID: op.turnID,
+		Ended: op.ended, Applied: op.completed, Saving: op.saving,
+	}
+}
+
 func (m *UI) handleSettledLiveTurn(msg settledLiveTurnMsg) tea.Cmd {
 	op := m.liveOperation
-	if op == nil || op.sessionID != msg.sessionID || op.generation != msg.generation || m.session.ID != msg.sessionID {
+	if op == nil || !op.boundary().Matches(m.session.ID, msg.sessionID, msg.generation) || op.completed {
 		return nil
 	}
 	// A recorded swarm can return an unsuccessful result after executing. Its
@@ -193,7 +200,7 @@ func (m *UI) handleSettledLiveTurn(msg settledLiveTurnMsg) tea.Cmd {
 
 func (m *UI) persistSettledLiveTurn() tea.Cmd {
 	op := m.liveOperation
-	if op == nil || op.sessionID != m.session.ID || !op.completed || !op.ended || op.turnID == "" || op.saving {
+	if op == nil || !op.boundary().Ready(m.session.ID) {
 		return nil
 	}
 	m.session.reconcileTopLevelRun()
@@ -223,14 +230,11 @@ func (m *UI) persistSettledLiveTurn() tea.Cmd {
 
 func (m *UI) finishSettledLiveTurn(msg sessionPersistedMsg) tea.Cmd {
 	op := m.liveOperation
-	if op == nil || msg.settledGeneration == 0 || msg.settledGeneration != op.generation || msg.sessionID != op.sessionID {
+	if op == nil || !op.boundary().AcceptsReceipt(m.session.ID, msg.sessionID, msg.settledGeneration) {
 		return nil
 	}
 	if msg.err != nil {
 		return m.failLiveSettlement(msg.err)
-	}
-	if m.session.ID != op.sessionID || !op.ended {
-		return nil
 	}
 	recoveredSave := m.unsavedTurnError != nil
 	m.unsavedTurnError = nil

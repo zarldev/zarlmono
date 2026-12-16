@@ -183,7 +183,7 @@ iterations:
 			t.attempt++
 			stream = withStreamIdle(cancelStream, r.timeouts.streamIdle, stream)
 			// Drain synchronously; the idle wrapper joins its watchdog on return.
-			sr = r.drainStream(ctx, streamCtx, cancelStream, spec, stream)
+			sr = t.drainStream(ctx, streamCtx, cancelStream, stream)
 		})
 		cancelIter()
 		if admissionErr != nil {

@@ -1,10 +1,18 @@
 package engine_test
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
+	"github.com/zarldev/zarlmono/zarlcode/prefs"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
+	"github.com/zarldev/zarlmono/zkit/db"
+	"github.com/zarldev/zarlmono/zkit/oauth/codex"
+	"github.com/zarldev/zarlmono/zkit/vault"
 )
 
 func TestLiveRunnerContextWindow(t *testing.T) {
@@ -28,5 +36,34 @@ func TestLiveRunnerContextWindow(t *testing.T) {
 	live.SetContextWindow(-1)
 	if got := live.RunTarget().Window; got != 131_072 {
 		t.Fatalf("context window after non-positive updates = %d, want 131072", got)
+	}
+}
+
+func TestValidateCodexModelKeepsAstraPreset(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	store, err := db.Open(ctx, filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	v, err := vault.Open(root, func(bool, bool) (string, error) { return "test-passphrase", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := engine.NewSettings(store, v, nil, root)
+	const cred = `{"access":"test","account_id":"test","expires_unix":4102444800}`
+	if err := settings.Svc.SetKey(ctx, prefs.ScopeGlobal, codex.CredProvider, cred); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5"},{"slug":"gpt-6.2-astra"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	spec := engine.ProviderSpec{Name: codex.CredProvider, Model: "gpt-6.2-astra-high", BaseURL: srv.URL}
+	got, changed, err := settings.ValidateCodexModel(ctx, spec)
+	if err != nil || changed || got.Model != spec.Model {
+		t.Fatalf("validated model = %q, changed = %v, err = %v", got.Model, changed, err)
 	}
 }

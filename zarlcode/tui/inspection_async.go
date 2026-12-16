@@ -37,6 +37,7 @@ type inspectionKey struct {
 }
 
 type inspectionOperation struct {
+	reload  bool
 	view    *inspectionView
 	key     inspectionKey
 	ctx     context.Context
@@ -100,6 +101,10 @@ func (m *UI) activeInspectionView() *inspectionView {
 // inspectionCmd is called only from Update. There is at most one worker,
 // including canceled workers whose results have not yet been acknowledged.
 func (m *UI) inspectionCmd() tea.Cmd {
+	// A foreground refresh owns the same cancellation and shutdown slot.
+	if op := m.inspectionOperation; op != nil && op.reload {
+		return nil
+	}
 	if m.inspectionClosed || m.appContext().Err() != nil || m.inspectionDemand.kind != 0 || m.liveOperation != nil || m.isSwarmOpen() {
 		return nil
 	}

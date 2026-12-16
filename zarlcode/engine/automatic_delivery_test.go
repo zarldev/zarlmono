@@ -150,11 +150,15 @@ func automaticFixtureRunner(t *testing.T, url string, opts ...options.Option[eng
 }
 
 func completionFixture(w http.ResponseWriter, text, arguments string) {
+	toolCompletionFixture(w, text, "agent_spawn", "spawn-fixture", arguments)
+}
+
+func toolCompletionFixture(w http.ResponseWriter, text, name, id, arguments string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	delta := map[string]any{"content": text}
 	finish := "stop"
 	if arguments != "" {
-		delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "spawn-fixture", "type": "function", "function": map[string]any{"name": "agent_spawn", "arguments": arguments}}}}
+		delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": arguments}}}}
 		finish = "tool_calls"
 	}
 	data, _ := json.Marshal(map[string]any{"id": "fixture", "object": "chat.completion.chunk", "model": "fixture-model", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})

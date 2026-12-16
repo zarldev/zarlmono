@@ -74,3 +74,28 @@ func TestCompactorInferenceAccounting(t *testing.T) {
 		})
 	}
 }
+
+func TestSummaryWithoutAccountRetainsPhysicalTarget(t *testing.T) {
+	provider := accountingProvider{chunks: []llm.CompletionChunk{
+		{PricingUsage: &llm.PricingUsage{}},
+		{Execution: &llm.ExecutionObservation{}},
+		{Content: "summary", UsageReported: true, Usage: llm.Usage{PromptTokens: 17}},
+	}}
+	result, err := compact.NewSummary(provider, "helper-model").Compact(t.Context(), []llm.Message{
+		{Role: llm.RoleUser, Content: "old"}, {Role: llm.RoleAssistant, Content: "answer"}, {Role: llm.RoleUser, Content: "recent"},
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.Inference
+	if got == nil || got.Provider != provider.Name() || got.Model != "helper-model" || got.Usage == nil || got.Usage.PromptTokens != 17 {
+		t.Fatalf("account-free summary attribution: %+v", got)
+	}
+	if got.PricingUsage == nil || got.Execution == nil || got.PricingUsage == provider.chunks[0].PricingUsage || got.Execution == provider.chunks[1].Execution {
+		t.Fatal("compaction lost or borrowed an independent observation")
+	}
+	snapshot := got.Clone()
+	if snapshot.Usage == got.Usage || snapshot.PricingUsage == got.PricingUsage || snapshot.Execution == got.Execution {
+		t.Fatal("snapshot shares mutable provider evidence")
+	}
+}

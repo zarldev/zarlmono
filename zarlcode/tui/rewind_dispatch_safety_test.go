@@ -67,6 +67,13 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		if view := f.ui.View().Content; !singleUserRow(view, "protected") || f.ui.ComposerText() != "" {
 			t.Error("accepted prompt not acknowledged during blocked save")
 		}
+		toast := f.ui.ToastText()
+		f.ui.Update(tea.KeyPressMsg{Code: 'n', Text: "next!"})
+		f.ui.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if got := f.ui.ComposerText(); got != "next" || f.ui.ToastText() != toast {
+			t.Errorf("blocked save interrupted editing: draft=%q toast=%q", got, f.ui.ToastText())
+		}
 		if strings.Contains(strings.Join(f.ui.RenderTranscript(100, 30), "\n"), "protected") {
 			t.Error("pending prompt entered the transcript before dispatch")
 		}
@@ -87,6 +94,9 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 			t.Error("provider not called after commit")
 		}
 		f.applyEvents()
+		if got := f.ui.ComposerText(); got != "next" {
+			t.Errorf("next draft after dispatch = %q", got)
+		}
 		transcript := ansi.Strip(strings.Join(f.ui.RenderTranscript(100, 30), "\n"))
 		if view := f.ui.View().Content; !singleUserRow(view, "protected") || strings.Contains(view, "Pending…") || strings.Count(transcript, "protected") != 1 {
 			t.Error("expected one bound prompt and no pending preview after dispatch")

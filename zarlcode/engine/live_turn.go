@@ -5,10 +5,8 @@ import (
 	"errors"
 	"maps"
 
-	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
-	"github.com/zarldev/zarlmono/zkit/options"
 )
 
 // ManualCompactionResult reports the effect of a user-triggered conversation
@@ -29,21 +27,7 @@ func (l *LiveRunner) CompactNow(ctx context.Context) (ManualCompactionResult, er
 		return ManualCompactionResult{}, l.admission.rejection()
 	}
 	defer l.admission.leave()
-	l.mu.Lock()
-	tgt := l.target
-	settings := l.settings
-	l.mu.Unlock()
-
-	prov, model, window := tgt.Provider, tgt.Model, tgt.Window
-	if window <= 0 {
-		window = LiveContextWindow
-	}
-	engineName, compactProv, compactModel := agentcompact.EngineTiered, prov, model
-	if settings != nil {
-		engineName = settings.CompactEngine(ctx)
-		compactProv, compactModel = settings.CompactorProvider(ctx, prov, model)
-	}
-	return l.context.compactNow(ctx, buildLiveCompactor(engineName, window, compactProv, compactModel, l, l.ws.Root()), l.sink)
+	return l.compactAdmitted(ctx, l.sink, nil)
 }
 
 func (l *LiveRunner) RunTurn(ctx context.Context, prompt string) error {
@@ -55,13 +39,13 @@ func (l *LiveRunner) RunTurnWithAttachments(ctx context.Context, prompt string, 
 		return l.admission.rejection()
 	}
 	defer l.admission.leave()
-	return l.runTurnAdmitted(ctx, runner.TaskSpec{Prompt: prompt, Attachments: attachments}, func() {})
+	return l.runTurnAdmitted(ctx, runner.TaskSpec{Prompt: prompt, Attachments: attachments}, func() {}, nil)
 }
 
 // onPrepared converts an exclusive reservation only after the turn's target and
 // dependencies have been built. finish covers context commit as well as child
 // drain; ConversationEnded alone is not this boundary.
-func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, onPrepared func(), historyOptions ...options.Option[runner.Runner]) error {
+func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, onPrepared func(), recording turnOptionsFactory) error {
 	var finish func()
 	return l.context.transition(ctx, spec, func() (func(runner.TaskSpec) runner.TaskResult, error) {
 		runCtx, end, err := l.beginTurn(ctx)
@@ -69,7 +53,7 @@ func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, 
 			return nil, err
 		}
 		finish = end
-		turn, err := l.buildTurnWithSource(runCtx, l.source, append(historyOptions, runner.WithContextBreakdown())...)
+		turn, err := l.buildTurn(runCtx, turnExecution{recording: recording}, nil, runner.WithContextBreakdown())
 		if err != nil {
 			return nil, err
 		}

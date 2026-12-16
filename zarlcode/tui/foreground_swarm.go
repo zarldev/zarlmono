@@ -59,7 +59,7 @@ func (m *UI) foregroundSwarmAdmissionError() error {
 		return errors.New("swarm requires durable session persistence")
 	case !m.exactResume:
 		return errors.New("swarm requires an exact-replay session; run a turn first")
-	case m.liveOperation != nil:
+	case m.manualCompaction != nil, m.liveOperation != nil:
 		return errors.New("wait for the current turn to settle before starting a swarm")
 	case m.session.Run.Running:
 		return errors.New("wait for the current turn to finish before starting a swarm")

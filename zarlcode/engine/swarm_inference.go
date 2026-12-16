@@ -3,17 +3,19 @@ package engine
 import (
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
-	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
-func buildScopedCompactor(engine string, window int, provider llm.Provider, model string, state agentcompact.StateProvider, root string, scope inference.Scope) agentcompact.Compactor {
-	compactor := buildLiveCompactor(engine, window, provider, model, state, root)
+func buildScopedCompactor(engine string, window int, target auxiliaryTarget, state agentcompact.StateProvider, root string, scope inference.Scope, auxiliary auxiliaryProviderFactory) agentcompact.Compactor {
+	compactor := buildLiveCompactor(engine, window, target.provider, target.model, state, root)
 	switch c := compactor.(type) {
 	case *agentcompact.Summary:
+		c.Provider = auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSESUMMARY, target)
 		c.InferenceScope = scope
 	case *agentcompact.Executive:
+		c.Provider = auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEEXECUTIVE, target)
 		c.InferenceScope = scope
 	case *agentcompact.Handover:
+		c.Provider = auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEHANDOVER, target)
 		c.InferenceScope = scope
 	}
 	return compactor

@@ -125,6 +125,9 @@ func TestRuntimeReservationRejectsActiveTurn(t *testing.T) {
 	go func() { done <- live.RunTurn(ctx, "hold") }()
 	defer func() { cancel(); <-done }()
 	<-provider.started
+	if _, err := live.ReloadDiscovery(ctx); !errors.Is(err, engine.ErrRuntimeBusy) {
+		t.Fatalf("reload during turn: %v", err)
+	}
 	if _, err := live.ReserveRuntime(); !errors.Is(err, engine.ErrRuntimeBusy) {
 		t.Fatalf("active turn: %v", err)
 	}
@@ -149,6 +152,9 @@ func TestRuntimeReservationRejectsBackgroundProcesses(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	if _, err := live.ReloadDiscovery(t.Context()); !errors.Is(err, engine.ErrRuntimeBusy) {
+		t.Fatalf("reload with background process: %v", err)
+	}
 	if _, err := live.ReserveRuntime(); !errors.Is(err, engine.ErrRuntimeBusy) {
 		t.Fatalf("background process: %v", err)
 	}

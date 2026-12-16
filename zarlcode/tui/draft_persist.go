@@ -56,6 +56,7 @@ type sessionPersistOp struct {
 	sourceErr         error
 	guarded           bool // retain the supplied source observation; never prefix-retry
 	retry             *sessionSaveRetry
+	manual            *manualCompaction
 }
 
 type sessionPersistedMsg struct {
@@ -114,6 +115,9 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 		m.sessionPersistCurrent = nil
 		if msg.sessionID == m.session.ID && errors.Is(msg.err, db.ErrCheckpointConflict) {
 			m.sourceConflict = true
+		}
+		if current.manual != nil {
+			return m.finishManualPersist(current.manual, msg.err), true
 		}
 		if current.retry != nil {
 			cmd := m.finishSessionRetry(current, msg)
@@ -279,6 +283,9 @@ func (m *UI) clearDraftCmd() tea.Cmd {
 }
 
 func (m *UI) enqueueSessionPersist(op sessionPersistOp) tea.Cmd {
+	if m.manualCompaction != nil && op.manual != m.manualCompaction {
+		return nil
+	}
 	if m.rewindRecovery != "" || m.sourceConflict {
 		return nil // the committed child must be recovered before any source writes
 	}
@@ -564,7 +571,7 @@ func (m *UI) persistTranscriptNow() tea.Cmd {
 }
 
 func (m *UI) enqueueTranscriptPersist() tea.Cmd {
-	if m.unsavedTurnError != nil {
+	if m.manualCompaction != nil || m.unsavedTurnError != nil {
 		return nil // retain the last paired head until a valid completed save succeeds
 	}
 	if m.liveOperation != nil && (m.exactResume || m.durableDispatch()) {

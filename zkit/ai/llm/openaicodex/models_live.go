@@ -146,5 +146,11 @@ func usableContextWindow(m codexModelInfo) int {
 		contextLimit := ctx * 9 / 10
 		return contextLimit
 	}
+	// Some accounts list Astra without token limits. Keep its preset budget
+	// rather than shrinking the window after the startup probe.
+	switch BaseModelFor(m.Slug) {
+	case modelGPT6Astra, modelGPT62Astra, modelGPT63Astra:
+		return ContextWindowFor(m.Slug)
+	}
 	return DefaultContextWindow
 }

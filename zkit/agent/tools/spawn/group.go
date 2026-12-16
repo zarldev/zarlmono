@@ -632,26 +632,40 @@ func validatePreparation(ctx context.Context, call tools.ToolCall, t *Tool) (Arg
 func prepare(ctx context.Context, call tools.ToolCall, t *Tool, args Args) (invocation, *tools.ToolResult) {
 	depth := taskscope.DepthFrom(ctx)
 	explicitMode := argsModeExplicit(call.Arguments)
+	args.Agent = strings.TrimSpace(args.Agent)
 	t.applyDefaultAgent(&args)
+	profile, err := t.profile(ctx, args.Agent)
+	if err != nil {
+		return invocation{}, tools.Failure(call.ID, err)
+	}
 	plannerNote := ""
-	if t.fallback == FallbackPlanner {
+	if t.fallback == FallbackPlanner && profile.Runner == nil {
+		original := args.Agent
 		plannerNote = t.applyPlanner(ctx, &args)
+		if args.Agent != original {
+			profile, err = t.profile(ctx, args.Agent)
+			if err != nil {
+				return invocation{}, tools.Failure(call.ID, err)
+			}
+		}
 	}
 	if err := t.strictRoutingError(args); err != nil {
 		return invocation{}, tools.Failure(call.ID, err)
 	}
-	profileMode := SpawnMode("")
-	if candidate, ok := findAgentCandidate(t.plannerAgents, args.Agent); ok {
-		profileMode = candidate.Mode
+	target, agentLoaded, fallbackNotice := profile.Runner, profile.Runner != nil, ""
+	if !agentLoaded {
+		target, agentLoaded, fallbackNotice = t.resolveTarget(args)
+		if candidate, ok := findAgentCandidate(t.plannerAgents, args.Agent); ok {
+			profile.Mode = candidate.Mode
+		}
 	}
-	target, agentLoaded, fallbackNotice := t.resolveTarget(args)
-	if t.fallback == FallbackError && !agentLoaded && strings.TrimSpace(args.Agent) != "" {
-		return invocation{}, tools.Failure(call.ID, tools.Validation("agent_spawn", fmt.Sprintf("agent %q could not be loaded and fallback=error", strings.TrimSpace(args.Agent))))
+	if t.fallback == FallbackError && !agentLoaded && args.Agent != "" {
+		return invocation{}, tools.Failure(call.ID, tools.Validation("agent_spawn", fmt.Sprintf("agent %q could not be loaded and fallback=error", args.Agent)))
 	}
 	if target == nil {
 		return invocation{}, tools.Failure(call.ID, tools.Fatal("agent_spawn", errors.New("parent runner is nil")))
 	}
-	mode := t.effectiveMode(ctx, args, profileMode, explicitMode)
+	mode := t.effectiveMode(ctx, args, profile.Mode, explicitMode)
 	runCtx := ctx
 	if mode != "" {
 		if wm, err := taskscope.ParseWorkMode(string(mode)); err == nil {

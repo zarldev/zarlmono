@@ -194,16 +194,12 @@ func renderSkillsLabeled(skills []catalog.Skill) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-type listAgentsTool struct{ catalog *RuntimeCatalog }
+type listAgentsTool struct {
+	catalog *RuntimeCatalog
+	limits  profileLimits
+}
 
 func NewListAgentsTool(c *RuntimeCatalog) *listAgentsTool { return &listAgentsTool{catalog: c} }
-
-func (t *listAgentsTool) refresh(ctx context.Context) error {
-	if t != nil && t.catalog != nil {
-		t.catalog.ReloadCurrentContext(ctx)
-	}
-	return context.Cause(ctx)
-}
 
 func (t *listAgentsTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
@@ -216,10 +212,11 @@ func (t *listAgentsTool) Definition() tools.ToolSpec {
 }
 
 func (t *listAgentsTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	if err := t.refresh(ctx); err != nil {
+	view, _, err := t.catalog.refreshProfiles(ctx, t.limits, "")
+	if err != nil {
 		return nil, err
 	}
-	return &tools.ToolResult{ToolCallID: call.ID, Success: true, Data: renderAgentsLabeled(t.catalog.Agents()), ExecutedAt: time.Now()}, nil
+	return &tools.ToolResult{ToolCallID: call.ID, Success: true, Data: renderAgentsLabeled(view.agents), ExecutedAt: time.Now()}, nil
 }
 
 func renderAgentsLabeled(agents []catalog.Agent) string {

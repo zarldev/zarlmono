@@ -165,32 +165,11 @@ type beforeTurnFailedMsg struct {
 // saveBeforeTurn publishes the guarded recovery row, immutable history and BEFORE
 // checkpoint in one transaction. Retained batches are acknowledged only afterward.
 func saveBeforeTurn(ctx context.Context, store *db.Store, snapshot *sessionSnapshot, input rewind.CaptureInput, expectedActive string, expectedSource db.SessionContentVersion) (db.SessionContentVersion, error) {
-	if !snapshot.exact {
-		version, err := store.CommitCompletedTurnVersioned(ctx, snapshot.record, snapshot.transcript, expectedSource, snapshot.historyBatches...)
-		if err == nil {
-			snapshot.acknowledgeHistory()
-		}
-		return version, err
+	version, err := snapshot.turnWrite().Before(ctx, store, input, expectedActive, expectedSource)
+	if err == nil {
+		snapshot.acknowledgeHistory()
 	}
-	if initial := input.Boundary.InitialContinuation; initial != (rewind.InitialContinuation{}) {
-		branch, err := store.GetSessionBranch(ctx, input.SessionID)
-		if err != nil {
-			return db.SessionContentVersion{}, err
-		}
-		if !initial.Matches(branch) {
-			return db.SessionContentVersion{}, rewind.ErrInvalid
-		}
-	}
-	checkpoint, err := rewind.PrepareHistory(input)
-	if err != nil {
-		return db.SessionContentVersion{}, err
-	}
-	version, err := store.CommitBeforeTurnVersioned(ctx, snapshot.record, snapshot.transcript, checkpoint, expectedActive, expectedSource, snapshot.historyBatches...)
-	if err != nil {
-		return db.SessionContentVersion{}, err
-	}
-	snapshot.acknowledgeHistory()
-	return version, nil
+	return version, err
 }
 
 func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot *sessionSnapshot) (tea.Msg, error) {

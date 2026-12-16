@@ -153,8 +153,10 @@ func (s *Settings) ValidateCodexModel(ctx context.Context, spec ProviderSpec) (P
 	if err != nil {
 		return spec, false, err
 	}
+	// The account catalogue lists wire IDs, not local reasoning presets.
+	base := openaicodex.BaseModelFor(spec.Model)
 	for _, model := range models {
-		if strings.EqualFold(model.ID, spec.Model) {
+		if strings.EqualFold(model.ID, base) || strings.EqualFold(model.ID, spec.Model) {
 			return spec, false, nil
 		}
 	}
@@ -186,19 +188,25 @@ func (s *Settings) CompactEngine(ctx context.Context) string {
 // falls back to the active provider so a misconfigured override never breaks
 // compaction.
 func (s *Settings) CompactorProvider(ctx context.Context, active llm.Provider, activeModel string) (llm.Provider, string) {
+	target, label := s.resolveCompactor(ctx, auxiliaryTarget{provider: active, model: activeModel})
+	return target.provider, label
+}
+
+// A model-only label cannot reconfigure a provider bound to another model.
+// Keep that label for display only, never as evidence of a different route.
+func (s *Settings) resolveCompactor(ctx context.Context, active auxiliaryTarget) (auxiliaryTarget, string) {
 	target := s.ModelTarget(ctx, prefs.KeyCompactProvider)
-	cp, cm := target.Name, target.Model
-	if cm == "" {
-		cm = activeModel
+	if target.Model == "" {
+		target.Model = active.model
 	}
-	if cp == "" {
-		return active, cm // reuse the active backend, optional model override
+	if target.Name == "" {
+		return active, target.Model
 	}
-	prov, err := BuildProvider(ctx, s.Registry, s.Svc, ProviderSpec{Name: cp, Model: cm})
+	prov, err := BuildProvider(ctx, s.Registry, s.Svc, target)
 	if err != nil || prov == nil {
-		return active, activeModel
+		return active, active.model
 	}
-	return prov, cm
+	return helperTarget(prov, target.Name, target.Model), target.Model
 }
 
 // DecomposeJudgeProvider resolves the LLM target for the decompose
@@ -208,13 +216,17 @@ func (s *Settings) CompactorProvider(ctx context.Context, active llm.Provider, a
 // A build failure falls back to the active provider so a
 // misconfigured override never silently disables a judge the user enabled.
 func (s *Settings) DecomposeJudgeProvider(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) llm.Provider {
+	return s.decomposeJudgeTarget(ctx, active, activeSpec).provider
+}
+
+func (s *Settings) decomposeJudgeTarget(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) auxiliaryTarget {
 	if s.setting(ctx, prefs.KeyDecomposeJudge, prefs.DefaultDecomposeJudge) != "on" {
-		return nil
+		return auxiliaryTarget{}
 	}
 	target := s.ModelTarget(ctx, prefs.KeyJudgeProvider)
 	jp, jm := target.Name, target.Model
 	if jp == "" && jm == "" {
-		return active
+		return helperTarget(active, activeSpec.Name, activeSpec.Model)
 	}
 	spec := activeSpec // model-only override keeps the active backend's URL/key
 	if jp != "" {
@@ -228,9 +240,9 @@ func (s *Settings) DecomposeJudgeProvider(ctx context.Context, active llm.Provid
 	if err != nil || prov == nil {
 		slog.WarnContext(ctx, "decompose judge override unbuildable; reusing active provider",
 			"judge_provider", jp, "judge_model", jm, "err", err)
-		return active
+		return helperTarget(active, activeSpec.Name, activeSpec.Model)
 	}
-	return prov
+	return helperTarget(prov, spec.Name, spec.Model)
 }
 
 // VerifyLoop resolves the headless verified re-drive configuration: the

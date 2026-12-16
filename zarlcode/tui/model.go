@@ -78,6 +78,7 @@ type UI struct {
 	live                *engine.LiveRunner
 	liveSink            *teasink.Sink
 	liveOperation       *liveTurnOperation
+	manualCompaction    *manualCompaction
 	foreground          *foregroundSwarm
 	liveGeneration      uint64
 	unsavedTurnError    error // persistence failure does not retain turn admission
@@ -450,7 +451,28 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return model, cmd
 }
 
+// Runtime setters cannot publish while discovery holds a reservation.
+// Keep edits and foreground submit available, but don't open settings,
+// model pickers or their palette shortcuts until the worker drains.
+func (m *UI) reloadBlocksShortcut(msg tea.Msg) bool {
+	key, ok := msg.(tea.KeyPressMsg)
+	if !ok || m.inspectionOperation == nil || !m.inspectionOperation.reload {
+		return false
+	}
+	switch key.String() {
+	case "ctrl+s", "ctrl+e", "ctrl+t", "ctrl+k", "shift+tab":
+		return true
+	}
+	return false
+}
+
 func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.reloadBlocksShortcut(msg) {
+		return m, m.reloadBusy()
+	}
+	if result, ok := msg.(discoveryReloadedMsg); ok {
+		return m, m.receiveReload(result)
+	}
 	if result, ok := msg.(inspectionLoadedMsg); ok {
 		cmd := m.receiveInspection(result)
 		return m, cmd
@@ -512,9 +534,11 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askpassPromptMsg:
 		m.overlay.push(newAskpassDialog(msg.Prompt, msg.Reply))
 		return m, nil
+	case manualReturned:
+		return m, m.finishManual(msg.op)
 	case compactNowFinishedMsg:
 		m.applyCompactNowFinished(msg)
-		return m, tea.Batch(m.toastExpiryCmd(), m.saveSessionCmd())
+		return m, m.toastExpiryCmd()
 	case compactNowFailedMsg:
 		m.session.SetErrorToast("compact: " + msg.Error)
 		return m, m.toastExpiryCmd()

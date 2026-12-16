@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/zarldev/zarlmono/zarlcode/home"
-	"github.com/zarldev/zarlmono/zarlcode/instructions"
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
@@ -119,16 +118,6 @@ type LiveRunner struct {
 	// routing, and the per-turn hook guardrail.
 	catalog *RuntimeCatalog
 
-	// instructions is the live AGENTS.md / CLAUDE.md snapshot included in system
-	// prompts. It is reloaded at top-level turn start so edits take effect without
-	// restarting zarlcode.
-	instructionDocs []instructions.Document
-	instructionErrs []error
-	// nestedInstructionIndex is the lazy-loaded index of nested AGENTS.md /
-	// CLAUDE.md files below the workspace root, enumerable via list_instructions
-	// and loadable via instruction_load. Set by reloadInstructions and
-	// snapshotted per turn alongside instructionDocs.
-	nestedInstructionIndex []instructions.NestedDoc
 	// operational records bounded session-wide file touches and tool counts for
 	// executive/handover compaction state. It stays engine-owned so headless and
 	// TUI runs produce the same briefing without Bubble Tea state.
@@ -251,7 +240,7 @@ func NewLiveRunner(prov llm.Provider, ws code.Workspace, model string, opts ...o
 		},
 		promptProfile:  PromptProfiles.LEAN,
 		planStore:      newLivePlanStore(),
-		catalog:        newRuntimeCatalog(ws.Root()),
+		catalog:        &RuntimeCatalog{},
 		truncator:      &runner.SpillingTruncator{Prefix: "zarlcode-"},
 		operational:    newOperationalState(),
 		fetchTool:      fetch.New(),
@@ -264,7 +253,7 @@ func NewLiveRunner(prov llm.Provider, ws code.Workspace, model string, opts ...o
 		opt(l)
 	}
 	l.planStore.sink = l.sink
-	_ = l.reloadInstructions(context.Background())
+	_, _ = l.catalog.refreshDiscovery(context.Background(), ws.Root())
 	return l
 }
 

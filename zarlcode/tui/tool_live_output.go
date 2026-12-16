@@ -3,29 +3,11 @@ package tui
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
-	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
-// presentLiveToolOutput is the last display/storage boundary. Producers publish
-// safe previews, but stored or third-party values must not regain terminal power.
-func presentLiveToolOutput(text string) string {
-	if text == "" {
-		return ""
-	}
-	text = escapeToolInputControls(redactToolInputText(tools.RedactSecrets(text)))
-	if len(text) <= tools.MaxToolOutputPreviewBytes {
-		return text
-	}
-	const notice = "\n[live preview truncated for display]\n"
-	end := tools.MaxToolOutputPreviewBytes - len(notice)
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[:end] + notice
-}
+func presentLiveToolOutput(text string) string { return transcript.ToolOutputPreview(text) }
 
 func (tl *timeline) updateToolOutput(executionID, toolID, text string) {
 	if executionID == "" {

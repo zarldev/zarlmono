@@ -23,11 +23,7 @@ func executeVersionedSessionPersist(ctx context.Context, store *db.Store, op *se
 		version, err = store.UpdateActiveTranscriptVersioned(ctx, op.transcript.update, expected)
 	case sessionPersistFull:
 		snapshot := op.snapshot
-		if snapshot.exact {
-			version, err = store.CommitCheckpointTurnVersioned(ctx, snapshot.record, snapshot.transcript, expected, snapshot.historyBatches...)
-		} else {
-			version, err = store.CommitCompletedTurnVersioned(ctx, snapshot.record, snapshot.transcript, expected, snapshot.historyBatches...)
-		}
+		version, err = snapshot.turnWrite().Complete(ctx, store, expected)
 		if err == nil {
 			snapshot.acknowledgeHistory()
 		}

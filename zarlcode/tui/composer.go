@@ -160,10 +160,12 @@ func (m *UI) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	if m.liveOperation != nil && m.liveOperation.turnID == "" && msg.String() != "ctrl+c" {
-		// A BEFORE boundary is frozen until its start event or failure is applied.
-		// Do not let settings/session shortcuts mutate UI state behind the snapshot.
-		m.session.SetToast("saving the BEFORE checkpoint; input is retained")
-		return m.toastExpiryCmd()
+		// The submitted turn is frozen, not the next draft. Keep Enter and
+		// session shortcuts behind the barrier without posting a save notice.
+		if !m.overlay.active() && !m.timeline.browsing && !m.session.CockpitExpanded && m.intro == nil && m.startupFailure == nil {
+			m.editDraft(msg)
+		}
+		return nil
 	}
 	if msg.String() == "ctrl+c" {
 		confirming := false
@@ -452,11 +454,6 @@ func (m *UI) handleSelectionKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *UI) handleComposerKey(msg tea.KeyPressMsg) tea.Cmd {
-	if isMultilineInsertKey(msg) {
-		m.composer.insert("\n")
-		m.resetInputHistoryBrowse()
-		return nil
-	}
 	if cmd, ok := m.handleCommonShortcut(msg); ok {
 		return cmd
 	}
@@ -493,7 +490,8 @@ func (m *UI) handleComposerKey(msg tea.KeyPressMsg) tea.Cmd {
 		if m.liveOperation != nil && !m.session.Run.Running {
 			return m.blockUnsettledSubmit()
 		}
-		if m.hasIdleQueuedTurn() {
+		// An explicit local reload must never dispatch a queued provider turn.
+		if m.hasIdleQueuedTurn() && !isReloadCommand(m.composer.text()) {
 			return m.launchQueuedTurn()
 		}
 		if text := strings.TrimSpace(m.composer.text()); text != "" {
@@ -506,7 +504,25 @@ func (m *UI) handleComposerKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return cmd
 		}
-	case "backspace":
+	default:
+		if msg.Text == "@" && m.session.WorkspaceDir != "" {
+			m.overlay.push(newFileMentionPicker(m.session.WorkspaceDir))
+			return nil
+		}
+		m.editDraft(msg)
+	}
+	return nil
+}
+
+// editDraft only edits the composer; it cannot submit or open a dialog.
+func (m *UI) editDraft(msg tea.KeyPressMsg) {
+	if isMultilineInsertKey(msg) {
+		m.composer.insert("\n")
+		m.resetInputHistoryBrowse()
+		return
+	}
+	switch msg.String() {
+	case "backspace", "shift+backspace":
 		m.composer.backspace()
 		m.resetInputHistoryBrowse()
 	case "delete", "shift+delete":
@@ -518,15 +534,10 @@ func (m *UI) handleComposerKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.composer.right()
 	default:
 		if msg.Text != "" {
-			if msg.Text == "@" && m.session.WorkspaceDir != "" {
-				m.overlay.push(newFileMentionPicker(m.session.WorkspaceDir))
-				return nil
-			}
 			m.composer.insert(msg.Text)
 			m.resetInputHistoryBrowse()
 		}
 	}
-	return nil
 }
 
 func (m *UI) rememberInput(text string) {
@@ -643,6 +654,10 @@ func (m *UI) submit(text string) tea.Cmd {
 }
 
 func (m *UI) acceptSubmit(text string) (tea.Cmd, bool) {
+	if m.manualCompaction != nil {
+		m.session.SetErrorToast("manual compaction not settled; input retained")
+		return nil, false
+	}
 	if m.sessionRetry != nil {
 		m.session.SetErrorToast("waiting for Retry save acknowledgement; input retained")
 		return nil, false

@@ -1,12 +1,9 @@
 package tui
 
 import (
-	"encoding/json"
-	"fmt"
-
-	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zarlcode/tui/teasink"
-	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
+	"github.com/zarldev/zarlmono/zkit/agent/runner"
+	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 )
 
 func (m *UI) applyInputEvent(event any) {
@@ -26,12 +23,14 @@ func (m *UI) applyWaitingForInputs(event teasink.WaitingForInputsMsg) {
 	} else if subagent := m.timeline.subAgent(event.TaskID); subagent == nil || subagent.closed {
 		return
 	}
-	text := "Child-result wait ended."
-	if event.Waiting {
-		text = "Child-result wait started."
+	fact, change, err := m.timeline.thread.ApplyWaitingForInputs(runner.WaitingForInputs{
+		TaskID: taskscope.ID(event.TaskID), Depth: event.Depth, Waiting: event.Waiting,
+	})
+	if err != nil {
+		panic("apply controlled input wait: " + err.Error())
 	}
-	m.timeline.applyTranscript(transcript.InputWaitChanged{TurnID: event.TaskID, Text: text, Waiting: event.Waiting})
-	m.timeline.appendNoticeForTurn(event.TaskID, text)
+	m.timeline.observeTranscriptChange(change)
+	m.timeline.appendNoticeForTurn(fact.TurnID, fact.Text)
 }
 
 func (m *UI) applyInputsAdmitted(event teasink.InputsAdmittedMsg) {
@@ -44,30 +43,20 @@ func (m *UI) applyInputsAdmitted(event teasink.InputsAdmittedMsg) {
 			return
 		}
 	}
-	// Typed admission facts survive replay without recreating live group state.
-	for _, message := range event.Messages {
-		var completion spawn.CompletionObservation
-		if message.Observation.Version != 1 || json.Unmarshal([]byte(message.Content), &completion) != nil || completion.Kind != "agent_completion" {
-			continue
-		}
-		text := fmt.Sprintf("Child %s: %s result admitted — reported evidence from its original assignment.", completion.Child, completion.State)
-		for _, reference := range event.References {
-			if reference.ID == string(completion.Child) {
-				m.timeline.applyTranscript(transcript.InputAdmitted{TurnID: event.TaskID, Text: text, Admission: transcript.InputAdmission{Namespace: reference.Namespace, ID: reference.ID}})
-				m.timeline.appendAgentAdmission(reference.ID, text)
-			}
+	applied, err := m.timeline.thread.ApplyInputsAdmitted(runner.InputsAdmitted{
+		TaskID: taskscope.ID(event.TaskID), Depth: event.Depth, Messages: event.Messages, References: event.References,
+	})
+	for _, occurrence := range applied {
+		m.timeline.observeTranscriptChange(occurrence.Change)
+		fact := occurrence.Event
+		if !fact.Admission.Explicit || fact.Admission.Namespace == "spawn.completion" {
+			m.timeline.appendAgentAdmission(fact.Admission.ID, fact.Text)
+		} else {
+			m.timeline.appendNoticeForTurn(fact.TurnID, fact.Text)
 		}
 	}
-	if len(event.Messages) == 0 {
-		for _, reference := range event.References {
-			text := fmt.Sprintf("Result %s/%s admitted through explicit tool output.", reference.Namespace, reference.ID)
-			m.timeline.applyTranscript(transcript.InputAdmitted{TurnID: event.TaskID, Text: text, Admission: transcript.InputAdmission{Namespace: reference.Namespace, ID: reference.ID, Explicit: true}})
-			if reference.Namespace == "spawn.completion" {
-				m.timeline.appendAgentAdmission(reference.ID, text)
-			} else {
-				m.timeline.appendNoticeForTurn(event.TaskID, text)
-			}
-		}
+	if err != nil {
+		panic("apply controlled input admission: " + err.Error())
 	}
 }
 

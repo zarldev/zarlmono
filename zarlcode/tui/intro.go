@@ -151,9 +151,9 @@ func (p *introPane) handlePromptKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	case "esc":
 		p.err = ""
 		p.blockedID = ""
-	case "backspace":
+	case "backspace", "shift+backspace":
 		p.backspace()
-	case "delete":
+	case "delete", "shift+delete":
 		if p.pos < len(p.prompt) {
 			p.prompt = append(p.prompt[:p.pos], p.prompt[p.pos+1:]...)
 		}

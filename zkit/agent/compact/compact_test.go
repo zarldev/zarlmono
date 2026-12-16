@@ -204,6 +204,8 @@ type fakeProvider struct {
 	out          string
 }
 
+func (fakeProvider) Name() string { return "summary-fixture" }
+
 func (f fakeProvider) Complete(_ context.Context, _ llm.CompletionRequest) llm.CompletionStream {
 	return func(yield func(llm.CompletionChunk, error) bool) {
 		yield(llm.CompletionChunk{Content: f.out}, nil)
@@ -299,6 +301,8 @@ func TestSummary_ReplacesOlderWithSummary(t *testing.T) {
 type errorProvider struct {
 	llm.Provider
 }
+
+func (errorProvider) Name() string { return "stream-error-fixture" }
 
 func (errorProvider) Complete(_ context.Context, _ llm.CompletionRequest) llm.CompletionStream {
 	return func(yield func(llm.CompletionChunk, error) bool) {

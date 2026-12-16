@@ -1,12 +1,12 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zarlcode/tui/teasink"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
@@ -17,19 +17,16 @@ type turnSetupFailedMsg struct {
 	Error  string
 }
 
-// terminalNotice returns a transcript notice for a non-normal terminal
-// reason, or "" for a clean completion. A turn that hit the iteration
-// cap or was cancelled previously rendered identically to a finished
-// answer (the event carried no reason); this makes the truncated /
-// aborted state visible in the transcript.
-func terminalNotice(reason runner.TerminalReason, iterations int) string {
-	switch reason {
-	case runner.TerminalMaxIterations:
-		return palette.Warning.On(fmt.Sprintf("⚠ reached the iteration limit (%d) — the turn was cut off before the model finished", iterations))
-	case runner.TerminalCancelled:
-		return palette.Muted.On("■ turn cancelled")
-	default:
-		return ""
+func (tl *timeline) addTerminalNotice(taskID string, e teasink.ConversationEndedMsg) {
+	text := transcript.TerminalNotice(e.Reason, e.Iterations)
+	if text == "" {
+		return
+	}
+	tl.applyTranscript(transcript.NoticeAdded{TurnID: taskID, Text: text})
+	if e.Reason == runner.TerminalCancelled {
+		tl.appendNoticeForTurn(taskID, palette.Muted.On(text))
+	} else {
+		tl.appendNoticeForTurn(taskID, palette.Warning.On(text))
 	}
 }
 
@@ -105,12 +102,8 @@ func (m *UI) handleRunnerLifecycleMsg(msg tea.Msg) (bool, tea.Cmd) {
 		hint, input := presentToolCall(e.ToolName, e.Parameters, e.RawArguments)
 		m.timeline.startToolWithInput(e.TaskID, e.Depth, e.ExecutionID, e.ToolID, e.ToolName, hint, e.ParentExecutionID, e.ParentToolID, e.Sequence, input)
 		if e.ToolName == "agent_spawn" {
-			agent, _ := e.Parameters["agent"].(string)
-			if agent == "" {
-				agent = "agent"
-			}
-			prompt, _ := e.Parameters["prompt"].(string)
-			m.timeline.reserveSubAgent(e.ExecutionID, e.ToolID, e.Depth, agent, prompt)
+			child := transcript.SpawnReservation(e.ExecutionID, e.ToolID, e.Parameters)
+			m.timeline.reserveSubAgent(e.ExecutionID, e.ToolID, e.Depth, child.AgentName, child.Prompt)
 		}
 		m.notePRRelevantTool(e.ToolName, e.Parameters)
 	case teasink.WorkspaceWaitStartedMsg:
@@ -214,12 +207,11 @@ func (m *UI) handleRunnerLifecycleMsg(msg tea.Msg) (bool, tea.Cmd) {
 						detail = formatRateLimit(e.RateLimit)
 					}
 					m.timeline.addNoticeForTurn(e.TaskID, "✗ "+detail)
-				} else if notice := terminalNotice(e.Reason, e.Iterations); notice != "" {
-					m.timeline.addNoticeForTurn(e.TaskID, notice)
+				} else {
+					m.timeline.addTerminalNotice(e.TaskID, e)
 				}
 			}
-			terminalFailed := failed || e.Reason == runner.TerminalMaxIterations
-			m.timeline.finishSubAgent(e.TaskID, terminalFailed, e.Reason == runner.TerminalCancelled)
+			m.timeline.finishSubAgent(e.TaskID, e.Reason)
 		} else {
 			m.timeline.endTurn(e.TaskID)
 			if failed {
@@ -228,9 +220,7 @@ func (m *UI) handleRunnerLifecycleMsg(msg tea.Msg) (bool, tea.Cmd) {
 					cmd = m.toastExpiryCmd()
 				}
 			} else {
-				if notice := terminalNotice(e.Reason, e.Iterations); notice != "" {
-					m.timeline.addNotice(notice)
-				}
+				m.timeline.addTerminalNotice("", e)
 				m.timeline.closeGroups()
 				// Queue promotion waits for committed context, in-band event
 				// application and the full session save in live_settlement.go.
