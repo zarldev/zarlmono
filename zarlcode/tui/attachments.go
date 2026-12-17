@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/llm/media"
 )
@@ -52,10 +54,10 @@ func (m *UI) attachFilePath(path string) error {
 	return nil
 }
 
-func (m *UI) attachImagePath(path string) error {
+func (m *UI) attachImagePath(path string) (tea.Cmd, error) {
 	part, err := media.ImagePartFromFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m.pendingAttachments = append(m.pendingAttachments, pendingAttachment{
 		Part: part,
@@ -63,7 +65,9 @@ func (m *UI) attachImagePath(path string) error {
 			Name: transcriptAttachmentName(filepath.Base(path)), MIMEType: imageMIMEType(part), Size: fileSize(path),
 		},
 	})
-	return nil
+	// Unlike a text file mention, an image does not edit the composer text.
+	// Advance the draft generation even if shutdown preempts the debounce.
+	return m.scheduleDraftSave(), nil
 }
 
 func (m *UI) attachmentParts() []llm.ContentPart {

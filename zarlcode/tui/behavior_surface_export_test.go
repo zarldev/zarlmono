@@ -66,7 +66,10 @@ func (m *UI) Submit(text string) tea.Cmd { return m.submit(text) }
 func (m *UI) AttachFile(path string) error { return m.attachFilePath(path) }
 
 // AttachImage attaches an image through the production path.
-func (m *UI) AttachImage(path string) error { return m.attachImagePath(path) }
+func (m *UI) AttachImage(path string) error {
+	_, err := m.attachImagePath(path)
+	return err
+}
 
 // StartSubmittedTurn applies the top-level start event that durably records input.
 func (m *UI) StartSubmittedTurn(taskID, prompt string) {

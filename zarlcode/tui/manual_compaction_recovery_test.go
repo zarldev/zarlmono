@@ -3,6 +3,8 @@ package tui_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -68,12 +70,19 @@ func TestManualCompactionTUIRetryPreservesLaterDraft(t *testing.T) {
 }
 
 func TestManualCompactionTUIShutdownRetryCanResumeAfterStorageRecovery(t *testing.T) {
-	for _, mode := range []string{"transcript", "legacy context only"} {
-		t.Run(mode, func(t *testing.T) { checkManualShutdownRetry(t, mode == "legacy context only") })
+	for _, tc := range []struct {
+		name              string
+		legacy, imageOnly bool
+	}{
+		{name: "transcript"},
+		{name: "legacy context only", legacy: true},
+		{name: "image only", imageOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkManualShutdownRetry(t, tc.legacy, tc.imageOnly) })
 	}
 }
 
-func checkManualShutdownRetry(t *testing.T, legacy bool) {
+func checkManualShutdownRetry(t *testing.T, legacy, imageOnly bool) {
 	t.Helper()
 	calls := 0
 	f := manualTUIFixture(t, func(context.Context) { calls++ })
@@ -102,8 +111,18 @@ func checkManualShutdownRetry(t *testing.T, legacy bool) {
 	_, save := f.ui.Update(result)
 	driveBeforeCommand(f, save)
 	initial := calls
-	_, debounce := f.ui.Update(tea.PasteMsg{Content: "deferred draft at shutdown"})
-	driveBeforeCommand(f, debounce)
+	if imageOnly {
+		path := filepath.Join(f.ws.Root(), "pixel.png")
+		if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ui.AttachImage(path); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		_, debounce := f.ui.Update(tea.PasteMsg{Content: "deferred draft at shutdown"})
+		driveBeforeCommand(f, debounce)
+	}
 	cancelApp()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -120,6 +139,13 @@ func checkManualShutdownRetry(t *testing.T, legacy bool) {
 	saved, err := f.store.GetSession(t.Context(), f.ui.SessionIdentity())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if imageOnly {
+		parts, err := draft.DecodeAttachments(saved.PendingJSON)
+		if err != nil || len(parts) != 1 {
+			t.Fatalf("shutdown saved %d attachments, want one: %v", len(parts), err)
+		}
+		return
 	}
 	text, err := draft.Decode(saved.PendingJSON)
 	want := "deferred draft at shutdown"
