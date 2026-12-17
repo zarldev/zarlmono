@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding"
+	"encoding/json"
 	"maps"
 	"reflect"
 	"strings"
@@ -52,6 +53,10 @@ func schemaFromType(t reflect.Type) llm.Schema {
 	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	// json.Number has a string underlying type but represents a JSON number.
+	if t == reflect.TypeFor[json.Number]() {
+		return llm.Schema{Type: schemaTypeNumber}
 	}
 	if t.Implements(textMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType) {
 		return llm.Schema{Type: schemaTypeString}

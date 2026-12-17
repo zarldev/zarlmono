@@ -2,6 +2,7 @@ package guardrails_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
@@ -60,6 +61,53 @@ func TestValidateJSONSchema_IntegerFromFloat(t *testing.T) {
 	// A fractional float64 should fail.
 	if err := validateJSONSchema(t, llm.SchemaFromMap(schema), 42.5); err == nil {
 		t.Errorf("42.5 against integer schema: want error")
+	}
+}
+
+func TestSchemaGuardrailGeneratedNumberFields(t *testing.T) {
+	t.Parallel()
+	type args struct {
+		ID     int64         `json:"id"`
+		Values []json.Number `json:"values"`
+	}
+	params := map[string]any{
+		"id":     json.Number("9.007199254740993e15"),
+		"values": []any{json.Number("0.1234567890123456789")},
+	}
+	if err := validateJSONSchema(t, tools.SchemaFor[args](), params); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tools.DecodeArgs[args](params)
+	if err != nil || got.ID != 9007199254740993 || len(got.Values) != 1 || got.Values[0] != "0.1234567890123456789" {
+		t.Fatalf("decoded %+v, err=%v", got, err)
+	}
+}
+
+func TestSchemaGuardrailExactNumbers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, typ, raw string
+		enum           []any
+		valid          bool
+	}{
+		{"whole decimal", "integer", "42.0", []any{float64(42)}, true},
+		{"exponent", "integer", "4.2e1", []any{42}, true},
+		{"tiny fraction", "integer", "1e-999999999999999999999", nil, false},
+		{"fraction", "number", "42.000000000000000001", nil, true},
+		{"not rounded", "integer", "42.000000000000000001", nil, false},
+		{"exact enum", "number", "9007199254740993.0", []any{int64(9007199254740993)}, true},
+		{"adjacent enum", "number", "9007199254740993", []any{float64(9007199254740992)}, false},
+		{"string enum", "number", "42", []any{"42"}, false},
+		{"invalid syntax", "number", "01", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			schema := llm.Schema{Type: "array", Items: &llm.Schema{Type: tc.typ, Enum: tc.enum}}
+			err := validateJSONSchema(t, schema, []any{json.Number(tc.raw)})
+			if (err == nil) != tc.valid {
+				t.Fatalf("%s: valid=%t, got %v", tc.raw, tc.valid, err)
+			}
+		})
 	}
 }
 

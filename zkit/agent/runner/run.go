@@ -237,7 +237,7 @@ iterations:
 		for id, call := range toolCalls {
 			rawToolCalls[id] = call.Clone()
 		}
-		canonicalizeToolArgs(toolCalls)
+		repairHistoryToolArgs(toolCalls)
 		t.finalContent = clean
 
 		// Append the assistant message (text + tool calls) to history.
@@ -387,29 +387,19 @@ const upstreamToolCallJSONRecoveryMessage = "Your previous response was rejected
 	"Re-emit the same tool call with valid JSON: escape newlines as \\n, escape quotes as \\\", " +
 	"and keep multi-line code strings on a single JSON line. Try again now."
 
-// canonicalizeToolArgs rewrites each tool call's argument JSON in place to a
-// canonical form. The model sometimes emits malformed JSON (unescaped
-// newlines in long paths, missing closers when the response gets cut off);
-// repair.Unmarshal would recover it later in dispatch, but if the raw text
-// stays in tc.Function.Arguments the malformed string lands in conversation
-// history and chokes the next request server-side (llama-server's
-// chat.cpp:func_args_not_string used to throw 500 on it). Args that can't be
-// salvaged are left as-is so dispatch surfaces a Validation result and the
-// model gets a targeted re-emit message.
-func canonicalizeToolArgs(toolCalls map[string]*llm.ToolCall) {
+// repairHistoryToolArgs keeps malformed JSON out of the next request when
+// repair succeeds. Leave valid arguments intact: decoding into any and then
+// re-encoding can round numbers and invalidate signed provider continuations.
+func repairHistoryToolArgs(toolCalls map[string]*llm.ToolCall) {
 	for _, tc := range toolCalls {
-		if tc.Function.Arguments == "" {
+		raw := []byte(tc.Function.Arguments)
+		if len(raw) == 0 || json.Valid(raw) {
 			continue
 		}
-		var v any
-		if err := repair.Unmarshal([]byte(tc.Function.Arguments), &v); err != nil {
-			continue
+		var repaired json.RawMessage
+		if err := repair.Unmarshal(raw, &repaired); err == nil {
+			tc.Function.Arguments = string(repaired)
 		}
-		canonical, err := json.Marshal(v)
-		if err != nil {
-			continue
-		}
-		tc.Function.Arguments = string(canonical)
 	}
 }
 

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verify long session histories in bounded pages while checking the chain across page boundaries.
 - Preserve usage and pricing observations for interrupted provider calls and distinguish cancellation from a completed stream.
 - Add context and standard API rates for Gemini 4 Carbon, Neon, Hydrogen and Claude Fable 5.2. Include cache reads and Fable writes with known lifetimes in registry estimates. Accept `xhigh` thinking on Neon.
+- Preserve large integers and exact decimals through structured tool dispatch and replay. Raw `ToolParameters` now carry `json.Number` rather than `float64`; use `Int`, `Float`, or typed `DecodeArgs` instead of direct float assertions.
 
 ### workspace and other modules
 
