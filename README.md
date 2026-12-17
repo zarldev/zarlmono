@@ -47,7 +47,7 @@ zarlcode
 
 ```bash
 zarlcode                               # interactive TUI
-zarlcode -continue                     # resume the last session
+zarlcode -continue                     # try the workspace's active session first
 zarlcode --headless --prompt-file t.md # one-shot for scripts/CI
 zarlcode keys list                     # show provider keys (masked)
 zarlcode doctor                        # check local readiness without changing state
@@ -79,7 +79,7 @@ Supported providers: **Anthropic**, **OpenAI**, **DeepSeek**, **Gemini**, **Vert
 | **Plan** | Read-only | Investigate the codebase, propose a strategy — no edits, no shell. |
 | **Build** | Full tool surface | Read, edit, patch, bash, web, MCP, plans, sub-agents — subject to guardrails. |
 
-The TUI streams everything live: model output, tool calls, command results, diffs, plan state, and the file-change log. Sessions persist locally — `zarlcode -continue` picks up right where you left off. Canonical transcripts remain separate from compactable provider context, so compaction does not remove earlier timeline or export content.
+The TUI streams model output, tool calls, command results, diffs, plan state, and the file-change log. Sessions persist locally. Use `zarlcode -continue` for the workspace's active session, or launch without flags to choose another. [Sessions and transcripts](https://zarldev.github.io/zarlmono/sessions-transcripts/) explains how to recover a draft and why compaction preserves the timeline and Markdown export.
 
 See the [interface tour](https://zarldev.github.io/zarlmono/zarlcode-interface/) →
 
@@ -200,7 +200,7 @@ go tool task zarlcode              # build+install to ~/.local/bin
 zarlcode
 
 go run ./zarlcode/cmd              # run from source
-go run ./zarlcode/cmd -continue    # resume last session
+go run ./zarlcode/cmd -continue    # resume the active workspace session
 ```
 
 ---

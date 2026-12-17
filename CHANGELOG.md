@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### zarlcode
+
+- Resume the workspace's active conversation first with `--continue`, even if another session is newer. Avoid scanning the full session list when the active conversation opens successfully.
+- Keep unsent text and image-only drafts through manual compaction and shutdown recovery. Retry a failed save without requesting another summary.
+- Improve startup and timeline responsiveness in long sessions. Wait for cancelled work to finish before closing resources it still uses.
+- Count nested tool calls in session totals and avoid counting provider usage twice when replaying saved results.
+- Set a trusted LiteLLM gateway per workspace with `Ctrl+S` → Providers → LiteLLM → `e`. Restart to apply the address. The LiteLLM key remains global.
+- Start new configurations with `openai-codex/gpt-6.3-astra` at high reasoning effort. Existing model selections are unchanged.
+- Submit one new turn to a settled exact checkpoint from Go with `engine.OpenContinuation`, without starting the TUI.
+
+### zkit
+
+- Accept a LiteLLM gateway root with a reverse-proxy prefix in `backends.BuildConfig.BaseURL`. Reject URLs containing credentials, a query, or a fragment.
+- Verify long session histories in bounded pages while checking the chain across page boundaries.
+- Preserve usage and pricing observations for interrupted provider calls and distinguish cancellation from a completed stream.
+
 ### workspace and other modules
 
 - Add opt-in SWE-bench static experiments and bounded one-round harness refinement, with isolated probes, private evidence receipts, score-blind projections and no automatic promotion of generated guidance.

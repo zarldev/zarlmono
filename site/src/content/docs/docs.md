@@ -5,6 +5,10 @@ description: Guides and reference for zarlcode, the zkit Go toolkit, and the app
 
 Use **zarlcode** to work on a codebase from your terminal, or use **zkit** to build an agent into your own Go application. These docs cover setup, daily workflows, customization, runtime behavior, and the boundaries of agent execution.
 
+These guides follow `main`. Run `zarlcode --version` and compare it with the
+[Changelog](https://github.com/zarldev/zarlmono/blob/main/CHANGELOG.md) to see
+which changes are still **Unreleased**. For published binaries, see
+[GitHub Releases](https://github.com/zarldev/zarlmono/releases).
 
 ## Choose a starting point
 

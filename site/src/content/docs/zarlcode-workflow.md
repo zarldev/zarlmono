@@ -61,8 +61,8 @@ all keybindings.
 
 Press `Ctrl+C` while idle to quit. zarlcode keeps the session's canonical transcript and
 pending composer draft locally. Launching again in the same workspace lets you choose the
-session from the intro screen; `zarlcode --continue` is the optional shortcut for
-resuming the latest one.
+session from the intro screen. For the workspace's active session, use
+`zarlcode --continue`. Check the restored draft before you send it.
 
 The persisted transcript is separate from compactable model context, so the visible
 record, plan updates, diffs, and tool history remain available even when older provider

@@ -137,8 +137,12 @@ model works, instead of disappearing into a log stream.
 Quality-of-life state is local too: composer drafts survive an early quit, saved sessions can be searched, pinned, renamed, or deleted from the intro screen, and `Ctrl+K` provides a searchable command palette. Active turns best-effort prevent system sleep, while configurable terminal bells can notify you when work completes.
 
 Sessions are local and resumable. Provider keys live in the local vault,
-workspace settings can override global defaults, and `zarlcode -continue` picks
-up the last session for the current repo.
+workspace settings can override global defaults, and `zarlcode -continue` tries
+this workspace's active session first. To pick a different conversation, launch
+without flags and search the session list with `/`. Resuming restores saved text
+and image drafts without sending them. If manual compaction finishes but cannot
+save, [retry the save](https://zarldev.github.io/zarlmono/troubleshooting/#a-compaction-save-fails)
+instead of asking the model to summarize again.
 
 The visible timeline is backed by a canonical, renderer-independent transcript in
 `~/.zarlcode/state.db`. Provider-facing model context is stored separately and may be
@@ -152,7 +156,7 @@ Model switching and headless runs are especially useful for open-LLM and eval-he
 
 ```bash
 zarlcode                               # launch interactive TUI
-zarlcode -continue                     # resume last session in this workspace
+zarlcode -continue                     # resume the active workspace session
 zarlcode --headless --prompt-file t.md # run one task without the TUI
 zarlcode keys list                     # view stored provider keys, masked
 zarlcode doctor                        # run offline, read-only readiness checks
@@ -372,6 +376,11 @@ zarlcode --headless --max-iter 20 --prompt-file task.md  # Override iteration ca
 ```
 
 Exit codes: 0 = completed, 1 = max iterations / cancelled, 2 = error, 4 = bad invocation. Summary goes to stderr; final answer to stdout. Headless runs are recorded in `state.db` alongside interactive sessions.
+
+For Go callers, [`engine.OpenContinuation`](engine/continuation.go) accepts a
+session ID and a matching target for one new turn from a settled exact checkpoint.
+This is separate from running a one-shot CLI task. See the
+[continuation lifecycle](https://zarldev.github.io/zarlmono/turn-lifecycle/#continue-a-saved-session-in-go).
 
 ## Prompt customization
 

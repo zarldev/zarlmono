@@ -28,6 +28,8 @@ Normal return/EOF is success. A terminal failure is exactly one zero-chunk error
 | `openaicodex` | OAuth | ChatGPT-subscription backend. Retries 429/5xx honouring Retry-After. |
 | `claudecode` | OAuth | Claude-subscription backend. |
 | `deepseek` | API key | OpenAI-compatible facade pointed at api.deepseek.com. |
+| `litellm` | API key | Gateway adapter with a wire protocol and cache policy per model alias. |
+
 Constructors accept explicit configuration:
 
 ```go
@@ -70,6 +72,17 @@ registry remains fallible, and `BuildWithConfig` rejects a missing required key 
 
 If you find yourself writing a name→constructor switch outside this
 package, the registry already does it.
+
+### LiteLLM routing
+
+For the built-in `litellm` backend, set `backends.BuildConfig.BaseURL` to the
+trusted gateway root, including any proxy prefix but not `/v1` or `/v1beta`.
+Set `Model` to the gateway alias. An explicit `Protocol` takes precedence over
+the saved protocol for that exact alias. With neither, the backend uses Chat
+Completions. An unset `CachePolicy` inherits the alias policy.
+
+For the application settings rather than the Go API, see
+[Connect a LiteLLM gateway](/zarlmono/zarlcode-providers/#connect-a-litellm-gateway).
 
 ## Chat-template adapters
 
