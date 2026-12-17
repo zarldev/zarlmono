@@ -76,7 +76,7 @@ func (s *RunState) foldCacheTarget(price usagePrice, u *llm.Usage, root, compact
 // boundaries needed to reconstruct those tiers exactly.
 func promptTierSensitive(model string) bool {
 	switch strings.ToLower(model) {
-	case "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
+	case "gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
 		return true
 	default:
 		return false

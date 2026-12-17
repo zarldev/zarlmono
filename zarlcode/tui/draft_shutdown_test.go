@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestFlushDraftOnlyFinalEdit(t *testing.T) {
-	for _, mode := range []string{"debounce", "queued", "conflict", "rejected", "delete-current", "delete-other"} {
+	for _, mode := range []string{"debounce", "canceled", "queued", "conflict", "rejected", "delete-current", "delete-other"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
@@ -76,6 +77,11 @@ func TestFlushDraftOnlyFinalEdit(t *testing.T) {
 				}
 				if mode == "delete-current" {
 					ui.QueueDeletePersist(id)
+				}
+				if mode == "canceled" || mode == "conflict" {
+					app, cancel := context.WithCancel(t.Context())
+					ui.SetApplicationContext(app)
+					cancel()
 				}
 				err = ui.FlushSessionPersistence(t.Context())
 				if mode == "conflict" {

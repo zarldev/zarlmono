@@ -47,7 +47,7 @@ func (l *LiveRunner) RunTurnWithAttachments(ctx context.Context, prompt string, 
 // drain; ConversationEnded alone is not this boundary.
 func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, onPrepared func(), recording turnOptionsFactory) error {
 	var finish func()
-	return l.context.transition(ctx, spec, func() (func(runner.TaskSpec) runner.TaskResult, error) {
+	return l.context.transition(ctx, spec, func(spec runner.TaskSpec) (func() runner.TaskResult, error) {
 		runCtx, end, err := l.beginTurn(ctx)
 		if err != nil {
 			return nil, err
@@ -57,14 +57,17 @@ func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, 
 		if err != nil {
 			return nil, err
 		}
+		// Binding can reject cancellation without emitting a terminal event.
+		// Keep the reservation and its queued input intact until it succeeds.
+		scope, err := turn.group.Bind(runCtx, spec.ID)
+		if err != nil {
+			turn.close(runCtx)
+			return nil, err
+		}
 		onPrepared()
-		return func(spec runner.TaskSpec) runner.TaskResult {
+		return func() runner.TaskResult {
 			defer turn.close(runCtx)
 			spec.Thinking = turn.thinking
-			scope, err := turn.group.Bind(runCtx, spec.ID)
-			if err != nil {
-				return runner.TaskResult{ID: spec.ID, Reason: runner.TerminalError, Err: err}
-			}
 			defer func() { _ = scope.Close(context.WithoutCancel(runCtx)) }()
 			return turn.runner.Run(runCtx, spec)
 		}, nil

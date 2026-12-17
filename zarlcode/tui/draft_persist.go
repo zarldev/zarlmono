@@ -234,26 +234,36 @@ func (m *UI) handleComposerInputMsg(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *UI) enqueueDraftPersist(generation uint64) tea.Cmd {
-	if m.actionableRewindPreview() {
-		return nil // cancel reschedules; apply saves the source draft transactionally
+	if !m.canPersistDraft() {
+		return nil
 	}
-	if m.unsavedTurnError != nil || (m.durableDispatch() && m.liveOperation != nil) {
-		return nil // settlement atomically replaces the protected recovery prompt with the current draft
-	}
-	text := m.composer.text()
-	pendingJSON, err := draft.EncodeWithAttachments(text, m.attachmentParts())
+	op, err := m.draftPersistOp(generation)
 	if err != nil {
 		m.session.SetErrorToast("draft save: " + err.Error())
 		return m.toastExpiryCmd()
+	}
+	return m.enqueueSessionPersist(op)
+}
+
+// Rewind and settlement own their recovery input until they finish. Clearing
+// an empty composer also requires an existing session identity.
+func (m *UI) canPersistDraft() bool {
+	return !m.actionableRewindPreview() && m.unsavedTurnError == nil &&
+		(m.liveOperation == nil || !m.durableDispatch()) &&
+		(m.session.ID != "" || m.composer.text() != "" || len(m.pendingAttachments) != 0)
+}
+
+func (m *UI) draftPersistOp(generation uint64) (sessionPersistOp, error) {
+	text := m.composer.text()
+	pendingJSON, err := draft.EncodeWithAttachments(text, m.attachmentParts())
+	if err != nil {
+		return sessionPersistOp{}, err
 	}
 	if text != "" || len(m.pendingAttachments) != 0 {
 		m.rejectedDraftJSON = nil
 	}
 	if text == "" && len(m.pendingAttachments) == 0 {
-		if m.session.ID == "" {
-			return nil
-		}
-		return m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistClearDraft, generation: generation, oldID: m.session.ID})
+		return sessionPersistOp{kind: sessionPersistClearDraft, generation: generation, oldID: m.session.ID}, nil
 	}
 	m.session.EnsureIdentity(uuid.NewString(), time.Now())
 	record := db.SessionRecord{
@@ -267,7 +277,7 @@ func (m *UI) enqueueDraftPersist(generation uint64) tea.Cmd {
 		PendingJSON: pendingJSON,
 		CreatedAt:   m.session.CreatedAt,
 	}
-	return m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistDraft, generation: generation, draft: record})
+	return sessionPersistOp{kind: sessionPersistDraft, generation: generation, draft: record}, nil
 }
 
 func (m *UI) clearDraftCmd() tea.Cmd {

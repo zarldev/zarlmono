@@ -10,16 +10,36 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
+	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
-// A setup rejection follows the same undispatched return as cancellation
-// between the BEFORE receipt and admission. No runner terminal event exists.
-func TestContinuationReleasesUndispatchedClaim(t *testing.T) {
-	t.Run("immediate", func(t *testing.T) { checkClaimRelease(t, false) })
-	t.Run("retry after close", func(t *testing.T) { checkClaimRelease(t, true) })
+// Turn construction inspects provider wrappers after BEFORE is durable but
+// before the parent scope binds. Cancel there without starting inference.
+type cancelDuringSetup struct {
+	*beforeProvider
+	cancel context.CancelFunc
 }
 
-func checkClaimRelease(t *testing.T, rejectRelease bool) {
+func (p cancelDuringSetup) Unwrap() llm.Provider {
+	p.cancel()
+	return p.beforeProvider
+}
+
+func TestContinuationReleasesUndispatchedClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		cancelSetup, rejectRelease bool
+	}{
+		{name: "immediate"},
+		{name: "retry after close", rejectRelease: true},
+		{name: "canceled before bind", cancelSetup: true},
+		{name: "retry canceled claim", cancelSetup: true, rejectRelease: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkClaimRelease(t, tc.cancelSetup, tc.rejectRelease) })
+	}
+}
+
+func checkClaimRelease(t *testing.T, cancelSetup, rejectRelease bool) {
 	t.Helper()
 	ctx := t.Context()
 	f := newBeforeFixture(t)
@@ -35,11 +55,15 @@ func checkClaimRelease(t *testing.T, rejectRelease bool) {
 	f.sink.Close()
 	id := f.ui.SessionIdentity()
 	s := engine.NewSettings(f.store, nil, nil, f.ws.Root())
-	if err := s.Svc.SetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyMCPToolExposure, "invalid"); err != nil {
-		t.Fatal(err)
-	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	provider := &beforeProvider{check: func(context.Context) { t.Fatal("provider dispatched") }}
 	target := engine.TargetUpdate{Provider: provider, Spec: engine.ProviderSpec{Name: "openai", Model: "saved-model"}}
+	if cancelSetup {
+		target.Provider = cancelDuringSetup{beforeProvider: provider, cancel: cancel}
+	} else if err := s.Svc.SetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyMCPToolExposure, "invalid"); err != nil {
+		t.Fatal(err)
+	}
 	c, err := engine.OpenContinuation(ctx, f.store, id, f.ws, target, engine.WithSettings(s))
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +78,10 @@ func checkClaimRelease(t *testing.T, rejectRelease bool) {
 			t.Fatal(err)
 		}
 	}
-	if err := c.Continue(ctx, "blocked"); err == nil {
+	if err := c.Continue(runCtx, "blocked"); err == nil {
 		t.Fatal("setup unexpectedly succeeded")
+	} else if cancelSetup && !errors.Is(err, context.Canceled) {
+		t.Errorf("continue = %v, want cancellation", err)
 	}
 	if rejectRelease {
 		if err := c.Close(ctx); err == nil {

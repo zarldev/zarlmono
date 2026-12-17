@@ -717,6 +717,12 @@ func saveSessionSnapshot(ctx context.Context, settings *engine.Settings, snapsho
 }
 
 func (m *UI) SaveSession(ctx context.Context) error {
+	return m.saveSession(ctx, false)
+}
+
+// A final save owns the drained FIFO. Persist even a draft without a transcript
+// against the last acknowledged version, never the canceled application context.
+func (m *UI) saveSession(ctx context.Context, final bool) error {
 	if m.sourceConflict {
 		return fmt.Errorf("%s: %w", sourceConflictNotice, db.ErrCheckpointConflict)
 	}
@@ -730,17 +736,24 @@ func (m *UI) SaveSession(ctx context.Context) error {
 		return errors.New("restart to recover committed continuation before saving")
 	}
 	snapshot, err := m.sessionSnapshot()
-	if errors.Is(err, errSessionSnapshotEmpty) {
-		return nil
-	}
-	if err != nil {
+	var op sessionPersistOp
+	switch {
+	case errors.Is(err, errSessionSnapshotEmpty):
+		if !final || m.settings == nil || m.settings.Store == nil || m.intro != nil || !m.canPersistDraft() ||
+			(m.composer.text() == "" && len(m.pendingAttachments) == 0 && len(m.rejectedDraftJSON) != 0) {
+			return nil
+		}
+		op, err = m.draftPersistOp(m.draftGeneration)
+		if err != nil {
+			return err
+		}
+	case err != nil:
 		return err
+	default:
+		op = sessionPersistOp{kind: sessionPersistFull, snapshot: snapshot, guarded: snapshot.exact}
 	}
-	if m.settings == nil || m.settings.Store == nil || snapshot == nil {
-		return nil
-	}
-	op := sessionPersistOp{kind: sessionPersistFull, snapshot: snapshot, guarded: snapshot.exact,
-		sourceObserved: sourceObservation{version: m.sourceBaseline}, sourceWritten: new(atomic.Pointer[sourceWrite])}
+	op.sourceObserved = sourceObservation{version: m.sourceBaseline}
+	op.sourceWritten = new(atomic.Pointer[sourceWrite])
 	if err := executeVersionedSessionPersist(ctx, m.settings.Store, &op); err != nil {
 		if errors.Is(err, db.ErrCheckpointConflict) {
 			m.sourceConflict = true
@@ -749,7 +762,9 @@ func (m *UI) SaveSession(ctx context.Context) error {
 	}
 	m.acknowledgeSource(&op)
 	m.acknowledgeDurableDraft(&op)
-	m.transcriptPersistedSessionID, m.transcriptPersisted = snapshot.record.ID, snapshot.transcript.Revision
+	if snapshot != nil {
+		m.transcriptPersistedSessionID, m.transcriptPersisted = snapshot.record.ID, snapshot.transcript.Revision
+	}
 	return nil
 }
 
@@ -796,29 +811,12 @@ func (m *UI) FlushSessionPersistence(ctx context.Context) (result error) {
 	return m.drainSessionPersistence(ctx)
 }
 
-// Capture an edit whose debounce never ran. The drain claims the command
-// through the same FIFO. Don't append a save after deletion or overwrite BEFORE.
-func (m *UI) captureFinalDraft(deletingSession, protectedInput bool) {
-	if !deletingSession && !protectedInput && !m.sourceConflict && m.rewindRecovery == "" &&
-		m.settings != nil && m.settings.Store != nil && m.intro == nil &&
-		(m.liveOperation == nil || (!m.exactResume && !m.durableDispatch())) &&
-		(m.composer.text() != "" || len(m.pendingAttachments) != 0 || len(m.rejectedDraftJSON) == 0) {
-		if _, err := m.sessionSnapshot(); errors.Is(err, errSessionSnapshotEmpty) {
-			_ = m.enqueueDraftPersist(m.draftGeneration)
-		}
-	}
-}
-
 func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	var firstErr error
 	// A recorded swarm activation must not block its worker past shutdown.
 	m.resolveSwarmSettle(m.liveOperation, errSwarmShutdown)
 	protectedInput := m.sessionPersistCurrent != nil && m.sessionPersistCurrent.before != nil
 	deletingSession := m.sessionDeletionPending()
-	for _, op := range m.sessionPersistQueue {
-		protectedInput = protectedInput || op.before != nil
-	}
-	m.captureFinalDraft(deletingSession, protectedInput)
 	// A timed-out flush retains queued reservation ownership for the lifecycle
 	// closer's subsequent join; dependencies must remain open until then.
 	for _, op := range m.sessionPersistQueue {
@@ -870,7 +868,7 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 				if current.manual.draftGeneration != m.draftGeneration {
 					// The application context may be canceled. Persist any newer
 					// draft from the just-acknowledged head using the drain context.
-					return m.SaveSession(ctx)
+					return m.saveSession(ctx, true)
 				}
 				return firstErr
 			}
@@ -920,7 +918,7 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	// A successful retry advanced the trusted receipt and completed boundary.
 	// Save any composer edits made after its capture; a failed retry still
 	// blocks sessionSnapshot through unsavedTurnError.
-	finalErr := m.SaveSession(ctx)
+	finalErr := m.saveSession(ctx, true)
 	if firstErr != nil && finalErr != nil {
 		return errors.Join(firstErr, finalErr)
 	}

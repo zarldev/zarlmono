@@ -140,7 +140,7 @@ func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation 
 	}
 	converted := false
 	var finish func()
-	err := r.owner.context.transition(ctx, activation.Spec, func() (func(runner.TaskSpec) runner.TaskResult, error) {
+	err := r.owner.context.transition(ctx, activation.Spec, func(spec runner.TaskSpec) (func() runner.TaskResult, error) {
 		runCtx, end, setupErr := r.owner.beginTurn(ctx)
 		if setupErr != nil {
 			return nil, setupErr
@@ -156,7 +156,7 @@ func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation 
 		r.owner.admission.mu.Unlock()
 		r.active = false
 		converted = true
-		return func(spec runner.TaskSpec) runner.TaskResult {
+		return func() runner.TaskResult {
 			defer turn.close(runCtx)
 			spec.Thinking = turn.thinking
 			scope, bindErr := turn.group.Bind(runCtx, spec.ID)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
+	"github.com/zarldev/zarlmono/zkit/agent/runner/runnertest"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
@@ -36,6 +37,39 @@ func (p *interruptedChild) Complete(ctx context.Context, _ llm.CompletionRequest
 			return
 		}
 		yield(llm.CompletionChunk{ToolCalls: []llm.ToolCall{call}, FinishReason: llm.FinishReasons.TOOLCALLS}, nil)
+	}
+}
+
+func TestContinuationPersistsNestedUsage(t *testing.T) {
+	ctx := t.Context()
+	client := runnertest.NewClient([][]llm.CompletionChunk{
+		{runnertest.ChunkToolCall("inspect", "program", `{"script":"emit([call('ls', {}), call('read', {'path':'absent.txt'})])"}`)},
+		{runnertest.ChunkText("done")},
+	})
+	f, c := settledContinuation(t, tieredLiveProvider{client: client, check: func(llm.CompletionRequest) {}})
+	base := f.ui.UsageSnapshot()
+	if err := c.Continue(ctx, "inspect workspace"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := reopenContinuationStore(t, f.storePath)
+	row, err := store.GetSession(ctx, f.ui.SessionIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got engine.SessionUsageSnapshot
+	if err := json.Unmarshal(row.LastUsageJSON, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ToolCalls != base.ToolCalls+1 || got.NestedCompleted != base.NestedCompleted+1 || got.NestedFailed != base.NestedFailed+1 ||
+		got.NestedDuration <= base.NestedDuration || got.NestedTools["ls"] != 1 || got.NestedTools["read"] != 1 {
+		t.Fatalf("tool delta = %d, nested success/failure = %d/%d, duration = %v, tools = %v",
+			got.ToolCalls-base.ToolCalls, got.NestedCompleted-base.NestedCompleted, got.NestedFailed-base.NestedFailed, got.NestedDuration-base.NestedDuration, got.NestedTools)
 	}
 }
 

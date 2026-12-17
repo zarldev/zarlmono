@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/zarldev/zarlmono/zarlcode/draft"
+	"github.com/zarldev/zarlmono/zkit/db"
 )
 
 func TestManualCompactionTUISnapshotFailureCanRetryWithoutInference(t *testing.T) {
@@ -66,8 +68,31 @@ func TestManualCompactionTUIRetryPreservesLaterDraft(t *testing.T) {
 }
 
 func TestManualCompactionTUIShutdownRetryCanResumeAfterStorageRecovery(t *testing.T) {
+	for _, mode := range []string{"transcript", "legacy context only"} {
+		t.Run(mode, func(t *testing.T) { checkManualShutdownRetry(t, mode == "legacy context only") })
+	}
+}
+
+func checkManualShutdownRetry(t *testing.T, legacy bool) {
+	t.Helper()
 	calls := 0
 	f := manualTUIFixture(t, func(context.Context) { calls++ })
+	if legacy {
+		history, err := json.Marshal(f.live.ContextSnapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := db.SessionRecord{ID: "legacy", Workspace: f.ws.Root(), ContextJSON: history, PendingJSON: []byte(`{"text":"old "}`)}
+		if err := f.store.SaveSession(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ui.ResumeSavedSession(t.Context(), row.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !f.ui.CanonicalThread().IsEmpty() {
+			t.Fatal("legacy session unexpectedly has a transcript")
+		}
+	}
 	appCtx, cancelApp := context.WithCancel(t.Context())
 	t.Cleanup(cancelApp)
 	f.ui.SetApplicationContext(appCtx)
@@ -97,7 +122,11 @@ func TestManualCompactionTUIShutdownRetryCanResumeAfterStorageRecovery(t *testin
 		t.Fatal(err)
 	}
 	text, err := draft.Decode(saved.PendingJSON)
-	if err != nil || text != "deferred draft at shutdown" {
+	want := "deferred draft at shutdown"
+	if legacy {
+		want = "old " + want
+	}
+	if err != nil || text != want {
 		t.Fatalf("shutdown lost deferred draft: %q: %v", text, err)
 	}
 }

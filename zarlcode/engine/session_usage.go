@@ -114,8 +114,11 @@ func (d *CacheTargetDiagnostics) Observe(u *llm.Usage, root, compactor bool) {
 }
 
 type usageDelta struct {
-	tools int
-	tasks []usageSettlement
+	tools                         int
+	nestedCompleted, nestedFailed int
+	nestedDuration                time.Duration
+	nestedTools                   map[string]int
+	tasks                         []usageSettlement
 }
 
 type usageSettlement struct {
@@ -134,6 +137,15 @@ func (d *usageDelta) settle(event usageSettlement) {
 
 func (d usageDelta) apply(s *SessionUsageSnapshot, provider, model string) {
 	s.ToolCalls += d.tools
+	s.NestedCompleted += d.nestedCompleted
+	s.NestedFailed += d.nestedFailed
+	s.NestedDuration += d.nestedDuration
+	if len(d.nestedTools) != 0 && s.NestedTools == nil {
+		s.NestedTools = make(map[string]int, len(d.nestedTools))
+	}
+	for name, count := range d.nestedTools {
+		s.NestedTools[name] += count
+	}
 	for _, settlement := range d.tasks {
 		// Ordinary (non-swarm) starts intentionally omit event identity.
 		// Only the root may take identity from its reserved execution target.

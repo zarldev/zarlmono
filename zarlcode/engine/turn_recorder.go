@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
@@ -23,6 +24,7 @@ type TurnRecorder struct {
 	prompt      transcript.UserSubmitted
 	tasks       map[string]recordingTask
 	skills      map[string]string
+	nested      map[string]string // active execution key to tool name
 	boundary    TurnBoundary
 	persistence transcript.Persistence
 	outcome     *TurnError
@@ -153,7 +155,12 @@ func (s *TurnRecorder) OnToolStarted(_ context.Context, e runner.ToolStarted) {
 	if e.ToolName == "agent_spawn" {
 		s.apply(transcript.SpawnReservation(e.ExecutionID, e.ToolID, e.Parameters))
 	}
-	if e.ParentExecutionID == "" && e.ParentToolID == "" {
+	if e.ParentExecutionID != "" || e.ParentToolID != "" {
+		if s.nested == nil {
+			s.nested = make(map[string]string)
+		}
+		s.nested[executionKey(e.ExecutionID, e.ToolID)] = e.ToolName
+	} else {
 		s.usage.tools++
 		if e.ToolName == "skill_load" {
 			s.skills[executionKey(e.ExecutionID, e.ToolID)], _ = e.Parameters["name"].(string)
@@ -177,6 +184,25 @@ func (s *TurnRecorder) OnToolOutput(_ context.Context, e runner.ToolOutputProgre
 	}
 }
 
+// Consume the start once, even if a terminal callback is repeated.
+func (s *TurnRecorder) finishNested(key string, duration time.Duration, failed bool) {
+	name, ok := s.nested[key]
+	if !ok {
+		return
+	}
+	delete(s.nested, key)
+	if failed {
+		s.usage.nestedFailed++
+	} else {
+		s.usage.nestedCompleted++
+	}
+	s.usage.nestedDuration += duration
+	if s.usage.nestedTools == nil {
+		s.usage.nestedTools = make(map[string]int)
+	}
+	s.usage.nestedTools[name]++
+}
+
 // OnToolCompleted closes the active execution and records successful skill loads.
 func (s *TurnRecorder) OnToolCompleted(_ context.Context, e runner.ToolCompleted) {
 	s.mu.Lock()
@@ -186,6 +212,7 @@ func (s *TurnRecorder) OnToolCompleted(_ context.Context, e runner.ToolCompleted
 	}
 	s.apply(transcript.ToolResult(e.ExecutionID, e.ToolID, e.Duration, false, tools.Kinds.UNKNOWN, transcript.EffectSummaries(e.Effects)))
 	key := executionKey(e.ExecutionID, e.ToolID)
+	s.finishNested(key, e.Duration, false)
 	if name := s.skills[key]; name != "" && e.ToolName == "skill_load" {
 		s.apply(transcript.SkillLoaded{TurnID: string(e.TaskID), Name: name})
 		delete(s.skills, key)
@@ -200,7 +227,9 @@ func (s *TurnRecorder) OnToolFailed(_ context.Context, e runner.ToolFailed) {
 		return
 	}
 	s.apply(transcript.ToolResult(e.ExecutionID, e.ToolID, e.Duration, true, e.Kind, transcript.EffectSummaries(e.Effects)))
-	delete(s.skills, executionKey(e.ExecutionID, e.ToolID))
+	key := executionKey(e.ExecutionID, e.ToolID)
+	s.finishNested(key, e.Duration, true)
+	delete(s.skills, key)
 	if e.ToolName == "agent_spawn" {
 		s.apply(transcript.SubagentSpawnFailed{SpawnExecutionID: e.ExecutionID, SpawnToolID: e.ToolID, Detail: e.Error})
 	}
