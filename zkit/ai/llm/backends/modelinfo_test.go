@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -15,6 +16,101 @@ import (
 
 func newModelInfoRegistry() *backends.ProviderRegistry {
 	return backends.NewRegistry(backends.WithStore(newFakeStore()), backends.WithSettingsService(fakeKeyService{}))
+}
+
+func TestBuiltinGeminiAndClaudeRates(t *testing.T) {
+	r := backends.NewRegistry()
+	for _, tc := range []struct {
+		provider, model     string
+		window              int
+		input, output, read float64 // USD per million tokens
+	}{
+		{"gemini", "gemini-4-carbon", 1_048_576, 4, 20, 0.20},
+		{"gemini", "gemini-4-neon", 1_048_576, 3, 15, 0.15},
+		{"gemini", "gemini-4-hydrogen", 1_048_576, 1.5, 7.5, 0.075},
+		{"anthropic", "claude-fable-5-2", 1_000_000, 8, 40, 0.20},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			def, ok := backends.Builtin(tc.provider)
+			if !ok || !slices.Contains(def.SeedModels, tc.model) {
+				t.Errorf("missing %s from %s picker", tc.model, tc.provider)
+			}
+			if got := r.ContextWindow(tc.provider, tc.model); got != tc.window {
+				t.Errorf("context = %d, want %d", got, tc.window)
+			}
+			caps := r.Capabilities(tc.provider, tc.model)
+			if !caps.SupportsTools || !caps.SupportsStreaming || !caps.SupportsThinking {
+				t.Errorf("capabilities = %+v", caps)
+			}
+			usage := llm.Usage{PromptTokens: 3000, CachedTokens: 2000, CompletionTokens: 1000}
+			cost, priced := r.EstimateCost(t.Context(), tc.provider, tc.model, usage)
+			want := (tc.input + 2*tc.read + tc.output) / 1000
+			if !priced || cost.Incomplete || math.Abs(cost.TotalUSD-want) > 1e-12 {
+				t.Errorf("estimate = %+v, want %g", cost, want)
+			}
+		})
+	}
+}
+
+func TestFableCacheEstimate(t *testing.T) {
+	r := newModelInfoRegistry()
+	const model = "claude-fable-5-2"
+	err := r.UpsertProvider(t.Context(), backends.ProviderDefinition{
+		Name: "gateway", DisplayName: "Gateway", AdapterType: backends.AdapterTypes.ANTHROPICCOMPATIBLE,
+		BaseURL: "https://gateway.example", DefaultModel: model, Enabled: true,
+		InputCostPerMTok: 8, OutputCostPerMTok: 40,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, provider       string
+		fiveMinutes, oneHour int
+		wantUSD              float64
+		reason               string
+	}{
+		{"both lifetimes", "anthropic", 2000, 1000, 0.0442, ""},
+		{"partial breakdown", "anthropic", 2000, 0, 0.0282, "cache_write_pricing_unknown"},
+		{"no breakdown", "anthropic", 0, 0, 0.0082, "cache_write_pricing_unknown"},
+		{"matching override does not imply cache rates", "gateway", 2000, 1000, 0.008, "cache_write_pricing_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cost, priced := r.EstimateCost(t.Context(), tc.provider, model, llm.Usage{
+				PromptTokens: 5000, CachedTokens: 1000, CacheCreationTokens: 3000,
+				CacheCreation5mTokens: tc.fiveMinutes, CacheCreation1hTokens: tc.oneHour,
+			})
+			if !priced || cost.Incomplete != (tc.reason != "") || cost.Reason != tc.reason || math.Abs(cost.TotalUSD-tc.wantUSD) > 1e-12 {
+				t.Errorf("estimate = %+v, want %g (%s)", cost, tc.wantUSD, tc.reason)
+			}
+		})
+	}
+}
+
+func TestAlternateModelRoutes(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "")
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	r := backends.NewRegistry()
+	for _, tc := range []struct {
+		provider, model string
+		seeded          bool
+		window          int
+	}{
+		{"google-vertex", "gemini-4-neon", false, 1_048_576},
+		{"claude-code", "claude-fable-5-2", true, 1_000_000},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			def, ok := backends.Builtin(tc.provider)
+			if !ok || slices.Contains(def.SeedModels, tc.model) != tc.seeded {
+				t.Errorf("seed models = %v", def.SeedModels)
+			}
+			if got := r.ContextWindow(tc.provider, tc.model); got != tc.window {
+				t.Errorf("context = %d, want %d", got, tc.window)
+			}
+			if _, priced := r.EstimateCost(t.Context(), tc.provider, tc.model, llm.Usage{CachedTokens: 100, PromptTokens: 100}); priced {
+				t.Error("inherited direct API rates")
+			}
+		})
+	}
 }
 
 func TestBuiltinOpenAIIncludesGPT6Astra(t *testing.T) {

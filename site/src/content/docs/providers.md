@@ -73,6 +73,40 @@ registry remains fallible, and `BuildWithConfig` rejects a missing required key 
 If you find yourself writing a name→constructor switch outside this
 package, the registry already does it.
 
+### Gemini 4 and Claude Fable 5.2
+
+The native adapters support streaming, tool calls and multi-turn replay. Preserve
+`ContinuationItems` with the assistant message when returning tool results:
+displayed reasoning text cannot replace signed provider data.
+
+| Model ID | Context (tokens) | Thinking levels (default in bold) | USD per million tokens: fresh input / output / cache read |
+| --- | ---: | --- | --- |
+| `gemini-4-carbon` | 1,048,576 | low, **medium**, high | $4 / $20 / $0.20 |
+| `gemini-4-neon` | 1,048,576 | low, medium, **high**, xhigh | $3 / $15 / $0.15 |
+| `gemini-4-hydrogen` | 1,048,576 | low, medium, **high**, xhigh | $1.50 / $7.50 / $0.075 |
+| `claude-fable-5-2` | 1,000,000 | adaptive effort: low, medium, **high**, xhigh, max | $8 / $40 / $0.20 |
+
+**Gemini:** [Google's limits](https://ai.google.dev/gemini-api/docs/thinking)
+share one budget between input and output. Leave room for the reply when setting
+`MaxTokens`. A single streaming request can generate up to 65,536 tokens.
+Non-streaming requests have the same limit except on Carbon (32,768). Background
+long decode is not part of this adapter. Set `Options["thinking_level"]` rather
+than a numeric budget. Vertex uses the same level validation, but availability
+depends on the project and region.
+
+**Fable:** The [Claude API](https://platform.claude.com/docs/en/about-claude/models/overview)
+allows up to 128,000 output tokens. Thinking is always adaptive; use
+`Options["reasoning_effort"]` to [adjust effort](https://platform.claude.com/docs/en/build-with-claude/effort),
+not a token budget. The [Claude Code](https://code.claude.com/docs/en/model-config)
+OAuth route uses the CLI's access and context settings.
+
+`ProviderRegistry.EstimateCost` uses standard paid text rates for the direct APIs,
+not a billing quote. [Gemini Developer API](https://ai.google.dev/gemini-api/docs/pricing)
+cache reads are implicit on these models. [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)
+charges $10 per million five-minute writes and $16 per million one-hour writes for
+Fable 5.2. Writes without a reported lifetime leave the estimate incomplete.
+These API prices do not apply to Vertex or Claude Code subscriptions.
+
 ### LiteLLM routing
 
 For the built-in `litellm` backend, set `backends.BuildConfig.BaseURL` to the

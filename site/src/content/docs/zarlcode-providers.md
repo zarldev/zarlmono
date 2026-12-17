@@ -18,6 +18,22 @@ The Providers panel can fetch and select available models for the active provide
 selection from the picker is workspace-scoped, so one repository can use a different
 model than another without changing every workspace.
 
+### Choosing Gemini 4 or Claude Fable 5.2
+
+Press **`Ctrl+E`** and choose the provider that matches your account:
+
+- **Gemini** (Developer API): select `gemini-4-carbon`, `gemini-4-neon`, or
+  `gemini-4-hydrogen`. Carbon and Neon require a paid tier. If a new project
+  cannot use Argon, choose Carbon or Neon explicitly.
+- **Google Vertex**: check the model ID in your project and region. The Gemini
+  picker list does not establish Vertex availability.
+- **Anthropic** (API key): select `claude-fable-5-2`. With **Claude Code**
+  (OAuth), choose that full ID to pin 5.2 if your account or gateway serves it.
+  The `fable` alias can resolve to a different version.
+
+The Gemini and Anthropic provider defaults remain `gemini-3.8-flash` and
+`claude-sonnet-5-5`. Adding these choices does not change saved selections.
+
 ## Connect a LiteLLM gateway
 
 Use the built-in **LiteLLM** provider for gateway aliases. The workspace endpoint

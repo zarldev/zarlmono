@@ -13,7 +13,7 @@ import (
 // provider implementation and replaces the heuristic with an
 // explicit table.
 //
-// Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5 / Fable 5.1 and Opus 4.6/4.7 /
+// Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5 / Fable 5.1 and 5.2 / Opus 4.6/4.7 /
 // Sonnet 4.6 have a native 1M context window. Recognized legacy picker suffixes
 // are aliases, not arbitrary capacity hints.
 //
@@ -26,7 +26,7 @@ func ContextWindowFor(model string) int {
 		return 0
 	}
 	switch wireModelID(model) {
-	case modelClaudeFable51, modelClaudeOpus55, modelClaudeSonnet55, modelClaudeHaiku55,
+	case modelClaudeFable52, modelClaudeFable51, modelClaudeOpus55, modelClaudeSonnet55, modelClaudeHaiku55,
 		modelClaudeOpus47, modelClaudeOpus46, modelClaudeSonnet46:
 		return 1_000_000
 	case "claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5":
@@ -55,6 +55,8 @@ func ContextWindowFor(model string) int {
 func CostPer1k(model string) (float64, float64, bool) {
 	m := wireModelID(strings.ToLower(model))
 	switch m {
+	case modelClaudeFable52:
+		return 0.008, 0.040, true
 	case modelClaudeFable51:
 		return 0.010, 0.050, true
 	case modelClaudeOpus55:
@@ -79,9 +81,19 @@ func CostPer1k(model string) (float64, float64, bool) {
 	return 0, 0, false
 }
 
+// CacheCostPer1k returns the standard USD per-1k-token rates for reads,
+// five-minute writes and one-hour writes, in that order, when known.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing.
+func CacheCostPer1k(model string) (float64, float64, float64, bool) {
+	if strings.EqualFold(model, modelClaudeFable52) {
+		return 0.00020, 0.010, 0.016, true
+	}
+	return 0, 0, 0, false
+}
+
 // Capabilities reports what a Claude model supports. Every current Claude
 // model streams, calls tools, takes a system prompt, and accepts images;
-// extended thinking is a 4.x / 3.7 feature.
+// thinking support depends on the model generation.
 func Capabilities(model string) llm.ModelCapabilities {
 	m := strings.ToLower(model)
 	return llm.ModelCapabilities{

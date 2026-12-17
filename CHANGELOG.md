@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Count nested tool calls in session totals and avoid counting provider usage twice when replaying saved results.
 - Set a trusted LiteLLM gateway per workspace with `Ctrl+S` → Providers → LiteLLM → `e`. Restart to apply the address. The LiteLLM key remains global.
 - Start new configurations with `openai-codex/gpt-6.3-astra` at high reasoning effort. Existing model selections are unchanged.
+- Choose Gemini 4 Carbon, Neon or Hydrogen and Claude Fable 5.2 in the model picker without changing provider defaults or saved selections.
 - Submit one new turn to a settled exact checkpoint from Go with `engine.OpenContinuation`, without starting the TUI.
 
 ### zkit
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Accept a LiteLLM gateway root with a reverse-proxy prefix in `backends.BuildConfig.BaseURL`. Reject URLs containing credentials, a query, or a fragment.
 - Verify long session histories in bounded pages while checking the chain across page boundaries.
 - Preserve usage and pricing observations for interrupted provider calls and distinguish cancellation from a completed stream.
+- Add context and standard API rates for Gemini 4 Carbon, Neon, Hydrogen and Claude Fable 5.2. Include cache reads and Fable writes with known lifetimes in registry estimates. Accept `xhigh` thinking on Neon.
 
 ### workspace and other modules
 

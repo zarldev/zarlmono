@@ -14,9 +14,11 @@ import (
 // Source: https://ai.google.dev/gemini-api/docs/pricing.
 func CostPer1k(model string) (float64, float64, bool) {
 	switch strings.TrimPrefix(strings.ToLower(model), "models/") {
-	case "gemini-4-argon":
+	case modelGemini4Carbon, "gemini-4-argon":
 		return 0.004, 0.020, true
-	case "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash":
+	case modelGemini4Neon:
+		return 0.003, 0.015, true
+	case modelGemini4Hydrogen, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash":
 		return 0.00150, 0.00750, true
 	case "gemini-3.5-flash-lite":
 		return 0.00030, 0.00250, true
@@ -34,6 +36,20 @@ func CostPer1k(model string) (float64, float64, bool) {
 		return 0.00010, 0.00040, true
 	default:
 		return 0, 0, false
+	}
+}
+
+// CachedInputCostPer1k returns the Developer API implicit cache read rate in USD per 1k tokens.
+func CachedInputCostPer1k(model string) (float64, bool) {
+	switch strings.TrimPrefix(strings.ToLower(model), "models/") {
+	case modelGemini4Carbon:
+		return 0.00020, true
+	case modelGemini4Neon:
+		return 0.00015, true
+	case modelGemini4Hydrogen:
+		return 0.000075, true
+	default:
+		return 0, false
 	}
 }
 

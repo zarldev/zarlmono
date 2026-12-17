@@ -304,6 +304,37 @@ func constrainCapabilitiesForAdapter(caps *llm.ModelCapabilities, at AdapterType
 	}
 }
 
+// Published cache prices apply only to the native route at its listed token rates.
+func cacheCost(def ProviderDefinition, model string, usage llm.Usage, input, output float64) (float64, bool, int) {
+	if !def.Builtin || def.InputCostPerMTok != 0 || def.OutputCostPerMTok != 0 {
+		return 0, false, 0
+	}
+	in, out, known := costForAdapter(def.AdapterType, model)
+	in, out = adjustCostForPrompt(def.AdapterType, model, usage.PromptTokens, in, out)
+	if !known || in != input || out != output {
+		return 0, false, 0
+	}
+	var read, usd float64
+	var readKnown bool
+	var pricedWrites int
+	switch def.Name {
+	case "openai":
+		read, readKnown = openai.CachedInputCostPer1k(model, usage.PromptTokens)
+	case "gemini":
+		read, readKnown = google.CachedInputCostPer1k(model)
+	case "anthropic":
+		var write5m, write1h float64
+		read, write5m, write1h, readKnown = anthropic.CacheCostPer1k(model)
+		// Lifetime counts are subsets of the aggregate, not additional writes.
+		five, hour := usage.CacheCreation5mTokens, usage.CacheCreation1hTokens
+		if readKnown && five+hour <= usage.CacheCreationTokens {
+			pricedWrites = five + hour
+			usd = (float64(five)*write5m + float64(hour)*write1h) / 1000
+		}
+	}
+	return usd + float64(usage.CachedTokens)/1000*read, readKnown, pricedWrites
+}
+
 // CostEstimate is an estimated known token-cost subtotal at listed
 // provider/model rates. Cache reads and writes are excluded when their rates are
 // unavailable; Incomplete and Reason identify those omitted charges. Multimodal
@@ -333,23 +364,21 @@ func (r *ProviderRegistry) EstimateCost(ctx context.Context, provider, model str
 	}
 	freshPromptTokens := max(usage.PromptTokens-usage.CachedTokens-usage.CacheCreationTokens, 0)
 	inputUSD := float64(freshPromptTokens) / 1000 * inPer1K
-	missingReadRate := usage.CachedTokens > 0
-	if missingReadRate && provider == "openai" && def.InputCostPerMTok == 0 && def.OutputCostPerMTok == 0 {
-		// Do not mix published cache prices with custom or newer token rates.
-		in, out, known := openai.CostPer1kForPrompt(model, usage.PromptTokens)
-		if cached, priced := openai.CachedInputCostPer1k(model, usage.PromptTokens); priced && known && in == inPer1K && out == outPer1K {
-			inputUSD += float64(usage.CachedTokens) / 1000 * cached
-			missingReadRate = false
-		}
+	var missingReadRate, missingWriteRate bool
+	if usage.CachedTokens > 0 || usage.CacheCreationTokens > 0 {
+		cacheUSD, readKnown, pricedWrites := cacheCost(def, model, usage, inPer1K, outPer1K)
+		inputUSD += cacheUSD
+		missingReadRate = usage.CachedTokens > 0 && !readKnown
+		missingWriteRate = usage.CacheCreationTokens > pricedWrites
 	}
 	outputUSD := float64(usage.CompletionTokens) / 1000 * outPer1K
 	est := CostEstimate{
 		InputUSD:   inputUSD,
 		OutputUSD:  outputUSD,
 		TotalUSD:   inputUSD + outputUSD,
-		Incomplete: missingReadRate || usage.CacheCreationTokens > 0,
+		Incomplete: missingReadRate || missingWriteRate,
 	}
-	if usage.CacheCreationTokens > 0 {
+	if missingWriteRate {
 		est.Reason = "cache_write_pricing_unknown"
 	} else if missingReadRate {
 		est.Reason = "cached_token_discount_unknown"
