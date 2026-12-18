@@ -18,14 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Choose Gemini 4 Carbon, Neon or Hydrogen and Claude Fable 5.2 in the model picker without changing provider defaults or saved selections.
 - Submit one new turn to a settled exact checkpoint from Go with `engine.OpenContinuation`, without starting the TUI.
 
-### zkit
-
-- Accept a LiteLLM gateway root with a reverse-proxy prefix in `backends.BuildConfig.BaseURL`. Reject URLs containing credentials, a query, or a fragment.
-- Verify long session histories in bounded pages while checking the chain across page boundaries.
-- Preserve usage and pricing observations for interrupted provider calls and distinguish cancellation from a completed stream.
-- Add context and standard API rates for Gemini 4 Carbon, Neon, Hydrogen and Claude Fable 5.2. Include cache reads and Fable writes with known lifetimes in registry estimates. Accept `xhigh` thinking on Neon.
-- Preserve large integers and exact decimals through structured tool dispatch and replay. Raw `ToolParameters` now carry `json.Number` rather than `float64`; use `Int`, `Float`, or typed `DecodeArgs` instead of direct float assertions.
-
 ### workspace and other modules
 
 - Add opt-in SWE-bench static experiments and bounded one-round harness refinement, with isolated probes, private evidence receipts, score-blind projections and no automatic promotion of generated guidance.
@@ -34,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Align examples and swebench-eval with the separately published zkit and zarlcode v0.23.0 modules; tidy their standalone dependency graphs without adding downstream release tags.
 - Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
+
+## [zkit/v0.26.0] — 2026-12-18
+
+- Accept a LiteLLM gateway root with a reverse-proxy prefix in `backends.BuildConfig.BaseURL`. Reject URLs containing credentials, a query, or a fragment.
+- Verify long session histories in bounded pages while checking the chain across page boundaries.
+- Preserve usage and pricing observations for interrupted provider calls and distinguish cancellation from a completed stream.
+- Add context and standard API rates for Gemini 4 Carbon, Neon, Hydrogen and Claude Fable 5.2. Include cache reads and Fable writes with known lifetimes in registry estimates. Accept `xhigh` thinking on Neon.
+- Preserve large integers and exact decimals through structured tool dispatch and replay. Raw `ToolParameters` now carry `json.Number` rather than `float64`; use `Int`, `Float`, or typed `DecodeArgs` instead of direct float assertions.
 
 ## [zarlcode/v0.25.0] — 2026-12-13
 
