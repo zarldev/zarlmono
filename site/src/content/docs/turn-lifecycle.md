@@ -137,6 +137,27 @@ drain, but uses its own recorder and optional verified re-drive. It does not
 pass through the interactive UI marker and save-acknowledgment sequence.
 See [headless execution](https://github.com/zarldev/zarlmono/blob/main/zarlcode/engine/headless.go).
 
+## Continue a saved session in Go
+
+Use [`engine.OpenContinuation`](https://github.com/zarldev/zarlmono/blob/main/zarlcode/engine/continuation.go)
+when another frontend needs to submit **one new turn** to a known session without
+starting the TUI. This API belongs to `zarlcode/engine`, not the zkit runner.
+`OpenContinuation` requires a settled exact checkpoint. An ordinary session
+that opens in the TUI may not have one.
+
+1. Drain and close the previous frontend. Keep the workspace and store available
+   until the continuation closes successfully.
+2. Open the session by ID with its original workspace and a matching provider
+   and model target. Supply credentials yourself. Opening validates the saved
+   checkpoint without calling the model. A pending turn or a session that needs
+   recovery cannot be continued this way.
+3. Inspect `Restored()` for a snapshot of the handoff. Call `Continue(ctx, prompt)`
+   once with an explicit prompt. The saved composer draft is not submitted.
+4. Call `Close(ctx)`. If the wait times out, call `Close` again with a fresh context.
+   If a final write fails and a save is pending, keep the store open and call
+   `RetrySave(ctx)` before closing again. A save retry writes the retained result
+   without repeating model or tool calls. Do not race it with `Close`.
+
 ## Tests to read when changing a boundary
 
 | Contract | Existing coverage |

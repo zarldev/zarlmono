@@ -153,7 +153,7 @@ func BuiltinDefinitions() []ProviderDefinition {
 			BaseURL:      "",
 			DefaultModel: "claude-sonnet-5-5",
 			SeedModels: []string{
-				"claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+				"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
 				"claude-opus-4-7", "claude-opus-4-6",
 				"claude-sonnet-4-6", "claude-haiku-4-5",
 			},
@@ -168,6 +168,7 @@ func BuiltinDefinitions() []ProviderDefinition {
 			BaseURL:      "",
 			DefaultModel: defaultGeminiModel,
 			SeedModels: []string{
+				"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen",
 				"gemini-4-argon", defaultGeminiModel, "gemini-3.6-flash",
 				"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
 				"gemini-2.5-pro", "gemini-2.5-flash-lite",
@@ -198,7 +199,7 @@ func BuiltinDefinitions() []ProviderDefinition {
 			DisplayName:  "OpenAI Codex (OAuth)",
 			AdapterType:  AdapterTypes.OAUTHOPENAICODEX,
 			BaseURL:      "",
-			DefaultModel: "",
+			DefaultModel: openaicodex.DefaultModel,
 			// The Codex backend does expose /codex/models for OAuth-authenticated
 			// clients, but the generic registry has no OAuth TokenSource. The
 			// picker falls back to these presets; zarlcode's Settings layer uses

@@ -16,10 +16,10 @@ import (
 	"github.com/zarldev/zarlmono/zkit/zhttp"
 )
 
-const (
-	defaultBaseURL = "https://chatgpt.com/backend-api"
-	defaultModel   = "gpt-5.6"
-)
+const defaultBaseURL = "https://chatgpt.com/backend-api"
+
+// DefaultModel is the Codex model used when no model is specified.
+const DefaultModel = modelGPT63Astra
 
 // Provider implements llm.Provider against OpenAI's Codex backend
 // using a ChatGPT-Plus/Pro OAuth credential. The provider is stateless
@@ -66,7 +66,7 @@ func NewProvider(tokens TokenSource, opts ...options.Option[Provider]) *Provider
 		tokens:      tokens,
 		retryPolicy: defaultRetryPolicy(),
 		baseURL:     defaultBaseURL,
-		model:       defaultModel,
+		model:       DefaultModel,
 	}
 	for _, opt := range opts {
 		opt(p)

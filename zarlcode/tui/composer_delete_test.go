@@ -52,3 +52,27 @@ func TestComposerDeleteForward(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptShiftDeletion(t *testing.T) {
+	for _, editor := range []string{"intro", "composer"} {
+		t.Run(editor, func(t *testing.T) {
+			ui := tui.New()
+			text := ui.ComposerText
+			if editor == "intro" {
+				ui.OpenIntro("/tmp/ws")
+				text = ui.IntroPrompt
+			}
+			ui.Update(tea.PasteMsg{Content: "ac"})
+			ui.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+			ui.Update(tea.KeyPressMsg{Code: 'b', Text: "B", Mod: tea.ModShift})
+			ui.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift})
+			if got := text(); got != "ac" {
+				t.Fatalf("after shift+backspace = %q, want ac", got)
+			}
+			ui.Update(tea.KeyPressMsg{Code: tea.KeyDelete, Mod: tea.ModShift})
+			if got := text(); got != "a" {
+				t.Fatalf("after shift+delete = %q, want a", got)
+			}
+		})
+	}
+}

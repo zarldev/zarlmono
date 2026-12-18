@@ -82,7 +82,7 @@ func (m *UI) requestModeTarget(plan bool, modeGeneration uint64) tea.Cmd {
 	m.modeTarget.building = false
 	atomic.AddUint64(&m.repointSeq, 1) // invalidate an older manual/settings build
 
-	if m.liveOperation != nil || m.sessionRetry != nil {
+	if m.manualCompaction != nil || m.liveOperation != nil || m.sessionRetry != nil {
 		m.modeTarget.deferred = true
 		return nil
 	}

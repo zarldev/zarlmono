@@ -11,6 +11,10 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
+// ErrChildStreamPanic marks an interrupted child attempt. The original panic
+// still propagates to the task owner and is not included in the event.
+var ErrChildStreamPanic = errors.New("child completion stream panicked")
+
 // streamResult is the accumulated outcome of draining one completion stream.
 type streamResult struct {
 	content            string
@@ -20,6 +24,9 @@ type streamResult struct {
 	toolCalls          map[string]*llm.ToolCall
 	toolCallOrder      []string
 	usage              *llm.Usage
+	pricingUsage       *llm.PricingUsage
+	execution          *llm.ExecutionObservation
+	rateCard           *llm.RateCard
 	err                error
 	accepted           bool
 	streamTiming
@@ -28,12 +35,12 @@ type streamResult struct {
 // drainStream directly and synchronously consumes one completion stream. The
 // stream wrapper owns idle observation; this consumer owns every value retained
 // after a yield returns.
-func (r *Runner) drainStream(
+func (t *taskRun) drainStream(
 	ctx, streamCtx context.Context,
 	cancelStream context.CancelCauseFunc,
-	spec TaskSpec,
 	stream llm.CompletionStream,
 ) streamResult {
+	r, spec := t.r, t.spec
 	var contentBuilder strings.Builder
 	var thinkingBuilder strings.Builder
 	var contentOutputIndex *int
@@ -42,8 +49,25 @@ func (r *Runner) drainStream(
 	var continuationItems []llm.ContinuationItem
 	var streamErr error
 	var iterUsage *llm.Usage
+	var pricingUsage *llm.PricingUsage
+	var execution *llm.ExecutionObservation
 	accepted := false
 	timing := streamTiming{started: time.Now()}
+
+	// A child can unwind directly into the spawn group's recovery boundary,
+	// bypassing Run's ordinary attempt settlement. Retain even partial reports
+	// without retrying the stream or changing the owner's panic handling.
+	if spec.Depth > 0 {
+		defer func() {
+			if value := recover(); value != nil {
+				timing.duration = time.Since(timing.started)
+				cancelStream(ErrChildStreamPanic)
+				t.settleAttempt(streamCtx, streamResult{usage: iterUsage, pricingUsage: pricingUsage,
+					execution: execution, err: ErrChildStreamPanic, streamTiming: timing})
+				panic(value)
+			}
+		}()
+	}
 
 	stream(func(chunk llm.CompletionChunk, err error) bool {
 		callbackStart := time.Now()
@@ -52,16 +76,19 @@ func (r *Runner) drainStream(
 			streamErr = err
 			return false
 		}
-		// Usage-only snapshots report consumption, not accepted model output.
-		// They must not suppress an otherwise safe pre-output retry. Content,
-		// reasoning, calls, native items and finish metadata still do.
-		accepted = accepted || !chunk.UsageReported || chunk.Content != "" || chunk.Thinking != "" ||
-			chunk.ContentOutputIndex != nil || len(chunk.ToolCalls) != 0 || len(chunk.CompletedItems) != 0 ||
-			chunk.FinishReason != llm.FinishReasons.UNKNOWN
+		accepted = accepted || acceptsStreamChunk(chunk)
 		timing.observe(chunk, accepted, callbackStart)
 		if chunk.UsageReported {
 			usage := chunk.Usage
 			iterUsage = &usage
+		}
+		if chunk.PricingUsage != nil {
+			usage := chunk.PricingUsage.Clone()
+			pricingUsage = &usage
+		}
+		if chunk.Execution != nil {
+			observation := chunk.Execution.Clone()
+			execution = &observation
 		}
 		if chunk.Content != "" {
 			contentBuilder.WriteString(chunk.Content)
@@ -194,6 +221,8 @@ func (r *Runner) drainStream(
 		toolCalls:          toolCalls,
 		toolCallOrder:      toolCallOrder,
 		usage:              iterUsage,
+		pricingUsage:       pricingUsage,
+		execution:          execution,
 		err:                streamErr,
 		accepted:           accepted,
 		streamTiming:       timing,
@@ -214,4 +243,14 @@ func containsMultipleJSONValues(arguments string) bool {
 		return false
 	}
 	return decoder.Decode(&value) == nil
+}
+
+// acceptsStreamChunk preserves the historical acceptance of an ordinary zero
+// chunk, but usage/sidecar-only evidence must not suppress pre-output recovery.
+// Content, reasoning, calls, native items and finish metadata still qualify.
+func acceptsStreamChunk(chunk llm.CompletionChunk) bool {
+	return (!chunk.UsageReported && chunk.PricingUsage == nil && chunk.Execution == nil) ||
+		chunk.Content != "" || chunk.Thinking != "" || chunk.ContentOutputIndex != nil ||
+		len(chunk.ToolCalls) != 0 || len(chunk.CompletedItems) != 0 ||
+		chunk.FinishReason != llm.FinishReasons.UNKNOWN
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
-func settleRewindTurn(t *testing.T, f *beforeFixture, prompt string) {
+func settleRewindTurn(t testing.TB, f *beforeFixture, prompt string) {
 	t.Helper()
 	driveBeforeCommand(f, f.ui.Submit(prompt))
 	f.sink.Drain()

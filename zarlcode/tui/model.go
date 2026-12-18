@@ -10,6 +10,7 @@ import (
 	"context"
 	"maps"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -34,6 +35,8 @@ type UI struct {
 	graphics         *terminalGraphics
 	timelineGraphics string // rebuilt by Draw; never part of the styled text grid
 	composer         composer
+	inputStarted     time.Time
+	lastInputFrame   time.Duration
 	// inputHistory is the in-memory prompt history for the editor pane. historyPos
 	// is an index into inputHistory while browsing, or len(inputHistory) when the
 	// user is editing a fresh draft; historyDraft preserves that fresh draft while
@@ -75,6 +78,7 @@ type UI struct {
 	live                *engine.LiveRunner
 	liveSink            *teasink.Sink
 	liveOperation       *liveTurnOperation
+	manualCompaction    *manualCompaction
 	foreground          *foregroundSwarm
 	liveGeneration      uint64
 	unsavedTurnError    error // persistence failure does not retain turn admission
@@ -417,27 +421,58 @@ func (m *UI) Init() tea.Cmd {
 // a running turn while ctrl+c handles quitting. Runner events (teasink
 // messages) are handled here too.
 func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		m.inputStarted = time.Now()
+	}
+	inputLen := len(m.composer.value)
 	model, cmd := m.update(msg)
 	cmd = tea.Batch(cmd, m.inspectionCmd())
 	if persist := m.transcriptPersistenceCmd(); persist != nil {
 		cmd = tea.Batch(cmd, persist)
-	}
-	if m.graphics != nil {
-		if _, raw := msg.(tea.RawMsg); !raw {
-			// Layout now so image-only changes can wake the terminal writer.
-			m.View()
-			cmd = tea.Batch(cmd, m.graphics.refreshCmd())
-		}
 	}
 	if routeCmd := m.scheduledModeTargetCmd; routeCmd != nil {
 		m.scheduledModeTargetCmd = nil
 		cmd = tea.Batch(cmd, routeCmd)
 	}
 	cmd = tea.Batch(cmd, m.readyStartupPrompt())
+	if m.graphics != nil {
+		_, raw := msg.(tea.RawMsg)
+		_, key := msg.(tea.KeyPressMsg)
+		// Inserting or deleting text already wakes the renderer. Let its View
+		// publish the new layout once. Image-only changes still need an eager
+		// layout and an explicit write when the text diff is empty.
+		textChanged := key && len(m.composer.value) != inputLen
+		if !raw && !textChanged {
+			m.View()
+			cmd = tea.Batch(cmd, m.graphics.refreshCmd())
+		}
+	}
 	return model, cmd
 }
 
+// Runtime setters cannot publish while discovery holds a reservation.
+// Keep edits and foreground submit available, but don't open settings,
+// model pickers or their palette shortcuts until the worker drains.
+func (m *UI) reloadBlocksShortcut(msg tea.Msg) bool {
+	key, ok := msg.(tea.KeyPressMsg)
+	if !ok || m.inspectionOperation == nil || !m.inspectionOperation.reload {
+		return false
+	}
+	switch key.String() {
+	case "ctrl+s", "ctrl+e", "ctrl+t", "ctrl+k", "shift+tab":
+		return true
+	}
+	return false
+}
+
 func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.reloadBlocksShortcut(msg) {
+		return m, m.reloadBusy()
+	}
+	if result, ok := msg.(discoveryReloadedMsg); ok {
+		return m, m.receiveReload(result)
+	}
 	if result, ok := msg.(inspectionLoadedMsg); ok {
 		cmd := m.receiveInspection(result)
 		return m, cmd
@@ -499,9 +534,11 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askpassPromptMsg:
 		m.overlay.push(newAskpassDialog(msg.Prompt, msg.Reply))
 		return m, nil
+	case manualReturned:
+		return m, m.finishManual(msg.op)
 	case compactNowFinishedMsg:
 		m.applyCompactNowFinished(msg)
-		return m, tea.Batch(m.toastExpiryCmd(), m.saveSessionCmd())
+		return m, m.toastExpiryCmd()
 	case compactNowFailedMsg:
 		m.session.SetErrorToast("compact: " + msg.Error)
 		return m, m.toastExpiryCmd()
@@ -646,6 +683,10 @@ func (m *UI) View() tea.View {
 			}
 		}
 		m.graphics.publish(frame, v.Content)
+	}
+	if !m.inputStarted.IsZero() {
+		m.lastInputFrame = time.Since(m.inputStarted)
+		m.inputStarted = time.Time{}
 	}
 	return v
 }

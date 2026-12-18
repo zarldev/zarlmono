@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
@@ -17,13 +19,37 @@ import (
 	"github.com/zarldev/zarlmono/zkit/db"
 )
 
+func TestBeforeFirstEnterDuringStartup(t *testing.T) {
+	f := newBeforeFixture(t)
+	f.ui.SetStartupReady(false)
+	f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	f.ui.Update(tea.KeyPressMsg{Code: 'a', Text: "await startup"})
+	f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !singleUserRow(f.ui.View().Content, "await startup") || f.ui.ComposerText() != "" {
+		t.Fatal("prompt not visible in conversation during startup")
+	}
+	f.ui.SetStartupReady(true)
+	_, cmd := f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !singleUserRow(f.ui.View().Content, "await startup") {
+		t.Fatal("prompt missing or duplicated during handoff to BEFORE")
+	}
+	f.provider.check = func(context.Context) {}
+	driveBeforeCommand(f, cmd)
+	f.applyEvents()
+	if !singleUserRow(f.ui.View().Content, "await startup") || f.ui.StartupPrompt() != "" {
+		t.Fatal("startup handoff did not yield one prompt")
+	}
+}
+
 func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newBeforeFixture(t)
 		f.ui.SetStartupReady(true)
 		called := false
 		f.provider.check = func(context.Context) { called = true }
-		cmd := f.ui.Submit("protected")
+		f.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		f.ui.Update(tea.KeyPressMsg{Code: 'p', Text: "protected"})
+		_, cmd := f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		locked, release := make(chan struct{}), make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -36,8 +62,21 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 			}
 		})
 		<-locked
-		wg.Go(func() { cmd() })
+		wg.Go(func() { runBeforeCommands(cmd) })
 		synctest.Wait()
+		if view := f.ui.View().Content; !singleUserRow(view, "protected") || f.ui.ComposerText() != "" {
+			t.Error("accepted prompt not acknowledged during blocked save")
+		}
+		toast := f.ui.ToastText()
+		f.ui.Update(tea.KeyPressMsg{Code: 'n', Text: "next!"})
+		f.ui.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		f.ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if got := f.ui.ComposerText(); got != "next" || f.ui.ToastText() != toast {
+			t.Errorf("blocked save interrupted editing: draft=%q toast=%q", got, f.ui.ToastText())
+		}
+		if strings.Contains(strings.Join(f.ui.RenderTranscript(100, 30), "\n"), "protected") {
+			t.Error("pending prompt entered the transcript before dispatch")
+		}
 		if called {
 			t.Error("provider called while persistence blocked")
 		}
@@ -53,6 +92,14 @@ func TestBeforeCheckpointReservationCoversBlockedSave(t *testing.T) {
 		wg.Wait()
 		if !called {
 			t.Error("provider not called after commit")
+		}
+		f.applyEvents()
+		if got := f.ui.ComposerText(); got != "next" {
+			t.Errorf("next draft after dispatch = %q", got)
+		}
+		transcript := ansi.Strip(strings.Join(f.ui.RenderTranscript(100, 30), "\n"))
+		if view := f.ui.View().Content; !singleUserRow(view, "protected") || strings.Contains(view, "Pending…") || strings.Count(transcript, "protected") != 1 {
+			t.Error("expected one bound prompt and no pending preview after dispatch")
 		}
 	})
 }

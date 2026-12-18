@@ -129,6 +129,7 @@ func (s *Service) EnableCredentialProtectionWithMCPServer(
 const (
 	// Persisted preference keys. Values are stable database compatibility strings.
 	KeyProvider                      = "provider"
+	KeyLiteLLMBaseURL                = "litellm_base_url"
 	KeyModel                         = "model"
 	KeyAgent                         = "agent"
 	KeyTemperature                   = "temperature"

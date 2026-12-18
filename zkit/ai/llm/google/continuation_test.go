@@ -19,6 +19,15 @@ import (
 )
 
 func TestProviderSignedFunctionCallsCaptureAndReplayInOrder(t *testing.T) {
+	for _, model := range []string{"gemini-3.8-flash", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"} {
+		t.Run(model, func(t *testing.T) {
+			testSignedFunctionReplay(t, model)
+		})
+	}
+}
+
+func testSignedFunctionReplay(t *testing.T, model string) {
+	t.Helper()
 	var requests [][]byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -28,7 +37,7 @@ func TestProviderSignedFunctionCallsCaptureAndReplayInOrder(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := google.NewProvider("test-key", google.WithBaseURL(server.URL), google.WithModel("gemini-3.8-flash"))
+	p, err := google.NewProvider("test-key", google.WithBaseURL(server.URL), google.WithModel(model))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +68,8 @@ func TestProviderSignedFunctionCallsCaptureAndReplayInOrder(t *testing.T) {
 		{Role: llm.RoleTool, ToolCallID: calls[0].ID, Content: "read ok"},
 		{Role: llm.RoleTool, ToolCallID: calls[1].ID, Content: "write ok"},
 	}
-	for _, err := range p.Complete(t.Context(), llm.CompletionRequest{Stream: true, Messages: messages}) {
+	const maxOutput = 65_536
+	for _, err := range p.Complete(t.Context(), llm.CompletionRequest{Stream: true, Messages: messages, MaxTokens: maxOutput}) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,6 +79,9 @@ func TestProviderSignedFunctionCallsCaptureAndReplayInOrder(t *testing.T) {
 	}
 
 	var request struct {
+		GenerationConfig struct {
+			MaxOutputTokens int `json:"maxOutputTokens"`
+		} `json:"generationConfig"`
 		Contents []struct {
 			Role  string           `json:"role"`
 			Parts []map[string]any `json:"parts"`
@@ -76,6 +89,9 @@ func TestProviderSignedFunctionCallsCaptureAndReplayInOrder(t *testing.T) {
 	}
 	if err := json.Unmarshal(requests[1], &request); err != nil {
 		t.Fatal(err)
+	}
+	if got := request.GenerationConfig.MaxOutputTokens; got != maxOutput {
+		t.Errorf("streaming maxOutputTokens = %d, want %d", got, maxOutput)
 	}
 	if len(request.Contents) != 3 || len(request.Contents[1].Parts) != 2 {
 		t.Fatalf("replayed contents=%s", requests[1])

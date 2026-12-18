@@ -46,9 +46,9 @@ type ContextCache struct {
 // Run encodes terminal failures in the TaskResult (Reason=error) and
 // publishes them as an OnConversationEnded(Reason=error) event, which the
 // TUI surfaces as an error toast + log + idle-clear (see
-// Session.applyConversationEnded). So there is nothing to return here — we
-// keep only the partial context.
-func (c *ContextCache) transition(ctx context.Context, spec runner.TaskSpec, setup func() (func(runner.TaskSpec) runner.TaskResult, error), finish func()) error {
+// Session.applyConversationEnded). Only admission and setup errors escape
+// transition: no runner event exists to settle an undispatched turn.
+func (c *ContextCache) transition(ctx context.Context, spec runner.TaskSpec, setup func(runner.TaskSpec) (func() runner.TaskResult, error), finish func()) error {
 	if err := c.mu.acquire(ctx); err != nil {
 		return err
 	}
@@ -65,12 +65,12 @@ func (c *ContextCache) transition(ctx context.Context, spec runner.TaskSpec, set
 		repaired, _ = agentcompact.RepairToolPairing(c.context)
 	}
 	spec.Context = cloneMessages(repaired)
-	exec, err := setup()
+	exec, err := setup(spec)
 	if err != nil {
 		return err
 	}
 	c.context = cloneMessages(repaired)
-	res := exec(spec)
+	res := exec()
 	if len(res.Messages) > 0 {
 		c.context = cloneMessages(res.Messages)
 	}
@@ -82,7 +82,9 @@ func (c *ContextCache) run(prompt string, exec func(runner.TaskSpec) runner.Task
 }
 
 func (c *ContextCache) runSpec(spec runner.TaskSpec, exec func(runner.TaskSpec) runner.TaskResult) {
-	_ = c.transition(context.Background(), spec, func() (func(runner.TaskSpec) runner.TaskResult, error) { return exec, nil }, func() {})
+	_ = c.transition(context.Background(), spec, func(seed runner.TaskSpec) (func() runner.TaskResult, error) {
+		return func() runner.TaskResult { return exec(seed) }, nil
+	}, func() {})
 }
 
 func (c *ContextCache) snapshot() []llm.Message {
@@ -127,25 +129,24 @@ func (c *ContextCache) compactNow(ctx context.Context, compactor agentcompact.Co
 	if before == 0 {
 		return ManualCompactionResult{MessagesBefore: 0, MessagesAfter: 0, Engine: agentcompact.EngineTiered}, nil
 	}
-	repaired, changed := c.context, 0
+	repaired, changed := cloneMessages(c.context), 0
 	if !c.exact {
-		repaired, changed = agentcompact.RepairToolPairing(c.context)
+		repaired, changed = agentcompact.RepairToolPairing(repaired)
 	}
 	if changed > 0 {
 		slog.WarnContext(ctx, "manual compact: repaired unbalanced tool-call pairing before compaction",
 			"stripped_or_dropped", changed, "before", len(c.context), "after", len(repaired))
 	}
-	c.context = repaired
-	before = len(c.context)
-	keep := agentcompact.AdaptiveKeepRecent(c.context, coderunner.AdaptiveKeepTargetTokens, coderunner.AdaptiveKeepMin, coderunner.AdaptiveKeepMax)
-	keep = agentcompact.KeepRecentExchange(c.context, keep)
-	res, err := compactor.Compact(ctx, cloneMessages(c.context), keep)
+	keep := agentcompact.AdaptiveKeepRecent(repaired, coderunner.AdaptiveKeepTargetTokens, coderunner.AdaptiveKeepMin, coderunner.AdaptiveKeepMax)
+	keep = agentcompact.KeepRecentExchange(repaired, keep)
+	res, err := compactor.Compact(ctx, cloneMessages(repaired), keep)
 	if sink != nil && res.Inference != nil {
-		sink.OnCompactionSettled(ctx, runner.CompactionSettled{TaskID: "manual-compact", Inference: *res.Inference, Err: err})
+		sink.OnCompactionSettled(ctx, runner.CompactionSettled{TaskID: "manual-compact", Inference: res.Inference.Clone(), Err: err})
 	}
 	if err != nil {
 		return ManualCompactionResult{}, fmt.Errorf("compact now: %w", err)
 	}
+	c.context = repaired
 	if len(res.History) > 0 {
 		c.context = cloneMessages(res.History)
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
+	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
@@ -354,7 +355,7 @@ func (tl *timeline) addPendingSubAgent(spawnKey, spawnToolID string, depth int, 
 // agent_spawn call. Falling back to a new row keeps replayed/legacy event
 // streams that lack ParentToolCallID visible.
 func (tl *timeline) startSubAgentWithParent(taskID string, depth int, agentName, provider, model, prompt, spawnExecutionID, spawnToolID string) *subAgentItem {
-	tl.applyTranscript(transcript.SubagentStarted{TurnID: taskID, SpawnExecutionID: spawnExecutionID, SpawnToolID: spawnToolID, AgentName: agentName, Provider: provider, Model: model, Prompt: prompt})
+	tl.applyTranscript(transcript.ConversationStart(taskID, depth, agentName, provider, model, prompt, spawnExecutionID, spawnToolID))
 	if sa := tl.subAgents[taskID]; sa != nil {
 		return sa
 	}
@@ -375,16 +376,8 @@ func (tl *timeline) startSubAgentWithParent(taskID string, depth int, agentName,
 // finishSubAgent finalizes the sub-agent run: closes its internal groups,
 // marks it closed, and removes it from the active sub-agents map so future
 // events for this taskID don't accidentally route to a finished item.
-func (tl *timeline) finishSubAgent(taskID string, failed, interrupted bool) {
-	tl.applyTranscript(transcript.SubagentFinished{TurnID: taskID, Status: func() transcript.SubagentState {
-		if failed {
-			return transcript.SubagentFailed
-		}
-		if interrupted {
-			return transcript.SubagentInterrupted
-		}
-		return transcript.SubagentCompleted
-	}()})
+func (tl *timeline) finishSubAgent(taskID string, reason runner.TerminalReason) {
+	tl.applyTranscript(transcript.ConversationEnd(taskID, 1, reason))
 	sa := tl.subAgents[taskID]
 	if sa == nil {
 		return
@@ -657,7 +650,7 @@ func insertChildBySequence(parent, child *toolItem, sequence int) {
 
 func (tl *timeline) finishTool(executionID, toolID, result string, data any, dur time.Duration, failed bool, failKind tools.Kind, effects ...string) {
 	key := toolEventKey(executionID, toolID)
-	tl.applyTranscript(transcript.ToolFinished{ExecutionID: executionID, ToolID: toolID, Effect: firstEffectSummary(effects), FailureKind: failKind.String(), DurationMS: dur.Milliseconds(), Failed: failed})
+	tl.applyTranscript(transcript.ToolResult(executionID, toolID, dur, failed, failKind, effects))
 	ref, ok := tl.toolIdx[key]
 	if ok {
 		ref.tool.state = toolOK

@@ -16,12 +16,14 @@ type byteResumeState struct {
 	Target              Target              `json:"target"`
 	SettledTurnID       string              `json:"settled_turn_id"`
 	EventWatermark      uint64              `json:"event_watermark"`
+	PendingCheckpointID string              `json:"pending_checkpoint_id,omitempty"`
 	InitialContinuation InitialContinuation `json:"initial_continuation,omitzero"`
 }
 
 func encodeByteResume(state ResumeState) ([]byte, error) {
 	saved := byteResumeState{Version: 2, Revision: state.Revision, Target: state.Target,
 		SettledTurnID: state.SettledTurnID, EventWatermark: state.EventWatermark,
+		PendingCheckpointID: state.PendingCheckpointID,
 		InitialContinuation: state.InitialContinuation, Context: make([]json.RawMessage, len(state.Context))}
 	for i, message := range state.Context {
 		data, err := runner.MarshalReplayMessage(runner.ReplayMessage{Message: message})
@@ -44,6 +46,7 @@ func decodeByteResume(data []byte) (ResumeState, error) {
 	}
 	state := ResumeState{Version: saved.Version, Revision: saved.Revision, Target: saved.Target,
 		SettledTurnID: saved.SettledTurnID, EventWatermark: saved.EventWatermark,
+		PendingCheckpointID: saved.PendingCheckpointID,
 		InitialContinuation: saved.InitialContinuation, Context: make([]llm.Message, len(saved.Context))}
 	for i, data := range saved.Context {
 		record, err := runner.UnmarshalReplayMessage(data)

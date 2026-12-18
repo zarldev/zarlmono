@@ -164,6 +164,8 @@ func TestLiveRunnerOperationalStateFeedsExecutiveBriefing(t *testing.T) {
 
 type operationalNarrativeProvider struct{ llm.Provider }
 
+func (operationalNarrativeProvider) Name() string { return "operational-narrative-fixture" }
+
 func (operationalNarrativeProvider) Complete(context.Context, llm.CompletionRequest) llm.CompletionStream {
 	return func(yield func(llm.CompletionChunk, error) bool) {
 		yield(llm.CompletionChunk{Content: "narrative"}, nil)

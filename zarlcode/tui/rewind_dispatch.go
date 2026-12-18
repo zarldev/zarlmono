@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -26,6 +27,10 @@ type beforeTurn struct {
 	expectedActive string
 	expectedSource sourceObservation
 	sourceWritten  *atomic.Pointer[sourceWrite]
+	captureStarted time.Time
+	enqueued       time.Time
+	queueWait      time.Duration // set by the UI when this row reaches the FIFO head
+	saveNanos      atomic.Int64  // published by the FIFO before the runner starts
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
 	swarm          *engine.RecordedSwarmActivation
@@ -72,6 +77,7 @@ func (m *UI) durableDispatch() bool {
 }
 
 func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments []llm.ContentPart, queuedID int) tea.Cmd {
+	started := time.Now()
 	reservation, err := m.modeTargetReservation(prompt, queuedID)
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
@@ -85,11 +91,12 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 			}
 		}
 	}()
-	canonical, err := m.timeline.transcriptThread().CaptureCheckpoint()
+	thread := m.timeline.transcriptThread()
+	canonical, err := thread.CaptureCheckpoint()
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
-	_, _, exact, err := reservation.PersistenceSnapshot()
+	exact, err := reservation.SupportsExactCheckpoint()
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
@@ -102,7 +109,7 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 		m.liveOperation.promotingExact = true
 		m.exactResume = true
 	}
-	snapshot, err := m.sessionSnapshotWithContext(nil)
+	snapshot, err := m.snapshotBeforeTurn(thread, canonical)
 	if err != nil {
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
@@ -119,6 +126,7 @@ func (m *UI) enqueueBeforeTurn(op liveTurnOperation, prompt string, attachments 
 		return m.rejectBeforeTurn(op, prompt, attachments, err)
 	}
 	before := &beforeTurn{
+		captureStarted: started,
 		input: rewind.CaptureInput{
 			ID: uuid.NewString(), SessionID: op.sessionID, Workspace: m.settings.WorkspaceRoot(),
 			Boundary: rewind.Boundary{PromptID: op.promptID, PromptText: prompt, HasAttachments: len(attachments) != 0,
@@ -157,32 +165,11 @@ type beforeTurnFailedMsg struct {
 // saveBeforeTurn publishes the guarded recovery row, immutable history and BEFORE
 // checkpoint in one transaction. Retained batches are acknowledged only afterward.
 func saveBeforeTurn(ctx context.Context, store *db.Store, snapshot *sessionSnapshot, input rewind.CaptureInput, expectedActive string, expectedSource db.SessionContentVersion) (db.SessionContentVersion, error) {
-	if !snapshot.exact {
-		version, err := store.CommitCompletedTurnVersioned(ctx, snapshot.record, snapshot.transcript, expectedSource, snapshot.historyBatches...)
-		if err == nil {
-			snapshot.acknowledgeHistory()
-		}
-		return version, err
+	version, err := snapshot.turnWrite().Before(ctx, store, input, expectedActive, expectedSource)
+	if err == nil {
+		snapshot.acknowledgeHistory()
 	}
-	if initial := input.Boundary.InitialContinuation; initial != (rewind.InitialContinuation{}) {
-		branch, err := store.GetSessionBranch(ctx, input.SessionID)
-		if err != nil {
-			return db.SessionContentVersion{}, err
-		}
-		if !initial.Matches(branch) {
-			return db.SessionContentVersion{}, rewind.ErrInvalid
-		}
-	}
-	checkpoint, err := rewind.PrepareHistory(input)
-	if err != nil {
-		return db.SessionContentVersion{}, err
-	}
-	version, err := store.CommitBeforeTurnVersioned(ctx, snapshot.record, snapshot.transcript, checkpoint, expectedActive, expectedSource, snapshot.historyBatches...)
-	if err != nil {
-		return db.SessionContentVersion{}, err
-	}
-	snapshot.acknowledgeHistory()
-	return version, nil
+	return version, err
 }
 
 func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot *sessionSnapshot) (tea.Msg, error) {
@@ -190,9 +177,11 @@ func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot
 	if b.swarm == nil {
 		defer reservation.Release()
 	}
+	started := time.Now()
 	if err := b.save(saveCtx, store, snapshot); err != nil {
 		return nil, err
 	}
+	b.saveNanos.Store(time.Since(started).Nanoseconds())
 	if b.protectExact {
 		if err := reservation.ProtectDurableExactContext(); err != nil {
 			return beforeTurnFailedMsg{prompt: b.input.Boundary.PromptText, attachments: b.attachments, err: err, checkpointSaved: true}, nil
@@ -246,9 +235,10 @@ func (b *beforeTurn) save(ctx context.Context, store *db.Store, snapshot *sessio
 	if err != nil {
 		return err
 	}
-	snapshot.record.ContextJSON, err = encodeSessionJSON(input.Context, "[]")
 	if snapshot.exact {
 		snapshot.record.ContextJSON, err = rewind.EncodeResume(snapshot.transcript.Revision, input.Context, input.Target, input.Boundary.SettledTurnID, input.Boundary.EventWatermark, input.Boundary.InitialContinuation)
+	} else {
+		snapshot.record.ContextJSON, err = encodeSessionJSON(input.Context, "[]")
 	}
 	if err != nil {
 		return err

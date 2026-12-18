@@ -1,6 +1,6 @@
 ---
 title: First run and onboarding
-description: Launch zarlcode in your workspace and choose local defaults or configure a provider from the TUI.
+description: Launch zarlcode in your workspace, connect a hosted account or local model, and choose your defaults.
 ---
 
 zarlcode is designed to start **in the workspace you want to work on**. Normal
@@ -28,16 +28,24 @@ opening the app.
 When no usable provider is selected, zarlcode opens its first-run setup screen instead of
 the normal session picker. Setup never makes a model request.
 
-- Press **`Enter`** to keep the local defaults when they are usable.
-- Press **`Ctrl+S`** to open settings and configure a provider now.
-- Press **`Ctrl+C`** to leave rather than commit setup.
+With no provider selected, the development build starts with **OpenAI Codex** and
+`gpt-6.3-astra` at high reasoning effort. Upgrading does not replace a saved model.
+If your account does not offer Astra, choose a model you have access to instead.
 
-Accepting local defaults is useful when an Ollama, llama.cpp, LM Studio, or other
-compatible local model server is already running. zarlcode configures a model endpoint;
-it does **not** start a model server for you. The choice is saved as a global default,
-so later workspaces inherit it unless you set a workspace-specific value.
+- **`Ctrl+S` → Providers** lets you sign in to Codex or choose a different provider.
+- **`Enter`** accepts the selection once the provider is ready.
+- **`Ctrl+C`** leaves setup without accepting the selection.
 
-![Accepting local defaults during first-run setup](/zarlmono/zarlcode-onboarding-local.gif)
+The first choice becomes your global default. You can change the model for one
+workspace later with **`Ctrl+E`**.
+
+### Use a local model instead
+
+Start your model server first. In **Providers**, choose Ollama or llama.cpp, or add
+an OpenAI-compatible endpoint for a server such as LM Studio. Select a model the
+server offers. zarlcode connects to the server; it does not start it.
+
+![Choosing a local model during first-run setup](/zarlmono/zarlcode-onboarding-local.gif)
 
 ## Configure a cloud provider from the TUI
 
@@ -48,7 +56,7 @@ to choose a model.
 
 The first time you save a secret, zarlcode guides you through passphrase protection for
 the local credential vault. The passphrase protects credentials; it is not requested
-when you only accept local defaults and do not save a secret. See
+when you use a local provider without saving a secret. See
 [Providers and credentials](/zarlmono/zarlcode-providers/) for the full storage,
 unlock, and backup model.
 

@@ -39,7 +39,9 @@ A sudden process or machine failure can still lose the newest unflushed streamin
 
 Each transcript has a monotonically increasing revision and checksum. Entry updates and transcript metadata commit in one SQLite transaction. Reads also use one transaction so metadata and rows always come from the same snapshot.
 
-Composer drafts are separate session state. Draft text is saved with its own debounce, restored on resume, and cleared after an accepted submission.
+Composer drafts are saved separately from the transcript, after a short pause in editing.
+A draft can contain just an image. Resuming restores it to the composer without sending
+it to the model. An accepted submission clears the draft.
 
 For implementation details, see [Turn lifecycle and settlement](/zarlmono/turn-lifecycle/).
 It traces runtime completion, event application, and durable commits separately,
@@ -47,7 +49,14 @@ including save failures, queued input, rewind, and shutdown.
 
 ## Resume and interruption recovery
 
-`zarlcode --continue` selects the latest session for the current workspace. The intro screen can resume any listed session.
+Run `zarlcode --continue` in the original workspace to try its **active session** first.
+For example, if you reopened an older conversation, it can be active even though
+another session was created more recently. To choose a particular conversation,
+launch `zarlcode` without flags and select it on the intro screen.
+
+If there is no active session, zarlcode checks other saved sessions in that workspace.
+Some errors stop the search. In particular, if a saved rewind branch needs recovery,
+zarlcode will not silently switch back to the original conversation.
 
 On resume, zarlcode:
 
@@ -64,6 +73,10 @@ A session without a canonical transcript, or with a corrupt transcript, is rejec
 [Compaction](/zarlmono/compaction/) only changes the model context sent to later provider calls. It may summarize or trim older model messages while keeping tool-call linkage valid.
 
 The canonical transcript remains unchanged, so browsing, resuming, and exporting a session do not lose earlier visible events when context pressure causes compaction.
+
+Manual compaction does not submit your draft. If the summary was created but could
+not be saved, [retry the save](/zarlmono/troubleshooting/#a-compaction-save-fails)
+instead of requesting a second summary.
 
 ## Export and deletion
 

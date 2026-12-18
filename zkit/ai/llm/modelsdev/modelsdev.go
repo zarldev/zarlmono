@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,12 +102,21 @@ type Source struct {
 	hasSnap   bool
 	refreshMu sync.Mutex
 	retryAt   time.Time
+	refresh   chan<- struct{}
 }
 
 // WithTTL sets the duration after which a cached snapshot is
 // considered stale and re-fetched. Default is 6h.
 func WithTTL(d time.Duration) options.Option[Source] {
 	return func(s *Source) { s.ttl = d }
+}
+
+// WithRefreshSignal makes ordinary lookups use only the in-memory snapshot.
+// Missing or stale data triggers a nonblocking signal. The caller owns the
+// channel, must keep it open, and calls Warm from its own worker. With a nil
+// channel lookups load synchronously, as they do by default.
+func WithRefreshSignal(ch chan<- struct{}) options.Option[Source] {
+	return func(s *Source) { s.refresh = ch }
 }
 
 // WithBaseURL overrides the models.dev endpoint (test seam).
@@ -134,7 +144,7 @@ func New(store cache.Cache[string, Snapshot], opts ...options.Option[Source]) *S
 // "gemini", "deepseek", "google-vertex", etc.) — the alias map
 // translates to models.dev keys internally.
 func (s *Source) Lookup(ctx context.Context, providerKey, model string) (Entry, bool) {
-	snap, ok, _ := s.ensureSnapshot(ctx)
+	snap, ok := s.lookupSnapshot(ctx)
 	if !ok {
 		return Entry{}, false
 	}
@@ -186,7 +196,7 @@ func (s *Source) LookupModelCached(providerKey string, model llm.ModelID) (Model
 // match when matching catalogue entries disagree on intrinsic limits or
 // capabilities.
 func (s *Source) LookupIntrinsic(ctx context.Context, model string) (Intrinsic, bool) {
-	snap, ok, _ := s.ensureSnapshot(ctx)
+	snap, ok := s.lookupSnapshot(ctx)
 	if !ok {
 		return Intrinsic{}, false
 	}
@@ -265,12 +275,31 @@ func modelBaseName(model string) string {
 	return model
 }
 
+func (s *Source) lookupSnapshot(ctx context.Context) (Snapshot, bool) {
+	if s.refresh == nil {
+		snap, ok, _ := s.ensureSnapshot(ctx)
+		return snap, ok
+	}
+	s.mu.RLock()
+	snap, ok, retryAt := s.snapshot, s.hasSnap, s.retryAt
+	s.mu.RUnlock()
+	if (!ok || time.Since(snap.FetchedAt) > s.ttl) && !time.Now().Before(retryAt) && ctx.Err() == nil {
+		select {
+		case s.refresh <- struct{}{}:
+		default:
+		}
+	}
+	return snap, ok
+}
+
 // Warm ensures a fresh-enough snapshot is cached, fetching one when the
 // cache is empty or stale. Call it once at startup (in a
 // lifecycle-managed goroutine) so subsequent Lookup calls are cache hits
 // and never block the caller on HTTP. The returned error is for logging
 // only — a failure is non-fatal, since Lookup serves a stale snapshot
 // when one exists and the static tables when one doesn't.
+// After a cold fetch fails, Warm reports unavailability without retrying
+// for one minute. Caller cancellation does not start this cooldown.
 func (s *Source) Warm(ctx context.Context) error {
 	_, _, err := s.ensureSnapshot(ctx)
 	return err
@@ -298,14 +327,21 @@ func (s *Source) ensureSnapshot(ctx context.Context) (Snapshot, bool, error) {
 	defer s.refreshMu.Unlock()
 
 	s.mu.RLock()
-	snap, ok = s.snapshot, s.hasSnap
+	snap, ok, retryAt = s.snapshot, s.hasSnap, s.retryAt
 	s.mu.RUnlock()
-	if ok && time.Since(snap.FetchedAt) <= s.ttl {
+	if ok && (time.Since(snap.FetchedAt) <= s.ttl || time.Now().Before(retryAt)) {
 		return snap, true, nil
 	}
 
 	cached, gotFromCache := snap, ok
 	if !ok {
+		// Another cold lookup may have finished while we waited for refreshMu.
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, false, fmt.Errorf("modelsdev: load snapshot: %w", err)
+		}
+		if time.Now().Before(retryAt) {
+			return Snapshot{}, false, errors.New("modelsdev: no snapshot available during refresh backoff")
+		}
 		var gerr error
 		cached, gerr = s.store.Get(ctx, snapshotKey)
 		gotFromCache = gerr == nil && cached.Schema == snapshotSchema
@@ -321,15 +357,16 @@ func (s *Source) ensureSnapshot(ctx context.Context) (Snapshot, bool, error) {
 	}
 	fresh, ferr := s.fetch(ctx)
 	if ferr != nil {
-		// Serve stale if we had one in memory or on disk; otherwise no usable
-		// snapshot. Keep it process-local so subsequent lookups do not repeat the
-		// same disk read while the upstream is unavailable.
+		// Back off even without a stale snapshot. Otherwise every metadata
+		// lookup during an outage pays for another blocking HTTP refresh.
+		s.mu.Lock()
 		if gotFromCache {
-			s.mu.Lock()
 			s.snapshot, s.hasSnap = cached, true
-			s.retryAt = time.Now().Add(time.Minute)
-			s.mu.Unlock()
 		}
+		if gotFromCache || ctx.Err() == nil {
+			s.retryAt = time.Now().Add(time.Minute)
+		}
+		s.mu.Unlock()
 		return cached, gotFromCache, ferr
 	}
 	s.mu.Lock()

@@ -40,13 +40,13 @@ cd /path/to/your/workspace
 zarlcode
 ```
 
-On first run, press `Enter` to accept local defaults or `Ctrl+S` to configure a provider
-from settings. Sessions open in Build mode; press `Shift+Tab` to investigate in read-only
+On first run, press `Ctrl+S` to configure a provider or `Enter` to accept a usable
+selection. Sessions open in Build mode; press `Shift+Tab` to investigate in read-only
 Plan mode, then press it again when you want the agent to build. You do not need
 `zarlcode init`, `keys`, or a headless flag to begin.
 
-- [**First run and onboarding**](/zarlmono/zarlcode-onboarding/) — install, choose local
-  defaults or configure a provider, and understand first-run vault setup.
+- [**First run and onboarding**](/zarlmono/zarlcode-onboarding/) — install, choose a
+  local or hosted model, and understand first-run vault setup.
 - [**Your first workflow**](/zarlmono/zarlcode-workflow/) — Plan, Build, inspect diffs,
   and resume a local session.
 - [**Interface guide**](/zarlmono/zarlcode-interface/) — timeline, cockpit, working set,

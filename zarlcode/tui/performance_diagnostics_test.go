@@ -1,10 +1,12 @@
 package tui_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zarldev/zarlmono/zarlcode/tui"
@@ -12,6 +14,29 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
+
+func TestPerformanceDiagnosticsInputAndSave(t *testing.T) {
+	f := newBeforeFixture(t)
+	f.provider.check = func(context.Context) {}
+	f.ui.SetStartupReady(true)
+	f.ui.Update(tea.WindowSizeMsg{Width: 120, Height: 42})
+	f.ui.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	_ = f.ui.View()
+	frame := f.ui.PerformanceDiagnostics().LastInputFrame
+	if frame <= 0 {
+		t.Fatal("missing input frame timing")
+	}
+	settleRewindTurn(t, f, "timing")
+	p := f.ui.PerformanceDiagnostics()
+	if p.BeforeCaptureDuration <= 0 || p.BeforeQueueDuration < 0 || p.BeforeSaveDuration <= 0 || p.LastInputFrame != frame {
+		t.Fatal("missing recovery-save timing or unrelated event replaced input timing")
+	}
+	f.ui.Update(teasink.ConversationStartedMsg{TaskID: "independent"})
+	p = f.ui.PerformanceDiagnostics()
+	if p.BeforeCaptureDuration != 0 || p.BeforeQueueDuration != 0 || p.BeforeSaveDuration != 0 {
+		t.Fatal("unrelated task inherited the previous recovery-save timing")
+	}
+}
 
 func TestPerformanceDiagnosticsOwnedAndRootOnly(t *testing.T) {
 	ui := tui.New()

@@ -11,7 +11,6 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm/backends"
 	"github.com/zarldev/zarlmono/zkit/ai/llm/openai"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
-	"github.com/zarldev/zarlmono/zkit/options"
 )
 
 // ErrRuntimeBusy means an admission reservation conflicts with runtime work,
@@ -217,6 +216,17 @@ func (r *RuntimeReservation) Snapshot() ([]llm.Message, rewind.Target, error) {
 	return messages, target, nil
 }
 
+// SupportsExactCheckpoint checks the reserved route without copying conversation
+// history. The writer still takes the authoritative snapshot before publication.
+func (r *RuntimeReservation) SupportsExactCheckpoint() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return false, ErrRuntimeBusy
+	}
+	return r.owner.checkpointTargetSupported(r.owner.RunTarget()), nil
+}
+
 // PersistenceSnapshot returns owned context and non-secret target metadata for
 // ordinary durable saves. exact reports whether this route supports exact
 // checkpoints; false does not prevent ordinary conversation dispatch or saving.
@@ -261,10 +271,10 @@ func checkpointTarget(target RunTarget) rewind.Target {
 // resumes during execution, while new reservations remain excluded through
 // context commit and child drain.
 func (r *RuntimeReservation) RunTurn(ctx context.Context, prompt string, attachments []llm.ContentPart) error {
-	return r.runTurn(ctx, prompt, attachments)
+	return r.runTurn(ctx, prompt, attachments, nil)
 }
 
-func (r *RuntimeReservation) runTurn(ctx context.Context, prompt string, attachments []llm.ContentPart, historyOptions ...options.Option[runner.Runner]) error {
+func (r *RuntimeReservation) runTurn(ctx context.Context, prompt string, attachments []llm.ContentPart, recording turnOptionsFactory) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.active {
@@ -294,7 +304,7 @@ func (r *RuntimeReservation) runTurn(ctx context.Context, prompt string, attachm
 		r.owner.admission.mu.Unlock()
 		r.active = false
 		converted = true
-	}, historyOptions...)
+	}, recording)
 }
 
 // RestoreCheckpoint activates validated context and a prebuilt exact target

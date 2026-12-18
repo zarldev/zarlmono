@@ -27,7 +27,7 @@ The layout is responsive. At **≥160 columns** the cockpit sidebar
 shows; below that it collapses and the timeline goes full-width.
 
 When you launch `zarlcode` with no flags, an unconfigured installation opens the
-**first-run screen**. Press `Enter` to accept local defaults or `Ctrl+S` to configure a
+**first-run screen**. Press `Enter` to accept a usable selection or `Ctrl+S` to configure a
 provider. Once configured, launch opens the usual **intro screen**: type a task to start
 fresh or choose a saved session to resume. The overlay shortcuts below activate once you
 are past the intro and in the main UI. See [First run and onboarding](/zarlmono/zarlcode-onboarding/)
@@ -35,7 +35,10 @@ for the setup path.
 
 Saved-session rows are ordered with pinned sessions first, then by recent activity. Focus the session list and press `/` to search, `p` to pin or unpin, `Ctrl+N` to rename, or `d` to permanently delete that local session—including its canonical transcript and saved draft—after confirmation. Rows also summarize message, plan, changed-file, model/agent, and pending-draft state.
 
-Composer text is a debounced, session-local draft in SQLite. If you quit before submitting, resume that session to continue editing; an accepted submission clears the draft, and deleting the session removes it.
+Resume the same session to keep editing a saved draft. The composer can restore
+text and image attachments, including an image without a caption. Opening a
+session does not send the draft. An accepted submission clears it; deleting the
+session removes it. If a save fails, see [draft recovery](/zarlmono/troubleshooting/#a-compaction-save-fails).
 
 Resume requires a valid canonical transcript. If it is missing, empty, or fails integrity validation, zarlcode refuses to resume instead of falling back to compacted model context or showing a partial reconstruction.
 

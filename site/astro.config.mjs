@@ -64,6 +64,7 @@ export default defineConfig({
           label: 'Project',
           collapsed: true,
           items: [
+            { label: 'Changelog', link: 'https://github.com/zarldev/zarlmono/blob/main/CHANGELOG.md' },
             { label: 'Feature coverage', slug: 'feature-coverage' },
             { label: 'SWE-bench evaluation', slug: 'swebench-eval' },
           ],

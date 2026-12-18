@@ -99,14 +99,19 @@ func TestBeforeCheckpointFailureRetainsPromptAndReleasesReservation(t *testing.T
 	fixture := newBeforeFixture(t)
 	fixture.provider.check = func(context.Context) { t.Fatal("provider dispatched without BEFORE") }
 	fixture.ui.SetStartupReady(true)
+	fixture.ui.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	cmd := fixture.ui.Submit("keep this prompt")
+	fixture.ui.Update(tea.KeyPressMsg{Code: 'd', Text: "draft during save"})
 	if err := fixture.store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	cmd()
 	fixture.applyEvents()
-	if fixture.ui.ComposerText() != "keep this prompt" {
-		t.Fatal("prompt lost")
+	if view := fixture.ui.View().Content; singleUserRow(view, "keep this prompt") || strings.Contains(view, "Pending…") || strings.Contains(strings.Join(fixture.ui.RenderTranscript(100, 30), "\n"), "keep this prompt") {
+		t.Fatal("rejected input remained pending or entered the transcript")
+	}
+	if got := fixture.ui.ComposerText(); got != "keep this prompt\n\ndraft during save" {
+		t.Fatalf("lost submitted prompt or next draft: %q", got)
 	}
 	if !strings.Contains(fixture.ui.ToastText(), "not dispatched") {
 		t.Fatal("missing failure notice")
@@ -119,28 +124,30 @@ func TestBeforeCheckpointFailureRetainsPromptAndReleasesReservation(t *testing.T
 }
 
 type beforeFixture struct {
-	ui       *tui.UI
-	live     *engine.LiveRunner
-	store    *db.Store
-	ws       code.Workspace
-	provider *beforeProvider
-	sink     *teasink.Sink
-	mu       sync.Mutex
-	events   []tea.Msg
+	ui        *tui.UI
+	live      *engine.LiveRunner
+	store     *db.Store
+	storePath string
+	ws        code.Workspace
+	provider  *beforeProvider
+	sink      *teasink.Sink
+	mu        sync.Mutex
+	events    []tea.Msg
 }
 
-func newBeforeFixture(t *testing.T, opts ...options.Option[engine.LiveRunner]) *beforeFixture {
+func newBeforeFixture(t testing.TB, opts ...options.Option[engine.LiveRunner]) *beforeFixture {
 	t.Helper()
 	ws, err := code.NewWorkspace(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+	path := filepath.Join(t.TempDir(), "state.db")
+	store, err := db.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	f := &beforeFixture{ws: ws, store: store, provider: &beforeProvider{}}
+	f := &beforeFixture{ws: ws, store: store, storePath: path, provider: &beforeProvider{}}
 	f.sink = teasink.New(func(msg tea.Msg) { f.mu.Lock(); f.events = append(f.events, msg); f.mu.Unlock() })
 	t.Cleanup(f.sink.Close)
 	opts = append(opts, engine.WithLiveSink(f.sink))

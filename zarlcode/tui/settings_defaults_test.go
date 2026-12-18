@@ -14,7 +14,7 @@ import (
 func TestSettingsDisplaysApplicationDefaults(t *testing.T) {
 	ui := newSettingsLayoutUI(t, 180, 70)
 	for category, rows := range []map[string]string{
-		{"provider": "openai-codex", "model": "gpt-6-astra", "reasoning effort": "high"},
+		{"provider": "openai-codex", "model": "gpt-6.3-astra", "reasoning effort": "high"},
 		nil, nil,
 		{"reserve tokens": "5120", "tool result max kb": "512", "tool result max lines": "3500", "model": "gpt-6-sol"},
 		{"max iterations": "900", "spawn max iterations": "300", "max concurrent": "20", "program parallel calls": "16", "explore provider": "deepseek", "verify model": "gpt-6-luna"},

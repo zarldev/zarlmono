@@ -84,6 +84,16 @@ func (r providerKeyResolver) GetKey(ctx context.Context, provider string) (strin
 // encryption is supported. Unsupported credential rows are retained until the
 // user explicitly replaces them.
 func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.PassphraseFunc) (*Settings, error) {
+	return openSettings(ctx, wsRoot, passphrase, nil)
+}
+
+// OpenInteractiveSettings opens settings like OpenSettings, but interactive
+// provider lookups use cached or static metadata while the worker refreshes it.
+func OpenInteractiveSettings(ctx context.Context, wsRoot string, passphrase vault.PassphraseFunc) (*Settings, error) {
+	return openSettings(ctx, wsRoot, passphrase, make(chan struct{}))
+}
+
+func openSettings(ctx context.Context, wsRoot string, passphrase vault.PassphraseFunc, refresh chan struct{}) (*Settings, error) {
 	store, err := db.Open(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("open state.db: %w", err)
@@ -116,7 +126,26 @@ func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.Passphras
 			v = nil
 		}
 	}
-	s := NewSettings(store, v, newModelsDevSource(), wsRoot)
+	endpoint, err := svc.LiteLLMBaseURL(ctx)
+	invalid := errors.Is(err, prefs.ErrInvalidLiteLLMGateway)
+	if err != nil && !invalid {
+		_ = store.Close()
+		return nil, fmt.Errorf("load LiteLLM gateway: %w", err)
+	}
+	defs := backends.BuiltinDefinitions()
+	for i, def := range defs {
+		if def.AdapterType != backends.AdapterTypes.LITELLM {
+			continue
+		}
+		if invalid {
+			// Keep the row editable, but never send a saved key to a fallback.
+			defs[i].Enabled = false
+			defs[i].BaseURL = ""
+		} else if endpoint != "" {
+			defs[i].BaseURL = endpoint
+		}
+	}
+	s := newSettings(store, v, newModelsDevSource(refresh), wsRoot, defs)
 	s.ownsStore = true
 	if v != nil {
 		if n, merr := s.Svc.MigrateCredentialProtection(ctx); merr != nil {
@@ -129,7 +158,7 @@ func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.Passphras
 		_ = store.Close()
 		return nil, fmt.Errorf("reload provider registry: %w", err)
 	}
-	s.startModelsDevWarm(ctx)
+	s.startModelsDevWarm(ctx, refresh)
 	return s, nil
 }
 
@@ -138,19 +167,17 @@ func OpenSettings(ctx context.Context, wsRoot string, passphrase vault.Passphras
 // application-lifecycle operations; callers using this composition seam retain
 // ownership of store and must close it themselves.
 func NewSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot string) *Settings {
+	return newSettings(store, v, src, wsRoot, backends.BuiltinDefinitions())
+}
+
+func newSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot string, defs []backends.ProviderDefinition) *Settings {
 	svc := prefs.NewService(store, v, wsRoot)
 	reg := backends.NewRegistry(
+		backends.WithProviderDefinitions(defs),
 		backends.WithStore(store),
 		backends.WithSettingsService(providerKeyResolver{svc: svc}),
 		backends.WithModelsDevSource(src),
 	)
-	return newSettings(store, svc, reg, src, wsRoot)
-}
-
-// newSettings joins ready dependencies into a Settings value. It lets engine
-// tests provide every dependency without opening resources, reloading rows, or
-// starting workers.
-func newSettings(store *db.Store, svc *prefs.Service, reg *backends.ProviderRegistry, src *modelsdev.Source, wsRoot string) *Settings {
 	return &Settings{Store: store, Svc: svc, Registry: reg, wsRoot: wsRoot, modelsDev: src}
 }
 
@@ -229,7 +256,7 @@ func (s *Settings) SetupCredentialVaultAndSetMCPServer(
 // lives under ~/.zarlcode/cache/modelsdev for cross-restart persistence;
 // if that directory can't be resolved it downgrades to a per-process
 // temp cache (NewFileCache never fails).
-func newModelsDevSource() *modelsdev.Source {
+func newModelsDevSource(refresh chan<- struct{}) *modelsdev.Source {
 	var store cache.Cache[string, modelsdev.Snapshot]
 	if dir, err := home.CacheDir(); err == nil {
 		store = cache.NewFileCache[string, modelsdev.Snapshot](
@@ -238,25 +265,29 @@ func newModelsDevSource() *modelsdev.Source {
 	} else {
 		store = cache.NewFileCache[string, modelsdev.Snapshot]()
 	}
-	return modelsdev.New(store)
+	return modelsdev.New(store, modelsdev.WithRefreshSignal(refresh))
 }
 
-// startModelsDevWarm primes the models.dev snapshot cache off the hot
-// path so the first ResolveCost / ResolveCapabilities lookup is a cache
-// hit instead of a blocking HTTP fetch. The goroutine is owned by the
-// Settings handle and cancelled in Close — not fire-and-forget. Called
-// only from OpenSettings (real startup), never from the NewSettings
-// injection seam, so tests don't reach for the network.
-func (s *Settings) startModelsDevWarm(ctx context.Context) {
-	if s == nil || s.modelsDev == nil {
-		return
-	}
+// startModelsDevWarm primes the cache once. Interactive lookups can request
+// more work after expiry. The unbuffered signal coalesces requests while a
+// refresh is already running; Close cancels and joins the sole worker.
+func (s *Settings) startModelsDevWarm(ctx context.Context, refresh <-chan struct{}) {
 	warmCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := s.modelsDev.Warm(warmCtx); err != nil && warmCtx.Err() == nil {
-			slog.WarnContext(warmCtx, "models.dev warm", "err", err)
+		for warmCtx.Err() == nil {
+			if err := s.modelsDev.Warm(warmCtx); err != nil && warmCtx.Err() == nil {
+				slog.WarnContext(warmCtx, "models.dev warm", "err", err)
+			}
+			if refresh == nil {
+				return
+			}
+			select {
+			case <-warmCtx.Done():
+				return
+			case <-refresh:
+			}
 		}
 	}()
 	s.warmCancel = cancel

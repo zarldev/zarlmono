@@ -51,19 +51,24 @@ import (
 
 // collectContent keeps the final reported usage snapshot, including on failure.
 // Provider streams report cumulative usage, not additive per-chunk deltas.
-func collectContent(stream llm.CompletionStream, operation string) (string, *llm.Usage, error) {
+func collectContent(stream llm.CompletionStream, operation string, observed *Inference) (string, error) {
 	var content strings.Builder
-	var usage *llm.Usage
 	for chunk, err := range stream {
-		if err != nil {
-			return "", usage, fmt.Errorf("compact.%s: stream: %w", operation, err)
-		}
 		if chunk.UsageReported {
-			usage = new(chunk.Usage)
+			observed.Usage = new(chunk.Usage)
+		}
+		if chunk.PricingUsage != nil {
+			observed.PricingUsage = new(chunk.PricingUsage.Clone())
+		}
+		if chunk.Execution != nil {
+			observed.Execution = new(chunk.Execution.Clone())
+		}
+		if err != nil {
+			return "", fmt.Errorf("compact.%s: stream: %w", operation, err)
 		}
 		content.WriteString(chunk.Content)
 	}
-	return strings.TrimSpace(content.String()), usage, nil
+	return strings.TrimSpace(content.String()), nil
 }
 
 // Engine labels for the built-in compactors, as reported on

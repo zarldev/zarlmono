@@ -15,8 +15,7 @@ import (
 // the requested model, invalid control values, and conflicting controls.
 var ErrInvalidThinkingConfig = errors.New("invalid google thinking configuration")
 
-// thinkingLevelXHigh is the documented GenerateContent level for Hydrogen.
-// genai v1.76.0 serializes it on both backends but has no named constant for it.
+// Neon and Hydrogen accept XHIGH even in SDK versions without a named constant.
 const thinkingLevelXHigh genai.ThinkingLevel = "XHIGH"
 
 const (
@@ -46,9 +45,9 @@ func modelThinkingPolicy(model string) thinkingPolicy {
 		return thinkingPolicy{minimum: 512, maximum: 24576, off: true}
 	case "gemini-3-pro-preview":
 		return thinkingPolicy{levels: []genai.ThinkingLevel{genai.ThinkingLevelLow, genai.ThinkingLevelHigh}}
-	case thinkingFlash38, thinkingArgon, "gemini-4-carbon", "gemini-3.1-pro-preview":
+	case thinkingFlash38, thinkingArgon, modelGemini4Carbon, "gemini-3.1-pro-preview":
 		return thinkingPolicy{levels: []genai.ThinkingLevel{genai.ThinkingLevelLow, genai.ThinkingLevelMedium, genai.ThinkingLevelHigh}}
-	case "gemini-4-hydrogen":
+	case modelGemini4Hydrogen, modelGemini4Neon:
 		return thinkingPolicy{levels: []genai.ThinkingLevel{genai.ThinkingLevelLow, genai.ThinkingLevelMedium, genai.ThinkingLevelHigh, thinkingLevelXHigh}}
 	case "gemini-3.6-flash", thinkingFlash35, "gemini-3.5-flash-lite",
 		"gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite":

@@ -6,6 +6,7 @@ import (
 
 const (
 	modelGPT63Astra    = "gpt-6.3-astra"
+	modelGPT62Astra    = "gpt-6.2-astra"
 	modelGPT6Astra     = "gpt-6-astra"
 	modelGPT61Sol      = "gpt-6.1-sol"
 	modelGPT6Sol       = "gpt-6-sol"
@@ -58,7 +59,8 @@ type modelPreset struct {
 // are intentionally not listed; they may remain API-key-only, but zarlcode's
 // openai-codex backend uses ChatGPT OAuth.
 var presetModels = []modelPreset{
-	{ID: modelGPT63Astra, BaseModel: modelGPT63Astra, Description: "GPT-6.3 Astra", ContextWindow: 922_000},
+	{ID: modelGPT63Astra, BaseModel: modelGPT63Astra, Description: "GPT-6.3 Astra", ContextWindow: gpt6ContextWindow},
+	{ID: modelGPT62Astra, BaseModel: modelGPT62Astra, Description: "GPT-6.2 Astra", ContextWindow: gpt6ContextWindow},
 	{ID: modelGPT61Sol, BaseModel: modelGPT61Sol, Description: "GPT-6.1 Sol (coding/agentic)", ContextWindow: gpt6ContextWindow},
 	{ID: modelGPT6Astra, BaseModel: modelGPT6Astra, Description: "GPT-6 Astra", ContextWindow: gpt6ContextWindow},
 	{ID: modelGPT6Sol, BaseModel: modelGPT6Sol, Description: "GPT-6 Sol (coding/agentic)", ContextWindow: gpt6ContextWindow},
@@ -124,6 +126,7 @@ func ContextWindowFor(id string) int {
 // what the active model actually accepts.
 var effortVariants = map[string][]reasoningEffort{
 	modelGPT63Astra: gpt56Efforts(),
+	modelGPT62Astra: gpt56Efforts(),
 	modelGPT61Sol:   gpt56Efforts(),
 	modelGPT6Astra:  gpt56Efforts(),
 	modelGPT6Sol:    gpt56Efforts(),

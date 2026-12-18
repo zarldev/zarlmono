@@ -50,7 +50,7 @@ zarlcode keys oauth openai-codex
 ```
 
 On an interactive first run with no explicit provider, zarlcode opens the setup
-screen. The default target is `openai-codex/gpt-6-astra` with high reasoning;
+screen. The default target is `openai-codex/gpt-6.3-astra` with high reasoning;
 connect your Codex account or use `Ctrl+S` to choose another provider/model.
 When the selected provider is usable, `Enter` accepts it without making a model
 request. Credentials remain encrypted, and headless runs never enter the wizard.
@@ -102,6 +102,8 @@ There is no passphrase recovery or environment-variable fallback. Use
 
 zarlcode configures model endpoints but does not start model servers. Start Ollama, llama.cpp, LM Studio, or another OpenAI-compatible server yourself, then launch zarlcode and select or add the provider in **Settings → Providers** (`Ctrl+S`) or the model picker (`Ctrl+E`). Do not assume zero-config local inference unless you have already tested the server and model outside zarlcode.
 
+For the built-in **LiteLLM** provider, open **Settings → Providers**, highlight **LiteLLM**, and press **`e`**. Press **Ctrl+U** to clear the field, enter the trusted gateway root (e.g. `https://gateway.example.com/proxy`), then press **Enter** and restart zarlcode. The endpoint is saved for this workspace. A trailing `/v1` is removed automatically; save a blank field to reset the override. The native adapter adds its own protocol paths and sends your existing LiteLLM key to this gateway. Set the key separately with **Enter** on the provider row.
+
 ### The loop to try first
 
 1. Start in **Plan** mode and ask for a design before mutation: “read the code and propose the smallest safe change.”
@@ -135,8 +137,12 @@ model works, instead of disappearing into a log stream.
 Quality-of-life state is local too: composer drafts survive an early quit, saved sessions can be searched, pinned, renamed, or deleted from the intro screen, and `Ctrl+K` provides a searchable command palette. Active turns best-effort prevent system sleep, while configurable terminal bells can notify you when work completes.
 
 Sessions are local and resumable. Provider keys live in the local vault,
-workspace settings can override global defaults, and `zarlcode -continue` picks
-up the last session for the current repo.
+workspace settings can override global defaults, and `zarlcode -continue` tries
+this workspace's active session first. To pick a different conversation, launch
+without flags and search the session list with `/`. Resuming restores saved text
+and image drafts without sending them. If manual compaction finishes but cannot
+save, [retry the save](https://zarldev.github.io/zarlmono/troubleshooting/#a-compaction-save-fails)
+instead of asking the model to summarize again.
 
 The visible timeline is backed by a canonical, renderer-independent transcript in
 `~/.zarlcode/state.db`. Provider-facing model context is stored separately and may be
@@ -150,7 +156,7 @@ Model switching and headless runs are especially useful for open-LLM and eval-he
 
 ```bash
 zarlcode                               # launch interactive TUI
-zarlcode -continue                     # resume last session in this workspace
+zarlcode -continue                     # resume the active workspace session
 zarlcode --headless --prompt-file t.md # run one task without the TUI
 zarlcode keys list                     # view stored provider keys, masked
 zarlcode doctor                        # run offline, read-only readiness checks
@@ -370,6 +376,11 @@ zarlcode --headless --max-iter 20 --prompt-file task.md  # Override iteration ca
 ```
 
 Exit codes: 0 = completed, 1 = max iterations / cancelled, 2 = error, 4 = bad invocation. Summary goes to stderr; final answer to stdout. Headless runs are recorded in `state.db` alongside interactive sessions.
+
+For Go callers, [`engine.OpenContinuation`](engine/continuation.go) accepts a
+session ID and a matching target for one new turn from a settled exact checkpoint.
+This is separate from running a one-shot CLI task. See the
+[continuation lifecycle](https://zarldev.github.io/zarlmono/turn-lifecycle/#continue-a-saved-session-in-go).
 
 ## Prompt customization
 

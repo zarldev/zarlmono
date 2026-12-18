@@ -53,7 +53,7 @@ const (
 	// DefaultProvider selects the built-in Codex account backend at startup.
 	DefaultProvider = "openai-codex"
 	// DefaultModel selects the main coding model for the default provider.
-	DefaultModel = "gpt-6-astra"
+	DefaultModel = "gpt-6.3-astra"
 	// DefaultCodexEffort requests high reasoning when the model supports it.
 	DefaultCodexEffort = "high"
 	// DefaultDecomposeJudge enables LLM verdicts for repeatedly failing tools.

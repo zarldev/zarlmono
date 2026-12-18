@@ -32,11 +32,33 @@ type PerformanceDiagnostics struct {
 	ReportedCompletionTokens                         int
 	ReportedTokensPerSecond                          float64
 	UsageReported                                    bool
+	// BeforeCaptureDuration covers synchronous reservation and snapshot work.
+	BeforeCaptureDuration time.Duration
+	// BeforeQueueDuration measures enqueue to FIFO head, excluding command scheduling.
+	BeforeQueueDuration time.Duration
+	// BeforeSaveDuration covers the recovery save, excluding FIFO wait and model execution.
+	BeforeSaveDuration time.Duration
+	// LastInputFrame is the latest UI key/paste to frame construction time, not terminal paint.
+	LastInputFrame time.Duration
+}
+
+// The BEFORE operation stays at the head of the FIFO through runner delivery.
+// A standalone root or a different generation has no matching save to report.
+func (m *UI) observeBeforeSaveTiming() {
+	current, op := m.sessionPersistCurrent, m.liveOperation
+	if op == nil || op.sessionID != m.session.ID || current == nil ||
+		current.before == nil || current.beforeGeneration != op.generation {
+		return
+	}
+	m.session.Run.performance.BeforeCaptureDuration = current.before.enqueued.Sub(current.before.captureStarted)
+	m.session.Run.performance.BeforeQueueDuration = current.before.queueWait
+	m.session.Run.performance.BeforeSaveDuration = time.Duration(current.before.saveNanos.Load())
 }
 
 // PerformanceDiagnostics returns an owned transient snapshot for the current or last root task.
 func (m *UI) PerformanceDiagnostics() PerformanceDiagnostics {
 	p := m.session.Run.performance
+	p.LastInputFrame = m.lastInputFrame
 	if p.TimeToFirstOutput != nil {
 		p.TimeToFirstOutput = new(*p.TimeToFirstOutput)
 	}
@@ -104,6 +126,13 @@ func (m *UI) performanceLines(width int) []string {
 		fmt.Sprintf("attempt %d · first output %s", p.LastAttempt, first),
 		fmt.Sprintf("completed iterations %d (partial phases)", p.CompletedIterations),
 		fmt.Sprintf("prep %s · tools %s", p.RequestPreparationDuration.Round(time.Millisecond), p.ToolDispatchDuration.Round(time.Millisecond)),
+	}
+	if p.BeforeSaveDuration > 0 {
+		lines = append(lines, fmt.Sprintf("capture %s · queue %s", p.BeforeCaptureDuration.Round(time.Microsecond), p.BeforeQueueDuration.Round(time.Microsecond)))
+		lines = append(lines, "before-turn save "+p.BeforeSaveDuration.Round(time.Microsecond).String())
+	}
+	if p.LastInputFrame > 0 {
+		lines = append(lines, "last input → frame "+p.LastInputFrame.Round(time.Microsecond).String())
 	}
 	if p.LastAttemptUsageReported {
 		lines = append(lines, fmt.Sprintf("attempt cache read %d · create %d", p.LastAttemptUsage.CachedTokens, p.LastAttemptUsage.CacheCreationTokens))

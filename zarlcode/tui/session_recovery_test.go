@@ -461,3 +461,48 @@ func TestSessionRecoveryRetryRestoresIntoFreshRunner(t *testing.T) {
 		t.Fatal("retry/resume invoked provider")
 	}
 }
+
+func TestSettledSessionRestoresIntoFreshFrontend(t *testing.T) {
+	f := newBeforeFixture(t)
+	calls := 0
+	f.provider.check = func(context.Context) { calls++ }
+	settleRewindTurn(t, f, "completed input")
+	f.ui.Update(tea.PasteMsg{Content: "unsent draft"})
+	ctx := t.Context()
+	if err := f.ui.FlushSessionPersistence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := f.ui.SessionIdentity()
+	state, err := f.store.GetSessionResumeState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := engine.PrepareSavedSession(state, id, f.ws.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := prepared.Snapshot()
+	if snapshot.ExactHead.SettledTurnID == "" || snapshot.RecoveryNeeded {
+		t.Fatal("not a settled exact head")
+	}
+	live := engine.NewLiveRunner(f.provider, f.ws, "saved-model")
+	defer live.Close(ctx)
+	live.SetProviderSpec(f.provider, engine.ProviderSpec{Name: "openai", Model: "saved-model"})
+	settings := engine.NewSettings(f.store, nil, nil, f.ws.Root())
+	settings.Registry = nil
+	restarted := tui.New()
+	restarted.SetSettings(settings)
+	restarted.SetLiveRunner(live)
+	if err := restarted.ResumeLatestSavedSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || restarted.SessionIdentity() != id || restarted.ComposerText() != "unsent draft" {
+		t.Fatalf("calls=%d id=%q draft=%q", calls, restarted.SessionIdentity(), restarted.ComposerText())
+	}
+	if !reflect.DeepEqual(live.ContextSnapshot(), f.live.ContextSnapshot()) || !reflect.DeepEqual(live.ContextSnapshot(), snapshot.Context) {
+		t.Fatal("different model history after restore")
+	}
+	if !reflect.DeepEqual(restarted.CanonicalThread().Entries(), f.ui.CanonicalThread().Entries()) {
+		t.Fatal("different canonical transcript after restore")
+	}
+}

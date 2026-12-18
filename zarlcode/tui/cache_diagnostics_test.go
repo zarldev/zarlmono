@@ -143,20 +143,24 @@ func TestCacheDiagnosticsPricesKnownRateComponentsOnly(t *testing.T) {
 }
 
 func TestCacheDiagnosticsMarksPromptTierEstimateIncomplete(t *testing.T) {
-	model := tui.New()
-	model.SetWorkspace(t.TempDir(), "gpt-6-astra")
-	model.SetProvider("openai")
-	model.SetPricing(.01, .05)
-	usage := &llm.Usage{PromptTokens: 300_000, CompletionTokens: 1000}
-	step(t, model, teasink.ConversationStartedMsg{TaskID: "root", Provider: "openai", Model: "gpt-6-astra"})
-	step(t, model, teasink.ConversationEndedMsg{TaskID: "root", Reason: runner.TerminalCompleted, TotalUsage: usage})
+	for _, name := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
+		t.Run(name, func(t *testing.T) {
+			model := tui.New()
+			model.SetWorkspace(t.TempDir(), name)
+			model.SetProvider("openai")
+			model.SetPricing(.01, .05)
+			usage := &llm.Usage{PromptTokens: 300_000, CompletionTokens: 1000}
+			step(t, model, teasink.ConversationStartedMsg{TaskID: "root", Provider: "openai", Model: name})
+			step(t, model, teasink.ConversationEndedMsg{TaskID: "root", Reason: runner.TerminalCompleted, TotalUsage: usage})
 
-	got := model.CacheDiagnostics()[0]
-	if got.PricingTierUnknownTasks != 1 || got.BaseRateUnknownTasks != 0 {
-		t.Fatalf("tier-sensitive diagnostics = %+v", got)
-	}
-	rendered := ansi.Strip(strings.Join(model.RenderCockpitLines(180), "\n"))
-	if !strings.Contains(rendered, "prompt pricing tier unavailable 1") || !strings.Contains(rendered, "base-rate estimate") {
-		t.Fatalf("tier caveat missing:\n%s", rendered)
+			got := model.CacheDiagnostics()[0]
+			if got.PricingTierUnknownTasks != 1 || got.BaseRateUnknownTasks != 0 {
+				t.Fatalf("tier-sensitive diagnostics = %+v", got)
+			}
+			rendered := ansi.Strip(strings.Join(model.RenderCockpitLines(180), "\n"))
+			if !strings.Contains(rendered, "prompt pricing tier unavailable 1") || !strings.Contains(rendered, "base-rate estimate") {
+				t.Fatalf("tier caveat missing:\n%s", rendered)
+			}
+		})
 	}
 }

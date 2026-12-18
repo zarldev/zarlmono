@@ -1,11 +1,13 @@
 package guardrails
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
+	"github.com/zarldev/zarlmono/zkit/internal/argnum"
 )
 
 const (
@@ -35,9 +37,8 @@ const (
 // Returns nil when value satisfies schema. Error messages name the dotted
 // field path so the LLM can fix the specific argument.
 //
-// Numbers from JSON arrive as float64; whole numbers are treated as integers
-// so an "integer" schema accepts 42.0 from a JSON-decoded stream as well as
-// int(42) from a Go caller.
+// Structured tool calls supply json.Number. Preserve its exact value when
+// checking integer constraints and numeric enums.
 func validateJSONSchema(schema llm.Schema, value any) error {
 	return validateAt(schema, value, "")
 }
@@ -51,7 +52,7 @@ func validateAt(schema llm.Schema, value any, path string) error {
 	// Enum is one Go type now (the typed Schema canonicalises it), so there's
 	// no []string-vs-[]any reconciliation here any more.
 	if len(schema.Enum) > 0 {
-		if !slices.ContainsFunc(schema.Enum, func(e any) bool { return e == value }) {
+		if !slices.ContainsFunc(schema.Enum, func(e any) bool { return enumMatches(e, value) }) {
 			return fmt.Errorf("%s: value %v not in enum %v", fieldPath(path), value, schema.Enum)
 		}
 	}
@@ -93,6 +94,25 @@ func validateObject(schema llm.Schema, obj map[string]any, path string) error {
 		}
 	}
 	return nil
+}
+
+func enumMatches(allowed, value any) bool {
+	n, exact := value.(json.Number)
+	if !exact {
+		return allowed == value
+	}
+	// Compare with the JSON spelling of the schema value. Strings remain
+	// quoted, so a numeric argument never satisfies a string enum.
+	raw, err := json.Marshal(allowed)
+	if err != nil {
+		return false
+	}
+	want, ok := argnum.Parse(string(raw))
+	if !ok {
+		return false
+	}
+	got, ok := argnum.Parse(string(n))
+	return ok && got.Equal(want)
 }
 
 func schemaArguments(schema llm.Schema) string {
@@ -147,15 +167,22 @@ func checkType(want string, value any, path string) error {
 	return nil
 }
 
-// jsonType reports the JSON-schema type name for value. Whole-number
-// float64s (the shape JSON unmarshaling produces) classify as integer
-// so an "integer" schema accepts JSON's 42 → float64(42).
+// jsonType treats whole numbers as integers regardless of JSON spelling.
 func jsonType(value any) string {
 	switch v := value.(type) {
 	case string:
 		return schemaTypeStr
 	case bool:
 		return "boolean"
+	case json.Number:
+		d, ok := argnum.Parse(string(v))
+		if !ok {
+			return "invalid number"
+		}
+		if d.IsInteger() {
+			return jsonTypeInteger
+		}
+		return jsonTypeNumber
 	case float64:
 		if v == float64(int64(v)) {
 			return jsonTypeInteger

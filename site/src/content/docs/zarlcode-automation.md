@@ -15,9 +15,17 @@ zarlcode --agent reviewer
 zarlcode --env .env.local
 ```
 
-`--continue` resumes the most recent session for the current workspace. `--agent` starts
-with a named agent profile, and `--env` loads an environment file before zarlcode reads
-its configuration. The interactive TUI remains the default when no headless flag is used.
+`--continue` tries the workspace's active session first. To select a specific session,
+run `zarlcode` without flags and choose it on the intro screen. See
+[resume and recovery](/zarlmono/sessions-transcripts/#resume-and-interruption-recovery).
+
+`--agent` starts with a named agent profile. `--env` loads an environment file
+before zarlcode reads its configuration. The TUI is the default unless you pass
+`--headless`.
+
+For Go applications that need to resume an exact checkpoint by session ID, see
+[Continue a saved session in Go](/zarlmono/turn-lifecycle/#continue-a-saved-session-in-go).
+This is an engine API, not a `--headless` session selector.
 
 ## Headless tasks
 

@@ -15,6 +15,7 @@ func ListPresetModels() []string {
 		"sonnet",
 		"opus",
 		"fable",
+		"claude-fable-5-2",
 		"claude-sonnet-5-5",
 		"claude-opus-5-5",
 		"claude-haiku-5-5",
@@ -43,7 +44,9 @@ func ContextWindowFor(model string) int {
 		window = 1_000_000
 	}
 	switch model {
-	case "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5", "claude-fable-5-1":
+	case "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
+		"claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+		"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2":
 		window = 1_000_000
 	}
 	if disabled, _ := strconv.ParseBool(os.Getenv("CLAUDE_CODE_DISABLE_1M_CONTEXT")); disabled {

@@ -58,6 +58,10 @@ func activeProviderPolicy(settings *engine.Settings, name string) (llm.Reasoning
 // rebuilds and applies the runtime target when its effective configuration
 // changed.
 func (m *UI) maybeRepoint() tea.Cmd {
+	if op := m.manualCompaction; op != nil {
+		op.repoint = true
+		return nil
+	}
 	if m.live == nil || m.settings == nil {
 		return nil
 	}
@@ -204,7 +208,7 @@ func (m *UI) handleRepointMsg(msg tea.Msg) bool {
 		m.handleModeTargetRepoint(rp)
 		return true
 	}
-	if m.liveOperation != nil || m.sessionRetry != nil {
+	if m.manualCompaction != nil || m.liveOperation != nil || m.sessionRetry != nil {
 		if rp.done != nil {
 			rp.done(engine.ErrRuntimeBusy)
 		}

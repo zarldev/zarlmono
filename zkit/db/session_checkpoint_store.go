@@ -98,6 +98,12 @@ func (s *Store) saveSessionCheckpoint(ctx context.Context, checkpoint SessionChe
 	if err := s.checkCheckpointSource(ctx, checkpoint.SessionID, checkpoint.Workspace, checkpoint.SourceRevision); err != nil {
 		return err
 	}
+	return s.publishCheckedCheckpoint(ctx, checkpoint, nil)
+}
+
+// publishCheckedCheckpoint requires a verified workspace, revision and transcript
+// in this writer transaction, with no intervening changes to the source.
+func (s *Store) publishCheckedCheckpoint(ctx context.Context, checkpoint SessionCheckpoint, entries []TranscriptEntry) error {
 	if _, err := s.q.GetSessionCheckpoint(ctx, gen.GetSessionCheckpointParams{SessionID: checkpoint.SessionID, CheckpointID: checkpoint.ID}); err == nil {
 		return ErrCheckpointConflict
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -118,7 +124,7 @@ func (s *Store) saveSessionCheckpoint(ctx context.Context, checkpoint SessionChe
 	}); err != nil {
 		return fmt.Errorf("ensure checkpoint transcript: %w", err)
 	}
-	return s.insertCheckpoint(ctx, checkpoint)
+	return s.insertCheckpoint(ctx, checkpoint, entries)
 }
 
 // checkCheckpointSourceSelection is reserved for explicit selection transitions.
@@ -142,7 +148,7 @@ func (s *Store) checkCheckpointSourceSelection(ctx context.Context, sessionID, w
 	return nil
 }
 
-func (s *Store) checkCheckpointSource(ctx context.Context, sessionID, workspace string, revision uint64) error {
+func (s *Store) checkCheckpointWorkspace(ctx context.Context, sessionID, workspace string) error {
 	activity, err := s.q.SessionCheckpointActivity(ctx, sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrCheckpointConflict
@@ -152,6 +158,13 @@ func (s *Store) checkCheckpointSource(ctx context.Context, sessionID, workspace 
 	}
 	if activity.Workspace != workspace {
 		return ErrCheckpointConflict
+	}
+	return nil
+}
+
+func (s *Store) checkCheckpointSource(ctx context.Context, sessionID, workspace string, revision uint64) error {
+	if err := s.checkCheckpointWorkspace(ctx, sessionID, workspace); err != nil {
+		return err
 	}
 	transcript, err := s.getSessionTranscript(ctx, sessionID)
 	if errors.Is(err, ErrNotFound) && revision == 0 {
@@ -179,7 +192,7 @@ func (s *Store) checkCheckpointSource(ctx context.Context, sessionID, workspace 
 	return nil
 }
 
-func (s *Store) insertCheckpoint(ctx context.Context, checkpoint SessionCheckpoint) error {
+func (s *Store) insertCheckpoint(ctx context.Context, checkpoint SessionCheckpoint, entries []TranscriptEntry) error {
 	revision, err := sqliteInteger("checkpoint revision", checkpoint.SourceRevision)
 	if err != nil {
 		return ErrCheckpointCorrupt
@@ -196,7 +209,7 @@ func (s *Store) insertCheckpoint(ctx context.Context, checkpoint SessionCheckpoi
 	}); err != nil {
 		return fmt.Errorf("insert checkpoint: %w", err)
 	}
-	return s.saveCheckpointHistory(ctx, checkpoint)
+	return s.saveCheckpointHistory(ctx, checkpoint, entries)
 }
 
 func (s *Store) makeCheckpointRoom(ctx context.Context, sessionID string, incoming int) error {

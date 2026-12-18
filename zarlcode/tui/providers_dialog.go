@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -36,7 +37,7 @@ type providersDialog struct {
 	status   string
 	statusAt time.Time // when status was last set, for the host's footer toast
 
-	adding   bool        // inline add/edit custom-provider form is open
+	adding   bool        // provider definition or gateway form is open
 	addEds   [6]composer // name, base URL, default model, reasoning, context window, price/M
 	addIdx   int
 	editOrig string // non-empty when the form is editing this existing provider
@@ -108,6 +109,8 @@ func (d *providersDialog) footerHint() string {
 		return keyLegend(keyHint{"↵", "select"}, keyHint{"esc", "cancel"})
 	case d.editing:
 		return keyLegend(keyHint{label: "type key"}, keyHint{"enter", "save"}, keyHint{"esc", "cancel"})
+	case d.adding && d.gatewayForm():
+		return keyLegend(keyHint{"ctrl+u", "clear"}, keyHint{"enter", "save"}, keyHint{"esc", "cancel"})
 	case d.adding:
 		return keyLegend(keyHint{"tab", "field"}, keyHint{"enter", "next/save"}, keyHint{"esc", "cancel"})
 	case d.oauthBusy:
@@ -211,7 +214,7 @@ func (d *providersDialog) handleKeyInner(msg tea.KeyPressMsg) action {
 		d.startKeyEdit()
 	case "e":
 		if d.cursor < len(d.defs) {
-			d.startEditCustom()
+			d.startEditProvider()
 		}
 	case "a":
 		if d.cursor < len(d.defs) {
@@ -231,8 +234,26 @@ func (d *providersDialog) handleKeyInner(msg tea.KeyPressMsg) action {
 	return actionNone{}
 }
 
-// handleAddKey drives the inline add/edit-custom-provider form.
+func (d *providersDialog) gatewayForm() bool {
+	return d.editOrig == llm.LLMProviders.LITELLM.String() && d.cur().Builtin
+}
+
 func (d *providersDialog) handleAddKey(msg tea.KeyPressMsg) action {
+	if d.gatewayForm() {
+		if msg.String() == "ctrl+u" {
+			d.addEds[0] = composer{}
+			return actionNone{}
+		}
+		closeForm := func() { d.adding = false; d.editOrig = ""; d.status = "" }
+		return handleAddFormKey(msg, d.addEds[:1], &d.addIdx, closeForm, func() {
+			if err := d.s.Svc.SetLiteLLMBaseURL(d.ctx, d.addEds[0].text()); err != nil {
+				d.status = "save: " + err.Error()
+				return
+			}
+			closeForm()
+			d.status = "LiteLLM gateway saved (workspace) · restart to apply"
+		})
+	}
 	return handleAddFormKey(msg, d.addEds[:], &d.addIdx, func() { d.adding = false; d.editOrig = "" }, d.submitAdd)
 }
 
@@ -282,10 +303,29 @@ func newComposer(s string) composer {
 	return composer{value: r, cursor: len(r)}
 }
 
-// startEditCustom opens the inline form pre-filled with the selected custom
-// provider's fields. Built-ins aren't editable.
-func (d *providersDialog) startEditCustom() {
+func (d *providersDialog) startEditProvider() {
 	def := d.cur()
+	if def.Builtin && def.AdapterType == backends.AdapterTypes.LITELLM {
+		endpoint, err := d.s.Svc.LiteLLMBaseURL(d.ctx)
+		invalid := errors.Is(err, prefs.ErrInvalidLiteLLMGateway)
+		if err != nil && !invalid {
+			d.status = "load: " + err.Error()
+			return
+		}
+		if !invalid && endpoint == "" {
+			builtin, _ := backends.Builtin(def.Name)
+			endpoint = builtin.BaseURL
+		}
+		d.adding = true
+		d.editOrig = def.Name
+		d.addIdx = 0
+		d.addEds[0] = newComposer(endpoint)
+		d.status = ""
+		if invalid {
+			d.status = "Invalid saved gateway. Enter a trusted URL or leave blank to reset."
+		}
+		return
+	}
 	if def.Builtin {
 		d.status = "built-in providers can't be edited"
 		return
@@ -581,6 +621,13 @@ func (d *providersDialog) detailLines(width int) []string {
 		return d.modelPickerLines(width)
 	}
 	if d.adding {
+		if d.gatewayForm() {
+			ed := d.addEds[0]
+			lines := []string{palette.Assistant.On("LiteLLM gateway root (workspace)"), ""}
+			lines = append(lines, hardWrap(string(ed.value[:ed.cursor])+"▏"+string(ed.value[ed.cursor:]), width)...)
+			return append(lines, "", "Use a trusted root URL, without /v1. Blank resets to default.",
+				"Restart to apply. Your existing LiteLLM key will be sent to this gateway.")
+		}
 		return d.addFormLines()
 	}
 	if d.oauthBusy {
@@ -724,6 +771,9 @@ func (d *providersDialog) draw(scr uv.Screen, area uv.Rectangle) {
 // tags renders the per-provider status badges (active / origin / credential)
 // from the shared word-badge vocabulary.
 func (d *providersDialog) tags(def backends.ProviderDefinition) string {
+	if def.Builtin && def.AdapterType == backends.AdapterTypes.LITELLM && !def.Enabled {
+		return "disabled · e to edit gateway"
+	}
 	return providerBadges(
 		def.Name == d.active,
 		!def.Builtin,

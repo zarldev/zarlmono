@@ -24,6 +24,7 @@ import (
 const (
 	defaultModel = "claude-sonnet-5-5"
 
+	modelClaudeFable52  = "claude-fable-5-2"
 	modelClaudeFable51  = "claude-fable-5-1"
 	modelClaudeOpus55   = "claude-opus-5-5"
 	modelClaudeSonnet55 = "claude-sonnet-5-5"

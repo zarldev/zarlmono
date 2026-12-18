@@ -22,6 +22,9 @@ func TestOrdinaryPersistenceSnapshotDoesNotQualifyExactReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reservation.Release()
+	if supported, err := reservation.SupportsExactCheckpoint(); err != nil || supported {
+		t.Fatalf("custom route reported exact support: %t, %v", supported, err)
+	}
 	messages, target, exact, err := reservation.PersistenceSnapshot()
 	if err != nil || exact || target.Model != "custom-model" || len(messages) != 1 {
 		t.Fatalf("ordinary snapshot = %v, %v, %v, %v", messages, target, exact, err)
@@ -34,6 +37,9 @@ func TestOrdinaryPersistenceSnapshotDoesNotQualifyExactReplay(t *testing.T) {
 		t.Fatalf("custom route qualified for exact replay: %v", err)
 	}
 	reservation.Release()
+	if _, err := reservation.SupportsExactCheckpoint(); !errors.Is(err, engine.ErrRuntimeBusy) {
+		t.Fatalf("released reservation reported exact support: %v", err)
+	}
 	if _, _, _, err := reservation.PersistenceSnapshot(); !errors.Is(err, engine.ErrRuntimeBusy) {
 		t.Fatalf("released reservation returned context: %v", err)
 	}

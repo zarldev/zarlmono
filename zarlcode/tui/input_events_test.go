@@ -1,8 +1,10 @@
 package tui_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -14,6 +16,97 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
+
+func TestAcceptedRunnerInputsMatchPlainTranscript(t *testing.T) {
+	f := newBeforeFixture(t)
+	ui := f.ui
+	const session = "input-roundtrip"
+	ui.SetSessionIdentity(session, "Input roundtrip", false, time.Now())
+	deliver := func(msg tea.Msg) {
+		t.Helper()
+		_, cmd := ui.Update(msg)
+		if cmd != nil {
+			runUIBatch(t, ui, cmd)
+		}
+	}
+	deliver(teasink.ConversationStartedMsg{TaskID: "turn", Prompt: "work"})
+	plain := transcript.NewReducerFrom(ui.CanonicalThread())
+	compare := func() {
+		t.Helper()
+		left, right := plain.Thread(), ui.CanonicalThread()
+		a, err := left.RecordsSince(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := right.RecordsSince(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left.Revision() != right.Revision() || !reflect.DeepEqual(a, b) {
+			t.Fatalf("runner and UI diverged: plain=%+v ui=%+v", a, b)
+		}
+		stored, err := f.store.GetSessionTranscript(t.Context(), session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Revision != left.Revision() || ui.PersistedTranscriptRevision() != stored.Revision {
+			t.Fatalf("stored=%d acknowledged=%d want=%d", stored.Revision, ui.PersistedTranscriptRevision(), left.Revision())
+		}
+		rows := make([]transcript.Record, len(stored.Entries))
+		for i, e := range stored.Entries {
+			rows[i] = transcript.Record{Sequence: e.Sequence, ID: e.EntryID, ParentID: e.ParentID,
+				TurnID: e.TurnID, Kind: e.Kind, Revision: e.Revision, Payload: e.PayloadJSON}
+		}
+		if !reflect.DeepEqual(rows, a) {
+			t.Fatalf("stored records = %+v, want %+v", rows, a)
+		}
+	}
+	wait := func(waiting bool) {
+		t.Helper()
+		fact, change, err := plain.ApplyWaitingForInputs(runner.WaitingForInputs{TaskID: "turn", Waiting: waiting})
+		if err != nil || fact.Waiting != waiting || !change.Changed() || change.Persistence != transcript.Persistences.PERSISTENCEIMMEDIATE {
+			t.Fatalf("wait: %+v %+v %v", fact, change, err)
+		}
+		deliver(teasink.WaitingForInputsMsg{TaskID: "turn", Waiting: waiting})
+		compare()
+	}
+	wait(true)
+	ref := tools.AdmissionReference{Namespace: "spawn.completion", ID: "child"}
+	observation := llm.Message{Observation: llm.ObservationProvenance{Version: 1, ID: "observation"}, Content: `{"kind":"agent_completion","child_id":"child","state":"completed"}`}
+	for _, tc := range []struct {
+		messages []llm.Message
+		refs     []tools.AdmissionReference
+		want     int
+	}{
+		{[]llm.Message{observation}, []tools.AdmissionReference{ref, ref}, 2},
+		{[]llm.Message{observation}, []tools.AdmissionReference{ref, {Namespace: "other", ID: ref.ID}}, 1},
+		{[]llm.Message{{Observation: observation.Observation, Content: "{"}}, []tools.AdmissionReference{ref}, 0},
+		{nil, []tools.AdmissionReference{ref, {Namespace: "completion", ID: "second"}}, 2},
+	} {
+		before := plain.Thread().Revision()
+		applied, err := plain.ApplyInputsAdmitted(runner.InputsAdmitted{TaskID: "turn", Messages: tc.messages, References: tc.refs})
+		if err != nil || len(applied) != tc.want || (tc.want == 0 && plain.Thread().Revision() != before) {
+			t.Fatalf("admissions: %+v %v", applied, err)
+		}
+		for i, got := range applied {
+			if got.Event.TurnID != "turn" || got.Event.Admission.ID != tc.refs[i].ID || got.Event.Admission.Explicit != (len(tc.messages) == 0) ||
+				!got.Change.Changed() || got.Change.Persistence != transcript.Persistences.PERSISTENCEIMMEDIATE {
+				t.Fatalf("admission %d: %+v", i, got)
+			}
+			if len(got.Change.Records) != 1 || got.Change.Records[0].ID == "" {
+				t.Fatalf("missing admission record: %+v", got.Change)
+			}
+			if i > 0 && got.Change.Records[0].ID == applied[i-1].Change.Records[0].ID {
+				t.Fatal("admissions reused the same entry")
+			}
+		}
+		deliver(teasink.InputsAdmittedMsg{TaskID: "turn", Messages: tc.messages, References: tc.refs})
+		compare()
+	}
+	wait(false)
+	deliver(teasink.WaitingForInputsMsg{TaskID: "stale", Waiting: true})
+	compare()
+}
 
 func TestInputEventsProjectOnlyCurrentRun(t *testing.T) {
 	ui := newActivityUI()

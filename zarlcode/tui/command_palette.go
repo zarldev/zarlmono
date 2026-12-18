@@ -42,6 +42,7 @@ var commandPaletteEntries = []commandPaletteEntry{
 	}},
 	{id: CommandIDs.COMMANDCOPYLASTRESPONSE, label: "Copy last response", description: "Copy the most recent assistant response", aliases: []string{"clipboard", "assistant", "answer"}, shortcut: "ctrl+shift+c", run: func(m *UI) tea.Cmd { return m.copyLastAssistantResponse() }},
 	{id: CommandIDs.COMMANDEXPORTSESSION, label: "Export session", description: "Write this conversation as Markdown", aliases: []string{"markdown", "save"}, run: func(m *UI) tea.Cmd { return m.exportSession("") }},
+	{id: CommandIDs.COMMANDRELOAD, label: "Reload workspace discovery", description: "Refresh skills, agents, hooks and instructions while idle", aliases: []string{"/reload"}, available: func(m *UI) bool { return m.live != nil }, run: (*UI).reloadDiscovery},
 }
 
 type commandPalette struct {

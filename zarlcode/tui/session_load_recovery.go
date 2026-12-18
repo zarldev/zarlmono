@@ -28,14 +28,7 @@ func persistTranscriptRecovery(
 		return store.UpdateActiveTranscriptVersioned(ctx, update, expectedVersion)
 	}
 
-	contextJSON, err := rewind.EncodeResume(
-		thread.Revision(),
-		exactHead.Context,
-		exactHead.Target,
-		exactHead.SettledTurnID,
-		exactHead.EventWatermark,
-		exactHead.InitialContinuation,
-	)
+	contextJSON, err := exactHead.WithTranscriptRevision(thread.Revision())
 	if err != nil {
 		return db.SessionContentVersion{}, err
 	}

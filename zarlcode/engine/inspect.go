@@ -2,12 +2,12 @@ package engine
 
 import (
 	"context"
+	"slices"
 
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
-	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -66,28 +66,23 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	profile := l.promptProfile
 	pm := l.pm
 	mcp := l.mcp
-	for _, err := range l.instructionErrs {
-		ins.Errors = append(ins.Errors, "instructions: "+err.Error())
-	}
 	l.mu.Unlock()
 
 	ins.WorkspaceRoot = l.ws.Root()
 	if pm != nil {
 		ins.Processes = pm.List()
 	}
-	if l.catalog != nil {
-		for _, err := range l.catalog.Errors() {
-			ins.Errors = append(ins.Errors, "catalog: "+err.Error())
-		}
-	}
+	view := l.catalog.snapshot()
+	ins.Errors = view.diagnostics()
 
 	ins.Guardrails = l.guardrailDeps(ctx)
 	ins.MCPActive = mcp != nil
-	ins.Skills = l.catalogSnapshotSkills()
-	ins.Agents = l.catalogSnapshotAgents()
-	ins.Hooks = l.catalogSnapshotHooks()
+	ins.Skills = slices.Clone(view.skills)
+	ins.Agents = slices.Clone(view.agents)
+	ins.Hooks = slices.Clone(view.hooks)
 
-	src, reg, err := l.source(ctx, webSearch)
+	execution := turnExecution{view: view, profiles: newProfileLimits(view)}
+	src, reg, err := l.source(ctx, webSearch, execution, l.mcpExposure)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "source: "+err.Error())
 		return ins
@@ -99,7 +94,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	group := spawn.NewGroup()
 	visible := newModeControlSource(NewModeFilteredSource(src, l.isPlan), &modeTransition{live: l, group: group})
 	dummy := runner.New(inspectorClient{}, runner.WithTools(visible), runner.WithPrompt(runner.StaticPrompt("")), runner.WithSink(runner.NopSink{}))
-	l.registerSpawnTools(ctx, reg, dummy, group, nil, ins.SpawnDepth, ins.SpawnMaxIter, inference.Scope{})
+	l.registerSpawnTools(ctx, reg, dummy, group, nil, ins.SpawnDepth, ins.SpawnMaxIter, execution)
 
 	for t := range visible.Tools(ctx) {
 		ins.Tools = append(ins.Tools, t.Definition())
@@ -109,10 +104,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	ins.PromptPreferencesSource = selection.PreferencesSource
 	ins.PromptResolutionMode = selection.ResolutionMode
 	ins.Errors = append(ins.Errors, selection.Diagnostics...)
-	promptSkills := l.catalogSnapshotSkills()
-	promptAgents := l.catalogSnapshotAgents()
-	promptDocs := l.instructionSnapshotDocs()
-	prompt, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), promptSkills, promptAgents, promptDocs, ToolInfoFromSource(ctx, visible), selection.Preferences)
+	prompt, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), ins.Skills, ins.Agents, view.docs, ToolInfoFromSource(ctx, visible), selection.Preferences)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "prompt: "+err.Error())
 	} else {
@@ -121,7 +113,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 			BodySource:            selection.BodySource,
 			UserPreferences:       selection.Preferences,
 			UserPreferencesSource: selection.PreferencesSource,
-		}, promptSkills, promptAgents, promptDocs)
+		}, ins.Skills, ins.Agents, view.docs)
 	}
 	return ins
 }

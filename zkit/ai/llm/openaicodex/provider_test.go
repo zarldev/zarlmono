@@ -112,6 +112,9 @@ func TestProvider_Streaming_TextResponse(t *testing.T) {
 	}
 
 	// Wire-shape assertions.
+	if got := cb.lastBody["model"]; got != "gpt-6.3-astra" {
+		t.Errorf("default wire model = %v, want gpt-6.3-astra", got)
+	}
 	if cb.lastHeader.Get("Authorization") == "" {
 		t.Errorf("auth header missing")
 	}
@@ -291,7 +294,7 @@ func TestProvider_RequestWireRegressions(t *testing.T) {
 
 func TestProvider_AstraMaxPresetMapsBaseModelAndEffort(t *testing.T) {
 	t.Parallel()
-	for _, model := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		t.Run(model, func(t *testing.T) {
 			t.Parallel()
 			checkAstraMax(t, model)
@@ -336,9 +339,15 @@ func checkAstraMax(t *testing.T, model string) {
 func TestGPT6AstraSupportsAllReasoningEfforts(t *testing.T) {
 	t.Parallel()
 	want := []string{"low", "medium", "high", "xhigh", "max"}
-	for _, model := range []string{"gpt-6-astra", "gpt-6.3-astra"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		if got := openaicodex.EffortVariants(model); !slices.Equal(got, want) {
 			t.Errorf("EffortVariants(%s) = %v, want %v", model, got, want)
+		}
+		for _, effort := range want {
+			id := model + "-" + effort
+			if got := openaicodex.ContextWindowFor(id); got != 1_050_000 {
+				t.Errorf("ContextWindowFor(%q) = %d, want 1050000", id, got)
+			}
 		}
 	}
 }
@@ -766,6 +775,37 @@ func TestListPresetModelsContainsExpectedIDs(t *testing.T) {
 		if !found {
 			t.Errorf("preset %q missing from ListPresetModels", id)
 		}
+	}
+}
+
+func TestFetchAstraContextWindow(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"models":[
+			{"slug":"gpt-6-astra"},
+			{"slug":"gpt-6.2-astra"},
+			{"slug":"gpt-6.3-astra","auto_compact_token_limit":204000},
+			{"slug":"unknown"}
+		]}`)
+	}))
+	t.Cleanup(srv.Close)
+	tokens := openaicodex.StaticTokenSource{T: freshToken(t, "acct_test")}
+	for _, tc := range []struct {
+		model string
+		want  int
+	}{
+		{"gpt-6-astra", 1_050_000},
+		{"gpt-6.2-astra-high", 1_050_000},
+		{"gpt-6.3-astra-max", 204_000},
+		{"unknown", openaicodex.DefaultContextWindow},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			t.Parallel()
+			got, err := openaicodex.FetchContextWindow(t.Context(), tokens, srv.URL, tc.model)
+			if err != nil || got != tc.want {
+				t.Fatalf("FetchContextWindow = %d, %v; want %d, nil", got, err, tc.want)
+			}
+		})
 	}
 }
 

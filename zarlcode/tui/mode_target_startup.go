@@ -17,6 +17,10 @@ func (m *UI) readyStartupPrompt() tea.Cmd {
 	}
 	prompt, attachments := m.startupPrompt, m.startupAttachments
 	m.startupPrompt, m.startupAttachments = "", nil
+	if isReloadCommand(prompt) {
+		m.startupAttachmentMetadata = nil
+		return m.handleSlashSubmit(prompt)
+	}
 	m.session.SetSubmittedAttachments(m.startupAttachmentMetadata)
 	m.startupAttachmentMetadata = nil
 	return m.runLiveTurn(prompt, attachments)
@@ -26,6 +30,16 @@ func (m *UI) readyStartupPrompt() tea.Cmd {
 // Restores preserve the physical target; a fresh session reapplies its route.
 func (m *UI) resetSessionModeTarget(restored bool) {
 	m.repointSeq++
+	// A replacement can retain both the session ID and the live runner.
+	if op := m.inspectionOperation; op != nil && op.reload {
+		m.inspectionDemand = foregroundInspectionDemand{}
+		op.stop()
+		select {
+		case <-op.done:
+			m.inspectionOperation = nil
+		default: // retain ownership until the cancelled worker reports back
+		}
+	}
 	m.modeTarget = modeTargetLifecycle{generation: m.modeTarget.generation + 1, manualOverride: restored}
 	m.scheduledModeTargetCmd = nil
 }

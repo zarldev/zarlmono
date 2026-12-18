@@ -119,14 +119,14 @@ func (l *LiveRunner) runSwarmActivation(ctx context.Context, activation swarm.Ac
 		return result
 	}
 	defer reservation.Release()
-	return reservation.runSwarmActivation(ctx, activation, coordinator)
+	return reservation.runSwarmActivation(ctx, activation, coordinator, nil)
 }
 
 // runSwarmActivation dispatches one activation through a caller-held reservation,
 // preserving activation identity, context transition, inputs/accounting, shared
 // coordinator and descendant drain. The reservation is consumed on successful
 // setup; on earlier failure the caller still owns it and must Release.
-func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation swarm.Activation, coordinator *tools.WorkspaceCoordinator, historyOptions ...options.Option[runner.Runner]) runner.TaskResult {
+func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation swarm.Activation, coordinator *tools.WorkspaceCoordinator, recording turnOptionsFactory) runner.TaskResult {
 	result := runner.TaskResult{ID: activation.Spec.ID, Reason: runner.TerminalError}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -140,13 +140,13 @@ func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation 
 	}
 	converted := false
 	var finish func()
-	err := r.owner.context.transition(ctx, activation.Spec, func() (func(runner.TaskSpec) runner.TaskResult, error) {
+	err := r.owner.context.transition(ctx, activation.Spec, func(spec runner.TaskSpec) (func() runner.TaskResult, error) {
 		runCtx, end, setupErr := r.owner.beginTurn(ctx)
 		if setupErr != nil {
 			return nil, setupErr
 		}
 		finish = end
-		turn, setupErr := r.owner.buildTurn(runCtx, r.owner.source, &swarmTurn{activation: activation, coordinator: coordinator}, append(historyOptions, runner.WithContextBreakdown())...)
+		turn, setupErr := r.owner.buildTurn(runCtx, turnExecution{recording: recording}, &swarmTurn{activation: activation, coordinator: coordinator}, runner.WithContextBreakdown())
 		if setupErr != nil {
 			return nil, setupErr
 		}
@@ -156,7 +156,7 @@ func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation 
 		r.owner.admission.mu.Unlock()
 		r.active = false
 		converted = true
-		return func(spec runner.TaskSpec) runner.TaskResult {
+		return func() runner.TaskResult {
 			defer turn.close(runCtx)
 			spec.Thinking = turn.thinking
 			scope, bindErr := turn.group.Bind(runCtx, spec.ID)

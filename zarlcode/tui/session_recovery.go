@@ -78,9 +78,12 @@ func (d *sessionRecoveryDialog) handleKey(msg tea.KeyPressMsg) action {
 func (d *sessionRecoveryDialog) draw(scr uv.Screen, area uv.Rectangle) {
 	m := d.ui
 	activity := "Runtime idle."
-	if m.session.Run.Running {
+	switch {
+	case m.session.Run.Running:
 		activity = "A turn is running; tools may already have changed files or external systems."
-	} else if m.liveOperation != nil {
+	case m.manualCompaction != nil:
+		activity = "Manual compaction or its save is pending."
+	case m.liveOperation != nil:
 		activity = "Turn dispatch or settlement is pending."
 	}
 	status := "No unsaved conversation changes are known."
@@ -111,7 +114,7 @@ func (d *sessionRecoveryDialog) draw(scr uv.Screen, area uv.Rectangle) {
 }
 
 func (m *UI) sessionLossRisk() bool {
-	return m.unsavedTurnError != nil || m.liveOperation != nil || m.sessionRetry != nil ||
+	return m.unsavedTurnError != nil || m.liveOperation != nil || m.manualCompaction != nil || m.sessionRetry != nil ||
 		m.sessionPersistRunning || len(m.sessionPersistQueue) != 0 ||
 		m.session.Run.Running || m.sourceConflict || m.rewindRecovery != "" ||
 		m.composer.text() != m.durableDraftText || len(m.pendingAttachments) != 0 ||
@@ -159,6 +162,14 @@ func (m *UI) sessionSaveRetryUnavailable() string {
 		return "Retry save in progress; no model or tools are being invoked."
 	case m.liveOperation != nil || m.session.Run.Running || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0:
 		return "Retry unavailable until the current turn and writes settle."
+	case m.manualCompaction != nil:
+		if errors.Is(m.manualCompaction.saveErr, engine.ErrInvalidRecordedSessionManualAccounting) {
+			return manualAccountingNotice
+		}
+		if m.manualCompaction.saveErr != nil {
+			return ""
+		}
+		return "Wait for manual compaction to finish."
 	case m.unsavedTurnError == nil:
 		return "No failed completed-turn save to retry."
 	case errors.Is(m.unsavedTurnError, rewind.ErrInvalid), errors.Is(m.unsavedTurnError, rewind.ErrTarget):
@@ -179,6 +190,9 @@ func (m *UI) retrySessionSave() tea.Cmd {
 	if reason := m.sessionSaveRetryUnavailable(); reason != "" {
 		m.session.SetErrorToast(reason)
 		return nil
+	}
+	if m.manualCompaction != nil {
+		return m.RetryManualCompactionSave()
 	}
 	reservation, err := m.live.ReserveRuntime()
 	if err != nil {

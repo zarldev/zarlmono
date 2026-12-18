@@ -52,8 +52,8 @@ func (l *LiveRunner) RunHeadless(ctx context.Context, prompt string, maxIter int
 	}
 	defer finish()
 	var result runner.TaskResult
-	err = l.context.transition(turnCtx, spec, func() (func(runner.TaskSpec) runner.TaskResult, error) {
-		return func(seed runner.TaskSpec) runner.TaskResult {
+	err = l.context.transition(turnCtx, spec, func(seed runner.TaskSpec) (func() runner.TaskResult, error) {
+		return func() runner.TaskResult {
 			result = l.runHeadlessTurn(turnCtx, seed)
 			return result
 		}, nil
@@ -72,7 +72,7 @@ func (l *LiveRunner) runHeadlessTurn(ctx context.Context, spec runner.TaskSpec) 
 	provider, model := l.headlessProviderModel()
 	rec.start(ctx, spec.Prompt, provider, model)
 
-	turn, err := l.buildTurnWithSource(ctx, l.headlessSource, runner.WithProgressUpdater(rec.progress))
+	turn, err := l.buildTurn(ctx, turnExecution{headless: true}, nil, runner.WithProgressUpdater(rec.progress))
 	if err != nil {
 		res := runner.TaskResult{ID: spec.ID, Reason: runner.TerminalError, Err: err}
 		rec.complete(ctx, res)

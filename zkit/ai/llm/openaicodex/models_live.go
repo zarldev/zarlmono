@@ -124,7 +124,7 @@ func FetchContextWindow(ctx context.Context, tokens TokenSource, baseURL, model 
 	}
 	baseModel, _ := resolveModel(model)
 	if baseModel == "" {
-		baseModel = defaultModel
+		baseModel = DefaultModel
 	}
 	for _, m := range models {
 		if m.ID == baseModel || m.ID == model {
@@ -145,6 +145,12 @@ func usableContextWindow(m codexModelInfo) int {
 	if ctx > 0 {
 		contextLimit := ctx * 9 / 10
 		return contextLimit
+	}
+	// Some accounts list Astra without token limits. Keep its preset budget
+	// rather than shrinking the window after the startup probe.
+	switch BaseModelFor(m.Slug) {
+	case modelGPT6Astra, modelGPT62Astra, modelGPT63Astra:
+		return ContextWindowFor(m.Slug)
 	}
 	return DefaultContextWindow
 }

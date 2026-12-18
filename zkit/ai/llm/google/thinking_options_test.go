@@ -79,6 +79,7 @@ func TestThinkingLevelModelMatrix(t *testing.T) {
 		{"gemini-3.5-flash-lite", "MINIMAL LOW MEDIUM HIGH"},
 		{"gemini-4-argon", "LOW MEDIUM HIGH"},
 		{"gemini-4-carbon", "LOW MEDIUM HIGH"},
+		{"gemini-4-neon", "LOW MEDIUM HIGH XHIGH"},
 		{"gemini-4-hydrogen", "LOW MEDIUM HIGH XHIGH"},
 		{"gemini-3-pro-preview", "LOW HIGH"},
 		{"gemini-3.1-pro-preview", "LOW MEDIUM HIGH"},

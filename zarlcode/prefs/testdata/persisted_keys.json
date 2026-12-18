@@ -23,6 +23,7 @@
     "KeyImprovementGuard": "improvement_guard",
     "KeyJudgeModel": "judge_model",
     "KeyJudgeProvider": "judge_provider",
+    "KeyLiteLLMBaseURL": "litellm_base_url",
     "KeyMaxAliveProcesses": "max_alive_processes",
     "KeyMaxIterations": "max_iterations",
     "KeyMCPToolExposure": "mcp_tool_exposure",

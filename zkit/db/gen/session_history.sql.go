@@ -7,7 +7,31 @@ package gen
 
 import (
 	"context"
+	"strings"
 )
+
+const countStoredHistoryLinks = `-- name: CountStoredHistoryLinks :one
+SELECT count(*) FROM session_history_nodes n
+JOIN session_history_values v ON v.id = n.value_id
+WHERE n.id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) CountStoredHistoryLinks(ctx context.Context, ids []string) (int64, error) {
+	query := countStoredHistoryLinks
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const getCheckpointHistory = `-- name: GetCheckpointHistory :one
 SELECT transcript_head, replay_head, state_id FROM session_checkpoint_history WHERE session_id = ? AND checkpoint_id = ?
@@ -172,6 +196,114 @@ type InsertHistoryValueParams struct {
 func (q *Queries) InsertHistoryValue(ctx context.Context, arg InsertHistoryValueParams) error {
 	_, err := q.db.ExecContext(ctx, insertHistoryValue, arg.ID, arg.Payload)
 	return err
+}
+
+const listHistoryChainPage = `-- name: ListHistoryChainPage :many
+WITH RECURSIVE chain(id, parent_id, value_id, payload, missing, depth, size) AS (
+    SELECT n.id, n.parent_id, n.value_id, v.payload, v.id IS NULL, 1, length(v.payload)
+    FROM session_history_nodes n LEFT JOIN session_history_values v ON v.id = n.value_id
+    WHERE n.id = ?1
+    UNION ALL
+    SELECT n.id, n.parent_id, n.value_id, v.payload, v.id IS NULL, c.depth + 1, c.size + length(v.payload)
+    FROM chain c JOIN session_history_nodes n ON n.id = c.parent_id
+    LEFT JOIN session_history_values v ON v.id = n.value_id
+    WHERE c.parent_id <> '' AND c.depth < 128 AND c.size < 1048576
+)
+SELECT id, parent_id, value_id, payload, CAST(missing AS INTEGER) AS missing
+FROM chain ORDER BY depth
+`
+
+type ListHistoryChainPageRow struct {
+	ID       string
+	ParentID string
+	ValueID  string
+	Payload  []byte
+	Missing  int64
+}
+
+// Fetch a bounded page even for malformed cycles. Stop after a large value
+// rather than materializing a page of attachment-sized blobs at once.
+func (q *Queries) ListHistoryChainPage(ctx context.Context, head string) ([]ListHistoryChainPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, listHistoryChainPage, head)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHistoryChainPageRow{}
+	for rows.Next() {
+		var i ListHistoryChainPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.ValueID,
+			&i.Payload,
+			&i.Missing,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTranscriptHistoryLinks = `-- name: ListTranscriptHistoryLinks :many
+SELECT n.id, n.parent_id, n.value_id,
+       CAST(CASE WHEN typeof(v.payload) = 'blob' AND length(v.payload) <= 8192 THEN v.payload END AS BLOB) AS payload
+FROM session_history_nodes n LEFT JOIN session_history_values v ON v.id = n.value_id
+WHERE n.id IN (/*SLICE:ids*/?)
+`
+
+type ListTranscriptHistoryLinksRow struct {
+	ID       string
+	ParentID string
+	ValueID  string
+	Payload  []byte
+}
+
+// A page has at most 128 links. Keep inline payloads within 1 MiB even for
+// damaged storage; read larger values individually by digest.
+func (q *Queries) ListTranscriptHistoryLinks(ctx context.Context, ids []string) ([]ListTranscriptHistoryLinksRow, error) {
+	query := listTranscriptHistoryLinks
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTranscriptHistoryLinksRow{}
+	for rows.Next() {
+		var i ListTranscriptHistoryLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.ValueID,
+			&i.Payload,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveModelContext = `-- name: SaveModelContext :exec

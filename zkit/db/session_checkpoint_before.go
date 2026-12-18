@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/db/gen"
@@ -52,7 +54,10 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		if err := tx.checkSessionVersion(ctx, record.ID, expected); err != nil {
 			return err
 		}
-		stored, err := tx.getSessionTranscript(ctx, record.ID)
+		metadata, err := tx.q.GetSessionTranscript(ctx, record.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrNotFound
+		}
 		if errors.Is(err, ErrNotFound) && update.Revision == 0 && update.ExpectedRevision == 0 && len(update.Entries) == 0 && len(boundary.Entries) == 0 {
 			if err := tx.establishInitialCheckpointSource(ctx, record, checkpoint, expectedActive, expected); err != nil {
 				return err
@@ -67,28 +72,63 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 			if err != nil {
 				return err
 			}
-			if stored.Revision != update.ExpectedRevision {
+			if metadata.Revision < 0 || metadata.FormatVersion <= 0 {
+				return ErrTranscriptCorrupt
+			}
+			if uint64(metadata.Revision) != update.ExpectedRevision {
 				return ErrTranscriptConflict
 			}
-			if err := tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history); err != nil {
+			// A settled transcript usually has no delta. The writer lock and
+			// session CAS above cover the whole transaction. Save only the
+			// recovery row and replay batches, then verify the full transcript
+			// once below. Never overwrite entries before checking their integrity.
+			if update.Revision == update.ExpectedRevision && len(update.Entries) == 0 {
+				if err := tx.checkCheckpointWorkspace(ctx, record.ID, record.Workspace); err != nil {
+					return err
+				}
+				if err := tx.SaveSession(ctx, record); err != nil {
+					return err
+				}
+				if err := tx.saveSessionHistory(ctx, record.ID, history); err != nil {
+					return err
+				}
+			} else if err := tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history); err != nil {
 				return err
 			}
 		}
 		// Verify that the immutable display prefix is the complete committed
 		// transcript, not a caller-selected partial or stale representation.
-		stored, err = tx.getSessionTranscript(ctx, record.ID)
+		if err := tx.checkCheckpointWorkspace(ctx, record.ID, record.Workspace); err != nil {
+			return err
+		}
+		stored, err := tx.getSessionTranscript(ctx, record.ID)
 		if err != nil {
 			return err
+		}
+		if stored.FormatVersion != SessionTranscriptFormatVersion {
+			return ErrCheckpointCorrupt
+		}
+		if stored.Revision != update.Revision {
+			return ErrCheckpointConflict
 		}
 		if stored.Checksum != transcriptChecksum(record.ID, update.Revision, boundary.Entries) {
 			return ErrTranscriptConflict
 		}
-		checkpoint.History, err = tx.captureSessionHistory(ctx, record.ID, boundary.Entries, boundary.State)
+		// A transcript update already stored the immutable chain. Borrow its
+		// head only until publication verifies it against the complete boundary.
+		head, err := tx.q.GetHistoryHead(ctx, gen.GetHistoryHeadParams{SessionID: record.ID, Kind: transcriptHistoryKind})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read transcript history head: %w", err)
+		}
+		if err == nil && (head == "") != (len(boundary.Entries) == 0) {
+			return ErrCheckpointCorrupt
+		}
+		checkpoint.History, err = tx.captureSessionHistory(ctx, record.ID, boundary.Entries, boundary.State, head)
 		if err != nil {
 			return err
 		}
 		checkpoint.Checksum = checkpointChecksum(checkpoint)
-		if err := tx.saveSessionCheckpoint(ctx, checkpoint); err != nil {
+		if err := tx.publishCheckedCheckpoint(ctx, checkpoint, boundary.Entries); err != nil {
 			return err
 		}
 		if err := tx.saveSessionProviderAccounting(ctx, record.ID, accounting.Roots); err != nil {

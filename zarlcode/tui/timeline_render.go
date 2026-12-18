@@ -38,14 +38,21 @@ func (tl *timeline) renderViewport(width, height int) []string {
 	if tl.browsing {
 		return tl.renderBrowse(width, height)
 	}
-	return tl.renderTail(width, height)
+	return tl.renderTail(width, height, nil)
 }
 
 // renderTail renders the bottom of the timeline (auto-follow), bounded to
 // the viewport — the streaming-fast path.
-func (tl *timeline) renderTail(width, height int) []string {
+func (tl *timeline) renderTail(width, height int, pending *userItem) []string {
 	vis := tl.tailBlocks[:0] // newest-first
 	total := 0
+	if pending != nil {
+		// Render like a user turn, but never put uncommitted input into items,
+		// the render cache, navigation or the transcript reducer.
+		lines := pending.render(width)
+		vis = append(vis, timelineRenderBlock{pendingUserRow, pending, lines})
+		total = len(lines)
+	}
 	for i := len(tl.items) - 1; i >= 0 && total < height; i-- {
 		ls := tl.renderItem(tl.items[i], width)
 		if len(ls) == 0 {
@@ -86,6 +93,9 @@ func (tl *timeline) renderTail(width, height int) []string {
 		out, vItem, vLocal = out[cut:], vItem[cut:], vLocal[cut:]
 	}
 	tl.tailBlocks = vis
+	if pending != nil {
+		tl.tailBlocks[0] = timelineRenderBlock{} // don't retain the draft in scratch space
+	}
 	tl.visItem, tl.visLocal = vItem, vLocal
 	return out
 }
@@ -120,6 +130,22 @@ func itemNested(it item) bool {
 // raise it without hunting for the magic number.
 const scrollbarWidth = 1
 
+// Like separator rows (-1), provisional rows have no selectable item index.
+const pendingUserRow = -2
+
+func (m *UI) pendingUser() *userItem {
+	if op := m.liveOperation; op != nil {
+		if op.sessionID != m.session.ID || op.cancelled || op.pendingPreview == "" {
+			return nil
+		}
+		return &userItem{text: op.pendingPreview, attachments: transcriptAttachments(m.session.SubmittedAttachments)}
+	}
+	if m.startupPrompt != "" {
+		return &userItem{text: m.startupPrompt, attachments: transcriptAttachments(m.startupAttachmentMetadata)}
+	}
+	return nil
+}
+
 // drawTimeline paints the timeline beneath a persistent status bar. The main
 // transcript stays open on the left, right, and bottom so its content reads as
 // the primary surface rather than another boxed pane.
@@ -133,7 +159,12 @@ func (m *UI) drawTimeline(scr uv.Screen, r uv.Rectangle) {
 	// Otherwise a resize can measure history at both the old and new widths.
 	m.timeline.viewWidth, m.timeline.viewHeight = g.content.Dx(), g.content.Dy()
 	m.drawTimelineTopBar(scr, r)
-	lines := m.timeline.renderViewport(g.content.Dx(), g.content.Dy())
+	var lines []string
+	if pending := m.pendingUser(); pending != nil && !m.timeline.browsing {
+		lines = m.timeline.renderTail(g.content.Dx(), g.content.Dy(), pending)
+	} else {
+		lines = m.timeline.renderViewport(g.content.Dx(), g.content.Dy())
+	}
 	if m.graphics != nil && !m.overlay.active() {
 		m.timelineGraphics = m.timeline.timelineGraphics(g.content, len(lines))
 	}

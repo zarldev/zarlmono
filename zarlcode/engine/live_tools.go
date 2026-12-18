@@ -37,15 +37,11 @@ func (l *LiveRunner) guardrailDeps(ctx context.Context) guardrails.Deps {
 	return l.guardrailDepsFor(ctx, false)
 }
 
-func (l *LiveRunner) headlessGuardrailDeps(ctx context.Context) guardrails.Deps {
-	return l.guardrailDepsFor(ctx, true)
-}
-
 func (l *LiveRunner) guardrailDepsFor(ctx context.Context, headless bool) guardrails.Deps {
-	return l.scopedGuardrailDeps(ctx, headless, inference.Scope{})
+	return l.scopedGuardrailDeps(ctx, headless, inference.Scope{}, nil)
 }
 
-func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope) guardrails.Deps {
+func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.Deps {
 	var testEdit guardrails.Guardrail
 	switch {
 	case headless:
@@ -65,7 +61,7 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 	// when the decompose_judge setting is on; nil keeps the deterministic path.
 	deps := coderunner.StandardGuardrailDeps(l.ws.Root(), testEdit)
 	deps.SkillLookup = l.catalog
-	deps.DecomposeJudge = l.decomposeJudge(ctx, scope)
+	deps.DecomposeJudge = l.decomposeJudge(ctx, scope, auxiliary)
 	deps.DecomposeIgnoredTools = append(deps.DecomposeIgnoredTools,
 		spawn.ToolNameAgentSpawn,
 		spawn.ToolNameAgentAwait,
@@ -136,20 +132,21 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 // takes effect on the next turn without a restart. nil — judge off, no
 // settings handle, or no provider to run it on — keeps the guardrail's
 // deterministic advisory path.
-func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope) guardrails.VerdictJudge {
+func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.VerdictJudge {
 	l.mu.Lock()
 	settings := l.settings
 	active := l.target.Provider
 	spec := l.target.Spec
+	spec.Model = l.target.Model
 	l.mu.Unlock()
 	if settings == nil {
 		return nil
 	}
-	prov := settings.DecomposeJudgeProvider(ctx, active, spec)
-	if prov == nil {
+	judge := settings.decomposeJudgeTarget(ctx, active, spec)
+	if judge.provider == nil {
 		return nil
 	}
-	return guardrails.NewLLMVerdictJudge(prov, guardrails.WithVerdictInferenceScope(scope, ""))
+	return guardrails.NewLLMVerdictJudge(auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEJUDGE, judge), guardrails.WithVerdictInferenceScope(scope, judge.model))
 }
 
 // source registers the standard tools and arms the production guardrail
@@ -160,19 +157,8 @@ func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope) 
 // It returns the wrapped source AND the underlying registry: the caller
 // late-registers the spawn tool onto the registry after building the runner
 // (the registry enumerates lazily, so it's visible to the turn's schema).
-func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool) (tools.Source, *tools.Registry, error) {
-	return l.sourceWithDeps(ctx, webSearch, l.guardrailDeps(ctx))
-}
-
-func (l *LiveRunner) headlessSource(ctx context.Context, webSearch tools.Tool) (tools.Source, *tools.Registry, error) {
-	return l.sourceWithDeps(ctx, webSearch, l.headlessGuardrailDeps(ctx))
-}
-
-func (l *LiveRunner) sourceWithDeps(ctx context.Context, webSearch tools.Tool, deps guardrails.Deps) (tools.Source, *tools.Registry, error) {
-	return l.sourceWithExposure(ctx, webSearch, deps, l.mcpExposure)
-}
-
-func (l *LiveRunner) sourceWithExposure(ctx context.Context, webSearch tools.Tool, deps guardrails.Deps, exposure *dynamic.MCPExposure) (tools.Source, *tools.Registry, error) {
+func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution turnExecution, exposure *dynamic.MCPExposure) (tools.Source, *tools.Registry, error) {
+	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary)
 	reg := tools.NewRegistry()
 	l.mu.Lock()
 	toolEnv := cloneStringMap(l.toolEnv)
@@ -255,15 +241,15 @@ func (l *LiveRunner) sourceWithExposure(ctx context.Context, webSearch tools.Too
 		_ = reg.Register(NewListSkillsTool(l.catalog))
 		_ = reg.Register(NewCreateSkillTool(l.catalog))
 		_ = reg.Register(NewLoadSkillTool(l.catalog))
-		_ = reg.Register(NewListAgentsTool(l.catalog))
+		_ = reg.Register(&listAgentsTool{catalog: l.catalog, limits: execution.profiles})
 	}
 
 	// Nested instruction docs (non-root AGENTS.md / CLAUDE.md) are discoverable
 	// via list_instructions and loadable via instruction_load, mirroring the
 	// skill/agent lazy-loading surface. Registered before GuardedSource so
 	// they run under the same guardrail chain.
-	_ = reg.Register(NewListInstructionsTool(l.instructionNestedSnapshot))
-	_ = reg.Register(NewLoadInstructionTool(l.ws.Root(), l.instructionNestedSnapshot))
+	_ = reg.Register(NewListInstructionsTool(execution.view.nestedSnapshot))
+	_ = reg.Register(NewLoadInstructionTool(l.ws.Root(), execution.view.nestedSnapshot))
 
 	// MCP: the connect/disconnect/list tools mutate the persistent registry
 	// (so connections survive across turns), and every tool already exposed by
@@ -311,7 +297,7 @@ func (l *LiveRunner) sourceWithExposure(ctx context.Context, webSearch tools.Too
 	} else if enableMCP && l.mcpHost != nil {
 		base = ComposeSources(base, newReservedRemoteSource(l.mcpHost))
 	}
-	base = newGuidanceSource(base, l.instructionNestedSnapshot())
+	base = newGuidanceSource(base, execution.view.nestedSnapshot())
 	// Enforce the live workflow and immutable authority ceiling on nested
 	// dispatch too, before program constructs its read-only inner surface.
 	base = NewModeFilteredSource(base, l.isPlan)
@@ -320,7 +306,7 @@ func (l *LiveRunner) sourceWithExposure(ctx context.Context, webSearch tools.Too
 	// guardrails, appended last so they only see calls the production set
 	// already admitted. Compiled fresh per turn from the catalog snapshot, so
 	// editing a hook file takes effect on the next turn like skills do.
-	if hg, err := hooks.NewGuardrail(l.ws.Root(), l.catalog.Hooks()); err != nil {
+	if hg, err := hooks.NewGuardrail(l.ws.Root(), execution.view.hooks); err != nil {
 		return nil, nil, fmt.Errorf("compile hooks: %w", err)
 	} else if !hg.Empty() {
 		deps.Extra = append(deps.Extra, hg)
@@ -365,8 +351,7 @@ type turnPolicy struct {
 	settings        *Settings
 	thinking        bool
 	compactEngine   string
-	compactProvider llm.Provider
-	compactModel    string
+	compactTarget   auxiliaryTarget
 	maxIterations   int
 	reserve         int
 	temperature     float32
@@ -387,15 +372,14 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 	l.mu.Unlock()
 
 	policy := turnPolicy{
-		target:          target,
-		settings:        settings,
-		thinking:        thinking,
-		compactEngine:   agentcompact.EngineTiered,
-		compactProvider: target.Provider,
-		compactModel:    target.Model,
-		maxIterations:   target.MaxIter,
-		reserve:         target.Reserve,
-		autoCompact:     true,
+		target:        target,
+		settings:      settings,
+		thinking:      thinking,
+		compactEngine: agentcompact.EngineTiered,
+		compactTarget: helperTarget(target.Provider, target.Spec.Name, target.Model),
+		maxIterations: target.MaxIter,
+		reserve:       target.Reserve,
+		autoCompact:   true,
 	}
 	if policy.maxIterations <= 0 {
 		policy.maxIterations = 20
@@ -408,7 +392,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 	}
 
 	policy.compactEngine = settings.CompactEngine(ctx)
-	policy.compactProvider, policy.compactModel = settings.CompactorProvider(ctx, target.Provider, target.Model)
+	policy.compactTarget, _ = settings.resolveCompactor(ctx, policy.compactTarget)
 	policy.temperature = settings.Temperature(ctx)
 	policy.streamIdle = settings.ResponseTimeout(ctx)
 	policy.autoCompact = settings.AutoCompact(ctx)
@@ -453,28 +437,35 @@ func (t *turn) close(ctx context.Context) {
 	_ = t.group.Close(context.WithoutCancel(ctx))
 }
 
-func (l *LiveRunner) buildTurnWithSource(ctx context.Context, sourceFn func(context.Context, tools.Tool) (tools.Source, *tools.Registry, error), extraOpts ...options.Option[runner.Runner]) (*turn, error) {
-	return l.buildTurn(ctx, sourceFn, nil, extraOpts...)
+// Every runner in a turn inherits the same authority and accounting scope,
+// but constructs fresh, stateful guardrails for its own tools.
+type turnExecution struct {
+	recording turnOptionsFactory
+	bound     turnRecordingOptions
+	headless  bool
+	scope     inference.Scope
+	view      discoveryView
+	profiles  profileLimits
 }
 
-func (l *LiveRunner) buildTurn(ctx context.Context, sourceFn func(context.Context, tools.Tool) (tools.Source, *tools.Registry, error), collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
-	var scope inference.Scope
+func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
 	if collaboration != nil {
-		scope = collaboration.activation.InferenceScope()
-		sourceFn = func(ctx context.Context, web tools.Tool) (tools.Source, *tools.Registry, error) {
-			return l.sourceWithDeps(ctx, web, l.scopedGuardrailDeps(ctx, false, scope))
-		}
+		execution.scope = collaboration.activation.InferenceScope()
 	}
+	scope := execution.scope
 	policy := l.resolveTurnPolicy(ctx)
+	if execution.recording != nil {
+		execution.bound = execution.recording(policy.target)
+	}
 	if collaboration != nil && !receivesAutomaticCompletion(policy.target.Provider) {
 		return nil, ErrSwarmReceiver
 	}
-	if l.catalog != nil {
-		l.catalog.ReloadContext(ctx, l.ws.Root())
+	view, err := l.catalog.refreshDiscovery(ctx, l.ws.Root())
+	if err != nil {
+		return nil, fmt.Errorf("refresh workspace discovery: %w", err)
 	}
-	if err := l.reloadInstructions(ctx); err != nil {
-		return nil, fmt.Errorf("refresh workspace instructions: %w", err)
-	}
+	execution.view = view
+	execution.profiles = newProfileLimits(view)
 
 	// Runner resource assembly starts after its per-turn policy is resolved.
 	// The shared truncator is concurrency-safe, and top-level turns are serialized.
@@ -503,7 +494,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, sourceFn func(context.Contex
 	}
 	if policy.autoCompact {
 		opts = append(opts, runner.WithCompactor(coderunner.StandardCompactor(
-			buildScopedCompactor(policy.compactEngine, policy.target.Window, policy.compactProvider, policy.compactModel, l, l.ws.Root(), scope), policy.target.Window, policy.reserve)))
+			buildScopedCompactor(policy.compactEngine, policy.target.Window, policy.compactTarget, l, l.ws.Root(), scope, execution.bound.auxiliary), policy.target.Window, policy.reserve)))
 	}
 	if l.sink != nil {
 		opts = append(opts, runner.WithSink(l.sink))
@@ -512,7 +503,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, sourceFn func(context.Contex
 		opts = append(opts, runner.WithToolOutputSink(l.toolOutputSink))
 	}
 
-	src, reg, err := sourceFn(ctx, policy.target.WebSearch)
+	src, reg, err := l.source(ctx, policy.target.WebSearch, execution, l.mcpExposure)
 	if err != nil {
 		return nil, err
 	}
@@ -539,12 +530,13 @@ func (l *LiveRunner) buildTurn(ctx context.Context, sourceFn func(context.Contex
 	src = coderunner.CoordinateWorkspace(src, coordinator)
 	transition := &modeTransition{live: l, group: group}
 	visible = newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
-	iterationPrompt := transition.prompt(l.promptFunc(func() tools.Source { return visible }))
+	iterationPrompt := transition.prompt(l.promptFunc(view, func() tools.Source { return visible }))
 	if automaticCompletion {
 		iterationPrompt = automaticCompletionPrompt(iterationPrompt)
 	}
 	opts = append(opts, runner.WithIterationPrompt(iterationPrompt))
 	opts = append(opts, extraOpts...)
+	opts = append(opts, execution.bound.root...)
 	quality := newPlanAwareTurnQuality(l.planStore, l.isPlan, evidence)
 	if automaticCompletion {
 		opts = append(opts, runner.WithInputSource(group), runner.WithTurnQuality(quality))
@@ -560,7 +552,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, sourceFn func(context.Contex
 	r := runner.New(runner.ClientFromProvider(policy.target.Provider), opts...)
 	// Late-register spawn onto the base registry now that the parent runner exists
 	// (the registry enumerates lazily, so it is visible to this turn's schema).
-	l.registerSpawnTools(ctx, reg, r, group, coordinator, policy.target.SpawnDepth, policy.target.SpawnMaxIter, scope, boardAccess...)
+	l.registerSpawnTools(ctx, reg, r, group, coordinator, policy.target.SpawnDepth, policy.target.SpawnMaxIter, execution, boardAccess...)
 	return &turn{runner: r, thinking: policy.thinking, group: group, coordinator: coordinator,
 		ownsCoordinator: collaboration == nil, inputs: inputs}, nil
 }

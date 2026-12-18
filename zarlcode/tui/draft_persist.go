@@ -56,6 +56,7 @@ type sessionPersistOp struct {
 	sourceErr         error
 	guarded           bool // retain the supplied source observation; never prefix-retry
 	retry             *sessionSaveRetry
+	manual            *manualCompaction
 }
 
 type sessionPersistedMsg struct {
@@ -114,6 +115,9 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 		m.sessionPersistCurrent = nil
 		if msg.sessionID == m.session.ID && errors.Is(msg.err, db.ErrCheckpointConflict) {
 			m.sourceConflict = true
+		}
+		if current.manual != nil {
+			return m.finishManualPersist(current.manual, msg.err), true
 		}
 		if current.retry != nil {
 			cmd := m.finishSessionRetry(current, msg)
@@ -230,26 +234,36 @@ func (m *UI) handleComposerInputMsg(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *UI) enqueueDraftPersist(generation uint64) tea.Cmd {
-	if m.actionableRewindPreview() {
-		return nil // cancel reschedules; apply saves the source draft transactionally
+	if !m.canPersistDraft() {
+		return nil
 	}
-	if m.unsavedTurnError != nil || (m.durableDispatch() && m.liveOperation != nil) {
-		return nil // settlement atomically replaces the protected recovery prompt with the current draft
-	}
-	text := m.composer.text()
-	pendingJSON, err := draft.EncodeWithAttachments(text, m.attachmentParts())
+	op, err := m.draftPersistOp(generation)
 	if err != nil {
 		m.session.SetErrorToast("draft save: " + err.Error())
 		return m.toastExpiryCmd()
+	}
+	return m.enqueueSessionPersist(op)
+}
+
+// Rewind and settlement own their recovery input until they finish. Clearing
+// an empty composer also requires an existing session identity.
+func (m *UI) canPersistDraft() bool {
+	return !m.actionableRewindPreview() && m.unsavedTurnError == nil &&
+		(m.liveOperation == nil || !m.durableDispatch()) &&
+		(m.session.ID != "" || m.composer.text() != "" || len(m.pendingAttachments) != 0)
+}
+
+func (m *UI) draftPersistOp(generation uint64) (sessionPersistOp, error) {
+	text := m.composer.text()
+	pendingJSON, err := draft.EncodeWithAttachments(text, m.attachmentParts())
+	if err != nil {
+		return sessionPersistOp{}, err
 	}
 	if text != "" || len(m.pendingAttachments) != 0 {
 		m.rejectedDraftJSON = nil
 	}
 	if text == "" && len(m.pendingAttachments) == 0 {
-		if m.session.ID == "" {
-			return nil
-		}
-		return m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistClearDraft, generation: generation, oldID: m.session.ID})
+		return sessionPersistOp{kind: sessionPersistClearDraft, generation: generation, oldID: m.session.ID}, nil
 	}
 	m.session.EnsureIdentity(uuid.NewString(), time.Now())
 	record := db.SessionRecord{
@@ -263,7 +277,7 @@ func (m *UI) enqueueDraftPersist(generation uint64) tea.Cmd {
 		PendingJSON: pendingJSON,
 		CreatedAt:   m.session.CreatedAt,
 	}
-	return m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistDraft, generation: generation, draft: record})
+	return sessionPersistOp{kind: sessionPersistDraft, generation: generation, draft: record}, nil
 }
 
 func (m *UI) clearDraftCmd() tea.Cmd {
@@ -279,6 +293,9 @@ func (m *UI) clearDraftCmd() tea.Cmd {
 }
 
 func (m *UI) enqueueSessionPersist(op sessionPersistOp) tea.Cmd {
+	if m.manualCompaction != nil && op.manual != m.manualCompaction {
+		return nil
+	}
 	if m.rewindRecovery != "" || m.sourceConflict {
 		return nil // the committed child must be recovered before any source writes
 	}
@@ -326,6 +343,9 @@ func (m *UI) enqueueSessionPersist(op sessionPersistOp) tea.Cmd {
 		m.dropQueuedTranscript(op.sessionID())
 	case sessionPersistDelete:
 		m.dropQueuedSession(op.sessionID())
+	}
+	if op.before != nil {
+		op.before.enqueued = time.Now()
 	}
 	m.sessionPersistQueue = append(m.sessionPersistQueue, op)
 	return m.startNextSessionPersist()
@@ -409,6 +429,9 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		return nil
 	}
 	op := m.sessionPersistQueue[0]
+	if op.before != nil {
+		op.before.queueWait = time.Since(op.before.enqueued)
+	}
 	m.sessionPersistQueue = m.sessionPersistQueue[1:]
 	if m.sourceConflict && op.sessionID() == m.session.ID && op.before == nil {
 		op.sourceErr = db.ErrCheckpointConflict
@@ -558,7 +581,7 @@ func (m *UI) persistTranscriptNow() tea.Cmd {
 }
 
 func (m *UI) enqueueTranscriptPersist() tea.Cmd {
-	if m.unsavedTurnError != nil {
+	if m.manualCompaction != nil || m.unsavedTurnError != nil {
 		return nil // retain the last paired head until a valid completed save succeeds
 	}
 	if m.liveOperation != nil && (m.exactResume || m.durableDispatch()) {

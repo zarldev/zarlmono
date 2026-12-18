@@ -12,10 +12,14 @@ func (tl *timeline) applyTranscript(event any) transcript.Change {
 	if err != nil {
 		panic("apply controlled transcript event: " + err.Error())
 	}
+	tl.observeTranscriptChange(change)
+	return change
+}
+
+func (tl *timeline) observeTranscriptChange(change transcript.Change) {
 	if change.Changed() {
 		tl.pendingPersist = transcript.StrongerPersistence(tl.pendingPersist, change.Persistence)
 	}
-	return change
 }
 
 func transcriptAttachments(metadata []attachmentMetadata) []transcript.Attachment {

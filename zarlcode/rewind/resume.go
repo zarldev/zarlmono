@@ -18,6 +18,7 @@ type ResumeState struct {
 	Target              Target              `json:"target"`
 	SettledTurnID       string              `json:"settled_turn_id"`
 	EventWatermark      uint64              `json:"event_watermark"`
+	PendingCheckpointID string              `json:"pending_checkpoint_id,omitempty"`
 	InitialContinuation InitialContinuation `json:"initial_continuation,omitzero"`
 }
 
@@ -28,6 +29,30 @@ func EncodeResume(revision uint64, messages []llm.Message, target Target, settle
 	}
 	state := ResumeState{Version: 1, Revision: revision, Context: messages, Target: target,
 		SettledTurnID: settledTurnID, EventWatermark: eventWatermark, InitialContinuation: initial}
+	return encodeHead(state)
+}
+
+// ClaimResume binds a recovery head to its immutable BEFORE checkpoint. The
+// previous settled context stays recoverable, but is not a fresh submission
+// source until a full settlement or an explicit recovery replaces this head.
+func ClaimResume(data []byte, checkpointID string) ([]byte, error) {
+	state, err := DecodeResume(data)
+	if err != nil || checkpointID == "" || state.PendingCheckpointID != "" {
+		return nil, ErrInvalid
+	}
+	state.PendingCheckpointID = checkpointID
+	return encodeHead(state)
+}
+
+// WithTranscriptRevision pairs recovered controls with the existing head,
+// without changing its settlement watermark or outstanding BEFORE claim.
+func (state ResumeState) WithTranscriptRevision(revision uint64) ([]byte, error) {
+	state.Revision = revision
+	return encodeHead(state)
+}
+
+func encodeHead(state ResumeState) ([]byte, error) {
+	messages, target := state.Context, state.Target
 	if err := validateTargetContext(messages, target); err != nil {
 		return nil, err
 	}

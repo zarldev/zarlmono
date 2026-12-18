@@ -27,6 +27,14 @@ Missing first-run state is setup guidance. Invalid existing paths produce a non-
 
 See [Providers and credentials](/zarlmono/zarlcode-providers/) for the setup and scope rules. Local session storage does not make a hosted model offline: a hosted provider still receives model requests.
 
+## LiteLLM uses the wrong gateway
+
+Check the address in the affected workspace before changing the global key.
+In **`Ctrl+S` → Providers**, highlight **LiteLLM** and press **`e`**. If requests
+return 404, check that the address includes your proxy prefix but not a complete
+API path. Save and restart zarlcode, then check the selected model alias.
+See [gateway setup and reset](/zarlmono/zarlcode-providers/#connect-a-litellm-gateway).
+
 ## A hosted provider rejects a request
 
 Read the provider error in the timeline before changing configuration. Check that the intended provider/model pair is active and that the selected model is available to your provider account. Configure the appropriate API key or supported OAuth sign-in through **`Ctrl+S` → Providers**.
@@ -61,11 +69,24 @@ Do not assume that silence means no work occurred. The [working-set guide](/zarl
 
 ## A session does not resume
 
-Run `zarlcode --continue` from the original workspace to select its latest session, or choose a listed session from the intro screen. If the wrong session is selected, confirm the workspace before starting a new task.
+Run `zarlcode --continue` from the original workspace to try its active session.
+If you expected a different conversation, launch `zarlcode` without flags and
+press `/` in the session list to find it. Check the transcript before sending a prompt.
 
 Interrupted work is marked as interrupted on resume; that is distinct from a corrupt transcript. A missing or corrupt canonical transcript is rejected rather than reconstructed from compacted model context. Preserve the database and the exact error instead of editing stored rows or deleting the session as a first response.
 
 Local persistence is not a remote backup. Abrupt process or machine failure can lose the newest unflushed streaming text. See [Sessions and transcripts](/zarlmono/sessions-transcripts/) for durability, recovery, and export behavior.
+
+## A compaction save fails
+
+If manual compaction finished but the save failed, keep zarlcode open. Check
+available disk space and write access to the database directory. Once storage
+is writable, press **`r`** if the recovery dialog offers a retry. This retries
+the save without asking the model for another summary. It preserves later draft
+edits, including a draft with only an image.
+
+If the error persists, record it and avoid forcing the process to quit. Changes
+that have not reached the database can be lost on exit.
 
 ## A headless run exits without asking for credentials
 

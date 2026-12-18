@@ -274,7 +274,7 @@ func (m *UI) handleAction(a action) tea.Cmd {
 		return m.clearContextAndTimeline()
 	case actionCompactNow:
 		m.dismissConversationDialogs()
-		return m.compactNowCmd()
+		return m.CompactNow()
 	case actionSetTheme:
 		if t, ok := theme.ByName(a.name); ok {
 			UseTheme(t)
@@ -322,11 +322,13 @@ func (m *UI) handleAction(a action) tea.Cmd {
 	case actionEditFile:
 		return m.editFileCmd(a.path)
 	case actionAttachImage:
-		if err := m.attachImagePath(a.path); err != nil {
+		save, err := m.attachImagePath(a.path)
+		if err != nil {
 			m.session.SetErrorToast(err.Error())
-		} else {
-			m.session.SetSuccessToast("attached " + filepath.Base(a.path) + " to next prompt")
+			return m.toastExpiryCmd()
 		}
+		m.session.SetSuccessToast("attached " + filepath.Base(a.path) + " to next prompt")
+		return tea.Batch(save, m.toastExpiryCmd())
 	case actionAttachFile:
 		m.overlay.pop()
 		if err := m.attachFilePath(a.path); err != nil {

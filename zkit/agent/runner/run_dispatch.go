@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -112,6 +113,21 @@ func (t *taskRun) dispatchCalls(ctx context.Context, toolCalls map[string]llm.To
 	_ = g.Wait()
 }
 
+// Decode a whole (possibly repaired) document before using the streaming
+// decoder, which would otherwise accept the first of several JSON values.
+func decodeToolArguments(arguments string, dst *tools.ToolParameters) error {
+	var raw json.RawMessage
+	if err := repair.Unmarshal([]byte(arguments), &raw); err != nil {
+		return fmt.Errorf("parse arguments: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(dst); err != nil {
+		return fmt.Errorf("decode argument object: %w", err)
+	}
+	return nil
+}
+
 // dispatch routes a tool call through the Registry. Publishes
 // ToolExecutionStarted / Completed / Failed events on the way through.
 func (t *taskRun) dispatch(
@@ -139,7 +155,7 @@ func (t *taskRun) dispatch(
 		Arguments: args, RawArguments: tc.Function.Arguments,
 		Status: tools.ToolCallStatusExecuting, CreatedAt: time.Now(),
 	}
-	if err := repair.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+	if err := decodeToolArguments(tc.Function.Arguments, &args); err != nil {
 		r.publishToolStarted(ctx, spec, call)
 		res := tools.Failure(call.ID, tools.Validation(string(name), fmt.Sprintf(
 			"tool arguments did not parse as JSON (after repair attempts): %v. Re-emit the call with valid JSON", err)))

@@ -18,6 +18,44 @@ The Providers panel can fetch and select available models for the active provide
 selection from the picker is workspace-scoped, so one repository can use a different
 model than another without changing every workspace.
 
+### Choosing Gemini 4 or Claude Fable 5.2
+
+Press **`Ctrl+E`** and choose the provider that matches your account:
+
+- **Gemini** (Developer API): select `gemini-4-carbon`, `gemini-4-neon`, or
+  `gemini-4-hydrogen`. Carbon and Neon require a paid tier. If a new project
+  cannot use Argon, choose Carbon or Neon explicitly.
+- **Google Vertex**: check the model ID in your project and region. The Gemini
+  picker list does not establish Vertex availability.
+- **Anthropic** (API key): select `claude-fable-5-2`. With **Claude Code**
+  (OAuth), choose that full ID to pin 5.2 if your account or gateway serves it.
+  The `fable` alias can resolve to a different version.
+
+The Gemini and Anthropic provider defaults remain `gemini-3.8-flash` and
+`claude-sonnet-5-5`. Adding these choices does not change saved selections.
+
+## Connect a LiteLLM gateway
+
+Use the built-in **LiteLLM** provider for gateway aliases. The workspace endpoint
+editor is new on `main`. If you do not see it, check your installed version against
+the [changelog](https://github.com/zarldev/zarlmono/blob/main/CHANGELOG.md).
+
+**Check the destination first.** The gateway address applies to this workspace,
+but the LiteLLM key is global. The selected gateway receives that key and your
+model requests. Use only a gateway you trust.
+
+1. In the target workspace, open **`Ctrl+S` → Providers**. Highlight **LiteLLM**
+   and press **`e`** to edit the address. **`Enter`** on the provider row edits the key instead.
+2. Press **`Ctrl+U`** to clear the field. Enter the gateway root, for example
+   `https://gateway.example.com/proxy`. Keep any reverse-proxy prefix. Leave off
+   `/v1/chat/completions` and other API paths; zarlcode removes a trailing `/v1`.
+3. Press **`Enter`** to save, then restart zarlcode in the same workspace.
+4. If needed, set the key on the LiteLLM row. Use **`Ctrl+E`** to select LiteLLM
+   and a model alias your gateway serves.
+
+To remove the workspace override, reopen the address editor, clear the field,
+save it empty and restart. This does not remove the key.
+
 ## Credential vault
 
 Credentials live locally in `~/.zarlcode/state.db`. Passphrase encryption is the default:

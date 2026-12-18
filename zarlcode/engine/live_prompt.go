@@ -80,7 +80,7 @@ func selectLivePrompt(plan bool, profile PromptProfile) livePromptSelection {
 // promptFunc renders the build/plan-mode system prompt for a top-level turn.
 // Build mode may use an explicit full override; plan mode always uses the
 // embedded plan prompt. Literal preferences are reloaded each turn.
-func (l *LiveRunner) promptFunc(src func() tools.Source) runner.PromptFunc {
+func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source) runner.PromptFunc {
 	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
 		l.mu.Lock()
 		plan := l.target.Plan || l.readOnly
@@ -93,7 +93,7 @@ func (l *LiveRunner) promptFunc(src func() tools.Source) runner.PromptFunc {
 
 		selection := selectLivePrompt(plan, profile)
 		l.publishPromptDiagnostics(selection.Diagnostics)
-		text, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), l.catalogSnapshotSkills(), l.catalogSnapshotAgents(), l.instructionSnapshotDocs(), ToolInfoFromSource(ctx, src()), selection.Preferences)
+		text, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), view.skills, view.agents, view.docs, ToolInfoFromSource(ctx, src()), selection.Preferences)
 		if err == nil && taskscope.DepthFrom(ctx) == 0 {
 			l.mu.Lock()
 			l.renderedControl = observation
@@ -103,10 +103,10 @@ func (l *LiveRunner) promptFunc(src func() tools.Source) runner.PromptFunc {
 	}
 }
 
-func (l *LiveRunner) agentPromptFunc(agent catalog.Agent, src func() tools.Source) runner.PromptFunc {
+func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, src func() tools.Source) runner.PromptFunc {
 	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
 		resolved := home.ResolveBuildPrompt(prompts.System)
-		return RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), l.catalogSnapshotSkills(), l.catalogSnapshotAgents(), l.instructionSnapshotDocs(), ToolInfoFromSource(ctx, src()), resolved.Preferences)
+		return RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, ToolInfoFromSource(ctx, src()), resolved.Preferences)
 	}
 }
 
@@ -205,43 +205,8 @@ func buildPromptStackWithSources(name, body, rendered string, sources promptStac
 	return prompts.NewStack(fragments)
 }
 
-func (l *LiveRunner) instructionSnapshotDocs() []instructions.Document {
-	if l == nil {
-		return nil
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]instructions.Document(nil), l.instructionDocs...)
-}
-
-func (l *LiveRunner) instructionNestedSnapshot() []instructions.NestedDoc {
-	if l == nil {
-		return nil
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]instructions.NestedDoc(nil), l.nestedInstructionIndex...)
-}
-
-func (l *LiveRunner) catalogSnapshotSkills() []catalog.Skill {
-	if l == nil || l.catalog == nil {
-		return nil
-	}
-	return l.catalog.Skills()
-}
-
-func (l *LiveRunner) catalogSnapshotAgents() []catalog.Agent {
-	if l == nil || l.catalog == nil {
-		return nil
-	}
-	return l.catalog.Agents()
-}
-
-func (l *LiveRunner) catalogSnapshotHooks() []catalog.Hook {
-	if l == nil || l.catalog == nil {
-		return nil
-	}
-	return l.catalog.Hooks()
+func (v discoveryView) nestedSnapshot() []instructions.NestedDoc {
+	return append([]instructions.NestedDoc(nil), v.nested...)
 }
 
 func promptInstructionDocs(docs []instructions.Document) []prompts.InstructionDoc {

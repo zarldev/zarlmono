@@ -18,4 +18,5 @@ const (
 	commandFiles                             // files
 	commandCopyLastResponse                  // copy-last-response
 	commandExportSession                     // export-session
+	commandReload                            // reload
 )

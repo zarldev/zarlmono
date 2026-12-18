@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zkit/db"
@@ -106,6 +108,62 @@ func TestBeforeHistoryPublicationAtomicRetry(t *testing.T) {
 			ref, err = store.CaptureSessionHistory(t.Context(), record.ID, nil, []byte(`{}`))
 			if err != nil || ref.ReplayHead != saved.History.ReplayHead {
 				t.Fatalf("retry duplicated occurrences: %v", err)
+			}
+		})
+	}
+}
+
+func TestBeforeUnchangedTranscriptStillChecksDurableContent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage string
+		want   error
+	}{
+		{"transcript", `UPDATE session_transcript_entries SET payload_json = '{}'`, db.ErrTranscriptCorrupt},
+		{"format", `UPDATE session_transcripts SET format_version = 999`, db.ErrCheckpointCorrupt},
+		{"history", `DROP TRIGGER session_history_values_immutable; UPDATE session_history_values SET payload = X'00' WHERE id IN (SELECT value_id FROM session_history_nodes)`, db.ErrCheckpointCorrupt},
+		{"large value", `DROP TRIGGER session_history_values_immutable; UPDATE session_history_values SET payload = zeroblob(length(payload)) WHERE length(payload) > 8192`, db.ErrCheckpointCorrupt},
+		{"broken prefix", `DELETE FROM session_history_nodes WHERE parent_id = ''`, db.ErrCheckpointUnavailable},
+		{"cycle", `DROP TRIGGER session_history_nodes_immutable; UPDATE session_history_nodes SET parent_id = id WHERE parent_id = ''`, db.ErrCheckpointCorrupt},
+		{"wrong head", `UPDATE session_history_heads SET head = (SELECT id FROM session_history_nodes WHERE parent_id = '') WHERE kind = 'transcript'`, db.ErrCheckpointCorrupt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, checkpoint := historyStore(t)
+			entries := make([]db.TranscriptEntry, 260)
+			for i := range entries {
+				entries[i] = db.TranscriptEntry{Sequence: uint64(i + 1), EntryID: fmt.Sprintf("e%d", i+1), Kind: "user_message", Revision: 1, PayloadJSON: []byte(`{"text":"original"}`)}
+			}
+			entries[128].PayloadJSON = []byte(`{"text":"` + strings.Repeat("x", 9000) + `"}`)
+			update := db.TranscriptUpdate{SessionID: checkpoint.SessionID, Workspace: checkpoint.Workspace, Revision: 1, Entries: entries}
+			if err := store.UpdateActiveTranscript(ctx, update); err != nil {
+				t.Fatal(err)
+			}
+			record, version, err := store.GetSessionWithVersion(ctx, checkpoint.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			update.ExpectedRevision, update.Entries = 1, nil
+			checkpoint.SourceRevision, checkpoint.ID = 1, "healthy"
+			boundary := preparedHistoryBoundary(checkpoint, entries)
+			version, err = store.CommitBeforeTurnVersioned(ctx, record, update, boundary, "", version)
+			if err != nil {
+				t.Fatalf("healthy multi-page history: %v", err)
+			}
+			if _, err := store.DB().ExecContext(ctx, tc.damage); err != nil {
+				t.Fatal(err)
+			}
+			record.PendingJSON = []byte(`"not committed"`)
+			checkpoint.ID = "unchanged"
+			boundary = preparedHistoryBoundary(checkpoint, entries)
+			if err := store.CommitBeforeTurn(ctx, record, update, boundary, "", version); !errors.Is(err, tc.want) {
+				t.Fatalf("damaged source: got %v, want %v", err, tc.want)
+			}
+			if after, err := store.SessionVersion(ctx, record.ID); err != nil || after != version {
+				t.Fatalf("recovery row escaped rollback: %v", err)
+			}
+			if _, err := store.GetSessionCheckpoint(ctx, record.ID, checkpoint.ID); !errors.Is(err, db.ErrCheckpointUnavailable) {
+				t.Fatalf("published damaged checkpoint: %v", err)
 			}
 		})
 	}
