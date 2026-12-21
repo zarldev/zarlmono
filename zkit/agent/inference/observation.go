@@ -117,3 +117,17 @@ func streamFailure(ctx context.Context, err error) StreamOutcome {
 	}
 	return StreamOutcomes.FAILED
 }
+
+// ResponseObservation pairs transport evidence with post-stream semantic validity.
+// It is used by application-owned auxiliary helpers, not main provider attempts.
+// Value copies borrow sidecars; Clone returns an independently owned snapshot.
+type ResponseObservation struct {
+	Inference Observation
+	Valid     bool
+}
+
+// Clone returns independently owned transport evidence.
+func (o ResponseObservation) Clone() ResponseObservation {
+	o.Inference = o.Inference.Clone()
+	return o
+}

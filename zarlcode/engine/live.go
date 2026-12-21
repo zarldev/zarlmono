@@ -61,11 +61,12 @@ var _ LiveSink = nopLiveSink{}
 // is advisory; headless/eval is strict). A context cache threads model messages across
 // turns, and a pressure-gated compactor keeps long chats inside the window.
 type LiveRunner struct {
-	ws        code.Workspace
-	sink      LiveSink
-	context   ContextCache
-	queue     *queueState
-	admission runtimeAdmission
+	ws                code.Workspace
+	sink              LiveSink
+	auxiliaryObserved func(context.Context, AuxiliaryObservation)
+	context           ContextCache
+	queue             *queueState
+	admission         runtimeAdmission
 	// publication excludes readers while a reserved restore publishes context,
 	// target, plan and operational state. Lock order: context.mu (when needed),
 	// publication, then component locks. Never hold it while waiting for a turn.
@@ -240,14 +241,15 @@ func NewLiveRunner(prov llm.Provider, ws code.Workspace, model string, opts ...o
 			Model:    model,
 			Window:   LiveContextWindow,
 		},
-		promptProfile:  PromptProfiles.LEAN,
-		planStore:      newLivePlanStore(),
-		catalog:        &RuntimeCatalog{},
-		truncator:      &runner.SpillingTruncator{Prefix: "zarlcode-"},
-		operational:    newOperationalState(),
-		fetchTool:      fetch.New(),
-		sink:           nopLiveSink{},
-		programOutputs: programtools.NewOutputStore(),
+		promptProfile:     PromptProfiles.LEAN,
+		planStore:         newLivePlanStore(),
+		catalog:           &RuntimeCatalog{},
+		truncator:         &runner.SpillingTruncator{Prefix: "zarlcode-"},
+		operational:       newOperationalState(),
+		fetchTool:         fetch.New(),
+		sink:              nopLiveSink{},
+		auxiliaryObserved: ignoreAuxiliaryObservation,
+		programOutputs:    programtools.NewOutputStore(),
 	}
 	l.queue = newQueueState(&l.admission)
 	l.computer = &liveComputer{owner: l}

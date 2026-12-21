@@ -72,7 +72,8 @@ func (l *LiveRunner) runHeadlessTurn(ctx context.Context, spec runner.TaskSpec) 
 	provider, model := l.headlessProviderModel()
 	rec.start(ctx, spec.Prompt, provider, model)
 
-	turn, err := l.buildTurn(ctx, turnExecution{headless: true}, nil, runner.WithProgressUpdater(rec.progress))
+	execution := turnExecution{headless: true, recording: rec.recordingOptions(l.sink, spec.ID)}
+	turn, err := l.buildTurn(ctx, execution, nil, runner.WithProgressUpdater(rec.progress))
 	if err != nil {
 		res := runner.TaskResult{ID: spec.ID, Reason: runner.TerminalError, Err: err}
 		rec.complete(ctx, res)
@@ -114,11 +115,12 @@ func (l *LiveRunner) runHeadlessTurn(ctx context.Context, spec runner.TaskSpec) 
 	}
 	if rec != nil {
 		driveOpts = append(driveOpts, pursue.WithOnAttempt(func(report pursue.AttemptReport) {
-			rec.attempt(ctx, report)
+			rec.ownedReport(ctx, report)
 		}))
 	}
-	result := driveHeadlessOwned(ctx, supervisor, turn.runner, spec, reqOpts, driveOpts...)
+	result := driveHeadlessOwned(ctx, supervisor, rec.ownedAttempt(turn.runner.Run), spec, reqOpts, driveOpts...)
 	turn.close(ctx)
+	result.AuxiliaryObservations = turn.auxiliary.snapshot().responseObservations()
 	rec.complete(ctx, result)
 	return result
 }
@@ -172,7 +174,7 @@ func gitOutput(ctx context.Context, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
-func driveHeadlessOwned(ctx context.Context, supervisor *pursue.Supervisor, r *runner.Runner, spec runner.TaskSpec, reqOpts []pursue.RequestOption, driveOpts ...options.Option[pursue.Config]) runner.TaskResult {
+func driveHeadlessOwned(ctx context.Context, supervisor *pursue.Supervisor, run pursue.AttemptFunc, spec runner.TaskSpec, reqOpts []pursue.RequestOption, driveOpts ...options.Option[pursue.Config]) runner.TaskResult {
 	var res runner.TaskResult
 	attempt := func(ctx context.Context, attemptSpec runner.TaskSpec) runner.TaskResult {
 		var result runner.TaskResult
@@ -183,7 +185,7 @@ func driveHeadlessOwned(ctx context.Context, supervisor *pursue.Supervisor, r *r
 					result = runner.TaskResult{ID: attemptSpec.ID, Reason: runner.TerminalError, Err: fmt.Errorf("headless attempt panicked: %v", p)}
 				}
 			}()
-			result = r.Run(ctx, attemptSpec)
+			result = run(ctx, attemptSpec)
 		}()
 		return result
 	}
@@ -262,6 +264,7 @@ type HeadlessReport struct {
 	// estimates are independent evidence, never summed charges.
 	ProviderObservations   []HeadlessProviderObservation   `json:"provider_observations"`
 	CompactionObservations []HeadlessCompactionObservation `json:"compaction_observations"`
+	AuxiliaryObservations  HeadlessAuxiliarySnapshot       `json:"auxiliary_observations"`
 	// UnattributedDuration retains setup, compaction, backoff and settlement
 	// rather than presenting those as provider or tool execution time.
 	UnattributedDuration time.Duration `json:"unattributed_duration"`
@@ -298,6 +301,7 @@ func Report(res runner.TaskResult) HeadlessReport {
 		TotalUsage:             projectLegacyUsage(res.TotalUsage),
 		ProviderObservations:   projectProviderObservations(res.ProviderObservations),
 		CompactionObservations: projectCompactionObservations(res.CompactionObservations),
+		AuxiliaryObservations:  projectAuxiliarySnapshot(auxiliarySnapshotFromResponses(res.AuxiliaryObservations)),
 		UnattributedDuration:   res.Duration - res.Timing.ProviderDuration - res.Timing.RequestPreparationDuration - res.Timing.ToolDispatchDuration,
 	}
 	if res.LastUsage != nil {

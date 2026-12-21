@@ -41,6 +41,8 @@ func (tl *timeline) addTerminalNotice(taskID string, e teasink.ConversationEnded
 // subAgentItem instead of rendering as flat indented notices.
 func (m *UI) handleRunnerMsg(msg tea.Msg) (bool, tea.Cmd) {
 	switch event := msg.(type) {
+	case teasink.AuxiliaryObservedMsg:
+		m.session.Run.observeAuxiliary(event.Observation)
 	case teasink.CompactionSettledMsg:
 		m.session.applyCompactionSettled(event)
 	case teasink.RequestControlRecordedMsg:

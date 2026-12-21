@@ -83,14 +83,11 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 	}
 	var planner spawn.SpawnPlanner
 	var candidates []spawn.AgentCandidate
-	var plannerProv llm.Provider
-	var plannerModel, plannerRoute string
+	var plannerTarget auxiliaryTarget
 	if l != nil {
-		l.mu.Lock()
-		plannerProv, plannerModel, plannerRoute = l.target.Provider, l.target.Model, l.target.Spec.Name
-		l.mu.Unlock()
+		plannerTarget = auxiliaryTargetFromRun(l.RunTarget())
 	}
-	if l != nil && plannerProv != nil && l.catalog != nil {
+	if plannerTarget.provider != nil && l.catalog != nil {
 		for _, agent := range execution.view.agents {
 			candidates = append(candidates, spawn.AgentCandidate{
 				Name:        agent.Name,
@@ -99,8 +96,10 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 			})
 		}
 		if len(candidates) > 0 {
-			provider := execution.bound.auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSESPAWNPLANNER, helperTarget(plannerProv, plannerRoute, plannerModel))
-			planner = spawn.NewLLMSpawnPlanner(provider, spawn.WithPlannerInferenceScope(execution.scope, plannerModel))
+			provider := execution.bound.auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSESPAWNPLANNER, plannerTarget)
+			planner = spawn.NewLLMSpawnPlanner(provider, spawn.WithPlannerInferenceScope(execution.scope, plannerTarget.model), spawn.WithPlannerObservationSink(func(ctx context.Context, o spawn.PlanObservation) {
+				execution.auxiliary.observe(ctx, AuxiliaryObservation{Kind: AuxiliaryKinds.SPAWNPLANNER, Inference: o.Inference, ResponseValid: o.Valid})
+			}))
 		}
 	}
 	launch := spawn.NewAsync(parent, group,
@@ -208,7 +207,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	}
 
 	engine := agentcompact.EngineTiered
-	compactTarget := helperTarget(parent.Provider, parent.Spec.Name, parent.Model)
+	compactTarget := auxiliaryTargetFromRun(parent)
 	var streamIdle time.Duration
 	if settings != nil {
 		engine = settings.CompactEngine(ctx)

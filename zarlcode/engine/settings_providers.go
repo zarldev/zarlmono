@@ -218,31 +218,31 @@ func (s *Settings) resolveCompactor(ctx context.Context, active auxiliaryTarget)
 // A build failure falls back to the active provider so a
 // misconfigured override never silently disables a judge the user enabled.
 func (s *Settings) DecomposeJudgeProvider(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) llm.Provider {
-	return s.decomposeJudgeTarget(ctx, active, activeSpec).provider
+	return s.decomposeJudgeTarget(ctx, RunTarget{Provider: active, Spec: activeSpec, Model: activeSpec.Model}).provider
 }
 
-func (s *Settings) decomposeJudgeTarget(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) auxiliaryTarget {
+func (s *Settings) decomposeJudgeTarget(ctx context.Context, active RunTarget) auxiliaryTarget {
 	if s.setting(ctx, prefs.KeyDecomposeJudge, prefs.DefaultDecomposeJudge) != "on" {
 		return auxiliaryTarget{}
 	}
 	target := s.ModelTarget(ctx, prefs.KeyJudgeProvider)
 	jp, jm := target.Name, target.Model
 	if jp == "" && jm == "" {
-		return helperTarget(active, activeSpec.Name, activeSpec.Model)
+		return auxiliaryTargetFromRun(active)
 	}
-	spec := activeSpec // model-only override keeps the active backend's URL/key
+	spec := active.Spec // model-only override keeps the active backend's URL/key
 	if jp != "" {
 		spec = ProviderSpec{Name: jp}
 	}
 	spec.Model = jm
 	if jm == "" {
-		spec.Model = activeSpec.Model
+		spec.Model = active.Model
 	}
 	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
 	if err != nil || prov == nil {
 		slog.WarnContext(ctx, "decompose judge override unbuildable; reusing active provider",
 			"judge_provider", jp, "judge_model", jm, "err", err)
-		return helperTarget(active, activeSpec.Name, activeSpec.Model)
+		return auxiliaryTargetFromRun(active)
 	}
 	return helperTarget(prov, spec.Name, spec.Model)
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
+	"github.com/zarldev/zarlmono/zkit/ai/llm/backends"
 	"github.com/zarldev/zarlmono/zkit/db"
 )
 
@@ -17,6 +18,7 @@ import (
 type auxiliaryTarget struct {
 	provider             llm.Provider
 	providerLabel, model string
+	rateCard             *llm.RateCard
 }
 
 func helperTarget(provider llm.Provider, route, model string) auxiliaryTarget {
@@ -25,6 +27,22 @@ func helperTarget(provider llm.Provider, route, model string) auxiliaryTarget {
 		route = provider.Name()
 	}
 	return auxiliaryTarget{provider: provider, providerLabel: route, model: model}
+}
+
+// Only helpers that reuse this construction can share its frozen pricing.
+func auxiliaryTargetFromRun(target RunTarget) auxiliaryTarget {
+	helper := helperTarget(target.Provider, target.Spec.Name, target.Model)
+	if target.RateCard != nil {
+		helper.rateCard = new(target.RateCard.Clone())
+	}
+	return helper
+}
+
+func (t auxiliaryTarget) estimate(usage *llm.PricingUsage) *llm.PriceEstimate {
+	if t.rateCard == nil || usage == nil {
+		return nil
+	}
+	return new(backends.EstimatePrice(*t.rateCard, *usage))
 }
 
 type auxiliaryProviderFactory func(AuxiliaryAccountingPurpose, auxiliaryTarget) llm.Provider
@@ -76,6 +94,7 @@ func (c *recordedTurnCapture) settleAuxiliary(invocationID string, purpose Auxil
 		Provider: target.providerLabel, Model: target.model,
 		Usage: observation.Usage, PricingUsage: observation.PricingUsage,
 		ReportedCost: reportedCost(observation.Execution),
+		RateCard:     target.rateCard, ConfiguredEstimate: target.estimate(observation.PricingUsage),
 	}
 	c.buffer.mu.Lock()
 	defer c.buffer.mu.Unlock()

@@ -52,7 +52,7 @@ func (r *RuntimeReservation) CompactSession(ctx context.Context, sessionID strin
 
 func (l *LiveRunner) compactAdmitted(ctx context.Context, sink runner.EventSink, auxiliary auxiliaryProviderFactory) (ManualCompactionResult, error) {
 	target := l.RunTarget()
-	helper := helperTarget(target.Provider, target.Spec.Name, target.Model)
+	helper := auxiliaryTargetFromRun(target)
 	window := target.Window
 	if window <= 0 {
 		window = LiveContextWindow
@@ -73,6 +73,7 @@ func (l *LiveRunner) manualAccounting(sessionID string) auxiliaryProviderFactory
 			SessionID: sessionID, InvocationID: id, Purpose: purpose, StreamOutcome: observation.Outcome,
 			Provider: target.providerLabel, Model: target.model, Usage: observation.Usage, PricingUsage: observation.PricingUsage,
 			ReportedCost: reportedCost(observation.Execution),
+			RateCard:     target.rateCard, ConfiguredEstimate: target.estimate(observation.PricingUsage),
 		}
 		data, err := EncodeRecordedSessionManualAccounting(record)
 		buffer.mu.Lock()

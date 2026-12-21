@@ -363,6 +363,7 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 		spec.Model,
 		engine.WithPromptProfile(p.PromptProfile),
 		engine.WithLiveSink(sink),
+		engine.WithAuxiliaryObservationSink(sink.AuxiliaryObserved),
 		engine.WithSettings(settings),
 		engine.WithToolOutputSink(toolSink),
 		engine.WithProcessManager(pm),

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/agent/compact"
+	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
@@ -163,6 +164,11 @@ type TaskResult struct {
 	// Nil means no compaction inference settled. Value copies borrow nested
 	// pointers; use compact.Inference.Clone for independent retention.
 	CompactionObservations []compact.Inference
+
+	// AuxiliaryObservations is optional application-owned latest-only helper
+	// evidence attached after all children drain, not runner attempt accounting.
+	// Value copies borrow sidecars; clone before independent retention.
+	AuxiliaryObservations []inference.ResponseObservation
 
 	// ToolSurface is the exact model-visible tool set from the final request.
 	ToolSurface ToolSurface

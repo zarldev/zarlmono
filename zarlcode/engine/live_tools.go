@@ -41,7 +41,7 @@ func (l *LiveRunner) guardrailDepsFor(ctx context.Context, headless bool) guardr
 	return l.scopedGuardrailDeps(ctx, headless, inference.Scope{}, nil)
 }
 
-func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.Deps {
+func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope, auxiliary auxiliaryProviderFactory, observed ...*auxiliaryCollector) guardrails.Deps {
 	var testEdit guardrails.Guardrail
 	switch {
 	case headless:
@@ -61,7 +61,7 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 	// when the decompose_judge setting is on; nil keeps the deterministic path.
 	deps := coderunner.StandardGuardrailDeps(l.ws.Root(), testEdit)
 	deps.SkillLookup = l.catalog
-	deps.DecomposeJudge = l.decomposeJudge(ctx, scope, auxiliary)
+	deps.DecomposeJudge = l.decomposeJudge(ctx, scope, auxiliary, observed...)
 	deps.DecomposeIgnoredTools = append(deps.DecomposeIgnoredTools,
 		spawn.ToolNameAgentSpawn,
 		spawn.ToolNameAgentAwait,
@@ -132,21 +132,22 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 // takes effect on the next turn without a restart. nil — judge off, no
 // settings handle, or no provider to run it on — keeps the guardrail's
 // deterministic advisory path.
-func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.VerdictJudge {
-	l.mu.Lock()
+func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, auxiliary auxiliaryProviderFactory, observed ...*auxiliaryCollector) guardrails.VerdictJudge {
 	settings := l.settings
-	active := l.target.Provider
-	spec := l.target.Spec
-	spec.Model = l.target.Model
-	l.mu.Unlock()
 	if settings == nil {
 		return nil
 	}
-	judge := settings.decomposeJudgeTarget(ctx, active, spec)
+	judge := settings.decomposeJudgeTarget(ctx, l.RunTarget())
 	if judge.provider == nil {
 		return nil
 	}
-	return guardrails.NewLLMVerdictJudge(auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEJUDGE, judge), guardrails.WithVerdictInferenceScope(scope, judge.model))
+	opts := []guardrails.LLMVerdictJudgeOption{guardrails.WithVerdictInferenceScope(scope, judge.model)}
+	if len(observed) != 0 && observed[0] != nil {
+		opts = append(opts, guardrails.WithVerdictObservationSink(func(ctx context.Context, o guardrails.VerdictObservation) {
+			observed[0].observe(ctx, AuxiliaryObservation{Kind: AuxiliaryKinds.JUDGE, Inference: o.Inference, ResponseValid: o.Valid})
+		}))
+	}
+	return guardrails.NewLLMVerdictJudge(auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEJUDGE, judge), opts...)
 }
 
 // source registers the standard tools and arms the production guardrail
@@ -158,7 +159,7 @@ func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, 
 // late-registers the spawn tool onto the registry after building the runner
 // (the registry enumerates lazily, so it's visible to the turn's schema).
 func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution turnExecution, exposure *dynamic.MCPExposure) (tools.Source, *tools.Registry, error) {
-	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary)
+	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary, execution.auxiliary)
 	reg := tools.NewRegistry()
 	l.mu.Lock()
 	toolEnv := cloneStringMap(l.toolEnv)
@@ -393,7 +394,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 		settings:      settings,
 		thinking:      thinking,
 		compactEngine: agentcompact.EngineTiered,
-		compactTarget: helperTarget(target.Provider, target.Spec.Name, target.Model),
+		compactTarget: auxiliaryTargetFromRun(target),
 		maxIterations: target.MaxIter,
 		reserve:       target.Reserve,
 		autoCompact:   true,
@@ -436,6 +437,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 // turn owns the root runner and every delegated task for one top-level run.
 // Its close must finish before the LiveRunner marks that turn drained.
 type turn struct {
+	auxiliary       *auxiliaryCollector
 	runner          *runner.Runner
 	thinking        bool
 	group           *spawn.Group
@@ -464,6 +466,7 @@ type turnExecution struct {
 	scope     inference.Scope
 	view      discoveryView
 	profiles  profileLimits
+	auxiliary *auxiliaryCollector
 }
 
 func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
@@ -471,6 +474,9 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		execution.scope = collaboration.activation.InferenceScope()
 	}
 	scope := execution.scope
+	if execution.auxiliary == nil {
+		execution.auxiliary = &auxiliaryCollector{forward: l.auxiliaryObserved}
+	}
 	policy := l.resolveTurnPolicy(ctx)
 	if execution.recording != nil {
 		execution.bound = execution.recording(policy.target)
@@ -578,6 +584,6 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	// Late-register spawn onto the base registry now that the parent runner exists
 	// (the registry enumerates lazily, so it is visible to this turn's schema).
 	l.registerSpawnTools(ctx, reg, r, group, coordinator, policy.target.SpawnDepth, policy.target.SpawnMaxIter, execution, boardAccess...)
-	return &turn{runner: r, thinking: policy.thinking, group: group, coordinator: coordinator,
+	return &turn{auxiliary: execution.auxiliary, runner: r, thinking: policy.thinking, group: group, coordinator: coordinator,
 		ownsCoordinator: collaboration == nil, inputs: inputs}, nil
 }

@@ -259,6 +259,10 @@ func (m *UI) flowColumn(width int) []string {
 		out = append(out, "", sidebarHeading("auxiliary compaction · evidence, not session spend"))
 		out = append(out, lines...)
 	}
+	if lines := s.auxiliaryObservationLines(width); len(lines) > 0 {
+		out = append(out, "", sidebarHeading("auxiliary judge/planner · latest only · not session spend"))
+		out = append(out, lines...)
+	}
 	return out
 }
 

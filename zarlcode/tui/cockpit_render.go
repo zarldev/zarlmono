@@ -42,6 +42,11 @@ func (m *UI) cockpitLines(width int) []string {
 		add(lines...)
 	}
 
+	if lines := s.auxiliaryObservationLines(width); len(lines) > 0 {
+		add("", sidebarHeading("auxiliary judge/planner · latest only · not session spend"))
+		add(lines...)
+	}
+
 	add("")
 
 	// --- context -------------------------------------------------------

@@ -108,6 +108,7 @@ type RunState struct {
 	// --- session rollup (since reset / launch) ---
 	// Compaction evidence survives root starts but not a full session reset.
 	compactionObservations       []CompactionDiagnostic
+	auxiliaryObservations        engine.AuxiliarySnapshot
 	startedAt                    time.Time
 	sessionTurns                 int
 	sessionIn                    int
@@ -304,6 +305,7 @@ func (s *RunState) reset() {
 	s.iterationStartedAt = s.turnStartedAt
 	s.performance = PerformanceDiagnostics{}
 	s.resetProviderObservations()
+	s.auxiliaryObservations = engine.AuxiliarySnapshot{}
 	s.turnOutBytes = 0
 	s.turnCompletionTokens = 0
 	if s.startedAt.IsZero() {
