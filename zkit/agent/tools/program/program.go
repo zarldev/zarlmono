@@ -29,7 +29,7 @@ const op = "program"
 
 // Args are the program tool arguments.
 type Args struct {
-	Script string `json:"script" doc:"Starlark using call/call_many and one final emit(value)."`
+	Script string `json:"script" doc:"Starlark; batch related reads, emit once."`
 }
 
 // Result is the structured successful output returned by the program tool.
@@ -213,17 +213,18 @@ type programTool struct {
 }
 
 const programBody = `
-call(name,args={}) -> {ok,data,error}; call_many([{"name":name,"args":args},...]) -> ordered results; emit(value) once.
-Use exact JSON names below; ? means optional. data is structured, not direct rendering. Preserve errors, paths, anchors, guidance and truncation; omit echoed inputs.
-Read example:
-  r = call("read", {"path": "main.go", "limit": 80})
-  emit("main.go\n" + r["data"] if r["ok"] else r)
-Grep data: Hits=[{file,line,text}], Truncated. Keep both; max_results defaults to 100.
+ONE program invocation per lookup group. call_many batches independent reads in order; call(name,args={}) -> {ok,data,error}. ? optional.
+`
+
+const lookupExample = `Mixed batch example:
+rs=call_many([{'name':'read','args':{'path':'main.go','limit':40}},{'name':'grep','args':{'pattern':'type Config'}},{'name':'read','args':{'path':'config.go','limit':40}}])
+emit([r['args']['path']+'\n'+r['data'] if r['ok'] and r['name']=='read' else r['data'] if r['ok'] else r for r in rs])
+Grep data: Hits=[{file,line,text}], Truncated. Preserve errors, paths, anchors, guidance and truncation.
 `
 
 func (t programTool) Definition() tools.ToolSpec {
 	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })
-	description := nestedToolDescription(t.allowed, writes)
+	description := nestedToolDescription(t.allowed, writes, t.source.limits.MaxToolCalls)
 	return tools.ToolSpec{
 		Manifest:         tools.DirectManifest(tools.ToolKinds.INTERPRETER, tools.ToolKinds.ORCHESTRATION),
 		Name:             ToolName,
@@ -234,11 +235,10 @@ func (t programTool) Definition() tools.ToolSpec {
 	}
 }
 
-func nestedToolDescription(specs []tools.ToolSpec, writes bool) string {
-	intro := "Bounded Starlark over hidden read/search/catalogue tools; shell/mutation stay direct."
+func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) string {
+	intro := "Bounded Starlark."
 	limits := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
 	if writes {
-		intro = "Bounded Starlark. Use multiple sequential calls in one script. call_many is for batchable reads only."
 		limits = "No imports, independent I/O, MCP, spawn or recursion."
 	}
 	if len(specs) == 0 {
@@ -249,7 +249,20 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool) string {
 		return strings.Compare(a.Name.String(), b.Name.String())
 	})
 	var b strings.Builder
-	b.WriteString(intro + programBody + limits)
+	b.WriteString(intro + programBody)
+	var read, grep bool
+	for _, spec := range specs {
+		switch spec.Name {
+		case code.ToolNameRead:
+			read = spec.Manifest.Batch
+		case code.ToolNameGrep:
+			grep = spec.Manifest.Batch
+		}
+	}
+	if read && grep && maxCalls >= 3 {
+		b.WriteString(lookupExample)
+	}
+	fmt.Fprintf(&b, "Max %d calls. %s", maxCalls, limits)
 	b.WriteString("\n\nInner tool signatures:")
 	for _, spec := range specs {
 		m := spec.Manifest

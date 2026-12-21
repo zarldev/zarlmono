@@ -3,6 +3,8 @@ package program_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,69 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
+
+func TestProgramMixedLookupExample(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for name, text := range map[string]string{"main.go": "package main\n", "config.go": "package main\ntype Config struct{}\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws, err := code.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	reg := tools.NewRegistry(code.NewReadTool(ws), code.NewGrepTool(ws))
+	for _, tc := range []struct {
+		name        string
+		budget      int
+		showExample bool
+	}{
+		{name: "mixed batch", budget: 3, showExample: true},
+		{name: "insufficient budget", budget: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			src, err := program.NewSource(reg, program.WithManifest(program.NewManifest(ctx, reg, program.Features{})),
+				program.WithLimits(program.Limits{MaxToolCalls: tc.budget, MaxParallelCalls: 2}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var desc string
+			for tool := range src.Tools(ctx) {
+				if spec := tool.Definition(); spec.Name == program.ToolName {
+					desc = spec.Description
+				}
+			}
+			_, example, found := strings.Cut(desc, "Mixed batch example:\n")
+			if found != tc.showExample || !strings.Contains(desc, "ONE program invocation") {
+				t.Fatalf("unexpected batching guidance: %s", desc)
+			}
+			if !found {
+				return
+			}
+			script, _, _ := strings.Cut(example, "\nGrep data:")
+			res, err := src.Execute(ctx, tools.ToolCall{ID: "one", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.Success {
+				t.Fatal(res.Err)
+			}
+			got := res.Data.(program.Result)
+			if got.Stats.ToolCalls != 3 || got.Stats.ParallelBatches != 1 {
+				t.Fatalf("want three lookups in one batch, got %+v", got.Stats)
+			}
+			out := got.Output.([]any)
+			if len(out) != 3 || !strings.Contains(fmt.Sprint(out[0]), "package main") || !strings.Contains(fmt.Sprint(out[1]), "config.go") || !strings.Contains(fmt.Sprint(out[2]), "type Config") {
+				t.Fatalf("unexpected ordered results: %v", out)
+			}
+		})
+	}
+}
 
 func TestCallManyRunsBoundedWaves(t *testing.T) {
 	for _, cancelQueued := range []bool{false, true} {
@@ -130,10 +195,21 @@ func TestProgramCompactExamplesPreserveUsefulData(t *testing.T) {
 	for tool := range src.Tools(t.Context()) {
 		description = tool.Definition().Description
 	}
-	readStart := strings.Index(description, "Read example")
-	readLines := strings.Split(description[readStart:], "\n")
+	_, example, found := strings.Cut(description, "Mixed batch example:\n")
+	if !found {
+		t.Fatal("missing mixed batch example")
+	}
+	script, _, _ := strings.Cut(example, "\nGrep data:")
+	res, err := src.Execute(t.Context(), tools.ToolCall{ID: "batch", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+	if err != nil || !res.Success {
+		t.Fatalf("batch example: result=%+v err=%v", res, err)
+	}
+	out := res.Data.(program.Result).Output.([]any)
+	if len(out) != 3 || out[0] != "main.go\n1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md" || out[1].(map[string]any)["Truncated"] != true {
+		t.Fatalf("batch lost path, anchors, guidance or truncation: %v", out)
+	}
 	for _, example := range []struct{ marker, script, want string }{
-		{"Read example", strings.TrimSpace(readLines[1]) + "\n" + strings.TrimSpace(readLines[2]), "main.go\n1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md"},
+		{"Read example", `r = call("read", {"path": "main.go", "limit": 80}); emit("main.go\n" + r["data"] if r["ok"] else r)`, "main.go\n1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md"},
 		{"Grep example", `r = call("grep", {"pattern": "TODO", "max_results": 20}); emit({"hits": r["data"]["Hits"], "truncated": r["data"]["Truncated"]} if r["ok"] else r)`, `{"hits":[{"file":"main.go","line":3,"text":"// TODO"}],"truncated":true}`},
 	} {
 		script := example.script

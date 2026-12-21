@@ -165,6 +165,9 @@ func TestOrchestrationCapabilities(t *testing.T) {
 						t.Errorf("%q presence: want %t in %.40s", phrase, want, body)
 					}
 				}
+				if strings.Contains(out, "ONE `program` invocation") != tc.program || strings.Contains(out, "one clear action per call") == tc.program {
+					t.Error("shared call guidance contradicts the program roster")
+				}
 				if body == prompts.Plan {
 					if strings.Contains(out, "Use `agent_spawn` by default") || !strings.Contains(out, "Never write code") {
 						t.Error("Plan lost its read-only boundary")
