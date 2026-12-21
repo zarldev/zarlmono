@@ -6,6 +6,8 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
+	"github.com/zarldev/zarlmono/zkit/ai/llm"
+	"github.com/zarldev/zarlmono/zkit/ai/llm/openai"
 )
 
 // ApplyTargetSelection admits a target against retained conversation state,
@@ -35,11 +37,25 @@ func (r *RuntimeReservation) applyTarget(update TargetUpdate, persist func() err
 	r.owner.mu.Unlock()
 	next := current
 	next.Provider, next.Spec, next.Model, next.Window = update.Provider, update.Spec, update.Spec.Model, update.Window
-	if r.owner.context.exact && len(r.owner.context.context) > 0 && checkpointTarget(next) != checkpointTarget(current) {
-		return fmt.Errorf("%w: start a new conversation to change an exact replay target", rewind.ErrTarget)
+	// Live continuation needs a compatible route, not the original model.
+	// Checkpoint restore still validates the saved target independently.
+	if r.owner.context.exact && !r.owner.checkpointTargetSupported(next) {
+		return fmt.Errorf("%w: start a new conversation to use a provider without exact replay support", rewind.ErrTarget)
 	}
 	if err := rewind.ValidateLegacyContext(r.owner.context.context, update.Spec.Name); err != nil {
 		return fmt.Errorf("%w: retained conversation is incompatible with the selected route", rewind.ErrTarget)
+	}
+	if next.Spec.Name == llm.LLMProviders.OPENAI.String() && !openai.SupportsResponsesReplay(next.Model) {
+		for _, message := range r.owner.context.context {
+			if len(message.ContinuationItems) != 0 || message.ContentOutputIndex != nil {
+				return fmt.Errorf("%w: retained native context requires an OpenAI Responses model", rewind.ErrTarget)
+			}
+			for _, call := range message.ToolCalls {
+				if call.OutputIndex != nil {
+					return fmt.Errorf("%w: retained tool positions require an OpenAI Responses model", rewind.ErrTarget)
+				}
+			}
+		}
 	}
 	if err := persist(); err != nil {
 		return fmt.Errorf("model selection persistence: %w", err)
