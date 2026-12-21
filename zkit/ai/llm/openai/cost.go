@@ -15,9 +15,9 @@ func CostPer1k(model string) (float64, float64, bool) {
 	switch {
 	case m == modelGPT63Astra:
 		return 0.008, 0.040, true
-	case m == modelGPT6Astra:
+	case m == modelGPT62Astra || m == modelGPT6Astra:
 		return 0.010, 0.050, true
-	case m == modelGPT61Sol || m == modelGPT6Sol:
+	case m == modelGPT62Sol || m == modelGPT61Sol || m == modelGPT6Sol:
 		return 0.002, 0.010, true
 	case m == modelGPT6Luna:
 		return 0.0001, 0.0005, true
