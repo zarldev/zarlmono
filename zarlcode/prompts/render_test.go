@@ -127,7 +127,7 @@ func TestRender_CommonOperatingCoreAlwaysPresent(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"agent_spawn",                        // delegation discipline
+			"Handle simple tasks directly",
 			"Host-generated historical excerpts", // compaction input attribution
 			"spill path",                         // tool-result truncation behaviour
 			"through the tool interface",         // tools come via the API, not enumerated in the prompt
@@ -138,6 +138,44 @@ func TestRender_CommonOperatingCoreAlwaysPresent(t *testing.T) {
 				t.Errorf("CanAuthorTool=%v render missing core content %q", authorTool, want)
 			}
 		}
+	}
+}
+
+func TestOrchestrationCapabilities(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		program, spawn bool
+	}{
+		{name: "neither"},
+		{name: "program", program: true},
+		{name: "spawn", spawn: true},
+		{name: "both", program: true, spawn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := prompts.Data{WorkspaceRoot: "/repo", ProgrammaticTools: tc.program, Subagents: tc.spawn}
+			for _, body := range []string{prompts.System, prompts.SystemCompact, prompts.Plan} {
+				out, err := prompts.Render("policy", body, data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for phrase, want := range map[string]bool{"`program`": tc.program, "`agent_spawn`": tc.spawn, "`agent_await`": tc.spawn} {
+					if strings.Contains(out, phrase) != want {
+						t.Errorf("%q presence: want %t in %.40s", phrase, want, body)
+					}
+				}
+				if body == prompts.Plan {
+					if strings.Contains(out, "Use `agent_spawn` by default") || !strings.Contains(out, "Never write code") {
+						t.Error("Plan lost its read-only boundary")
+					}
+					continue
+				}
+				if strings.Contains(out, "Use `program` by default") != tc.program || strings.Contains(out, "Use `agent_spawn` by default") != tc.spawn {
+					t.Error("Build defaults differ from capabilities")
+				}
+			}
+		})
 	}
 }
 

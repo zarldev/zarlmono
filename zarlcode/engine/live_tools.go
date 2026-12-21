@@ -561,10 +561,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	src = coderunner.CoordinateWorkspace(src, coordinator)
 	transition := &modeTransition{live: l, group: group}
 	visible = newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
-	iterationPrompt := transition.prompt(l.promptFunc(view, func() tools.Source { return visible }))
-	if automaticCompletion {
-		iterationPrompt = automaticCompletionPrompt(iterationPrompt)
-	}
+	iterationPrompt := transition.prompt(l.promptFunc(view, func() tools.Source { return visible }, automaticCompletion))
 	opts = append(opts, runner.WithIterationPrompt(iterationPrompt))
 	opts = append(opts, extraOpts...)
 	opts = append(opts, execution.bound.root...)

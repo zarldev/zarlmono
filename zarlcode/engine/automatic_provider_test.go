@@ -98,6 +98,7 @@ func TestAutomaticCompletionPromptForDirectClaudeCode(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ws.Close() })
 	live := engine.NewLiveRunner(provider, ws, "sonnet")
+	live.SetLimits(0, 0, 0, 1)
 	t.Cleanup(func() {
 		if err := live.Close(context.WithoutCancel(t.Context())); err != nil {
 			t.Error(err)
@@ -112,5 +113,16 @@ func TestAutomaticCompletionPromptForDirectClaudeCode(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "Completed child results arrive automatically") {
 		t.Fatal("Claude Code prompt omitted automatic delivery")
+	}
+	live.SetLimits(0, 0, 0, 0)
+	if err := live.RunTurn(t.Context(), "Describe the current tools."); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "Completed child results arrive automatically") {
+		t.Fatal("Claude Code advertised child delivery with spawning disabled")
 	}
 }

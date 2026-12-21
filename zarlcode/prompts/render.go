@@ -39,6 +39,9 @@ type Data struct {
 	// program while mutating and shell tools remain direct.
 	ProgrammaticTools bool
 
+	// Subagents means agent_spawn is offered on this turn, not just configured.
+	Subagents bool
+
 	// UserPreferences is literal additive guidance loaded from
 	// ~/.zarlcode/preferences.md. Render appends it after the active prompt body
 	// and before workspace instructions; it is not parsed as a template.
