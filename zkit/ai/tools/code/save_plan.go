@@ -63,6 +63,7 @@ var safePlanName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // file — the write is confined to the plans directory.
 func (t *SavePlanTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.PLANNING, tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION),
 		Name:            ToolNameSavePlan,
 		WorkspaceAccess: tools.WorkspaceAccesses.WRITE,
 		WorkspaceScope:  tools.WorkspaceScopeFixed(".zarlcode/plans"),

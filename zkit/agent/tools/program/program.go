@@ -83,13 +83,16 @@ type Source struct {
 	exposure       func(tools.ToolSpec) tools.Exposure
 	limits         Limits
 	outputRetainer OutputRetainer
-	foregroundBash bool
+	manifest       Manifest
 }
 
-// WithForegroundBash permits a single managed foreground call to the host's
+// WithForegroundBash permits sequential single calls to the host's
 // guarded bash tool. The host must supply the local tool, not a remote alias.
 func WithForegroundBash() options.Option[Source] {
-	return func(s *Source) { s.foregroundBash = true }
+	return func(s *Source) {
+		spec := tools.ToolSpec{Name: code.ToolNameBash, AffectsWorkspace: true, Manifest: code.BashManifest()}
+		s.manifest = Manifest{local: map[tools.ToolName]Capability{code.ToolNameBash: (Features{ForegroundBash: true}).Classify(spec)}}
+	}
 }
 
 // NewSource returns a source that exposes program alongside inner's tools.
@@ -97,7 +100,7 @@ func NewSource(inner tools.Source, opts ...options.Option[Source]) (*Source, err
 	if inner == nil {
 		return nil, errors.New("program source: inner source is nil")
 	}
-	s := &Source{inner: inner, exposure: directOnly, limits: defaultLimits()}
+	s := &Source{inner: inner, limits: defaultLimits()}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -109,13 +112,16 @@ func NewSource(inner tools.Source, opts ...options.Option[Source]) (*Source, err
 	return s, nil
 }
 
-func (s *Source) permissions(spec tools.ToolSpec) tools.Exposure {
-	access := s.exposure(spec)
-	if spec.Name == code.ToolNameBash {
-		access.Call = s.foregroundBash && spec.AffectsWorkspace && spec.Access() == tools.WorkspaceAccesses.WRITE
-		access.Batch = false
+func (s *Source) permissions(spec tools.ToolSpec) Capability {
+	c := s.manifest.Resolve(spec)
+	// Compatibility for hosts supplying their own read policy. Such policies
+	// cannot enable shell, file mutation or recursive execution.
+	if s.manifest.local == nil && s.exposure != nil && spec.Name != ToolName && spec.Name != code.ToolNameBash && spec.Name != code.ToolNameEdit && !spec.Manifest.Matches(blockedKinds) {
+		c.Exposure = s.exposure(spec)
+		c.Nested = c.Call || c.Batch
+		c = c.restrict(spec)
 	}
-	return access
+	return c
 }
 
 // WithPolicy preserves the original behavior of hiding admitted tools from the direct roster.
@@ -168,7 +174,8 @@ func (s *Source) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 				continue
 			}
 			exposure := s.permissions(spec)
-			if exposure.Call {
+			if exposure.Nested {
+				spec.Manifest = exposure.ToolManifest
 				allowed = append(allowed, spec)
 			}
 			if !exposure.Direct {
@@ -205,42 +212,63 @@ type programTool struct {
 	allowed []tools.ToolSpec
 }
 
-const programDescription = `Bounded Starlark over hidden read/search/catalogue tools; shell/mutation stay direct.
+const programBody = `
 call(name,args={}) -> {ok,data,error}; call_many([{"name":name,"args":args},...]) -> ordered results; emit(value) once.
 Use exact JSON names below; ? means optional. data is structured, not direct rendering. Preserve errors, paths, anchors, guidance and truncation; omit echoed inputs.
 Read example:
   r = call("read", {"path": "main.go", "limit": 80})
   emit("main.go\n" + r["data"] if r["ok"] else r)
 Grep data: Hits=[{file,line,text}], Truncated. Keep both; max_results defaults to 100.
-No imports, I/O, shell, mutation, MCP, spawn or recursion.`
+`
 
 func (t programTool) Definition() tools.ToolSpec {
-	description := nestedToolDescription(t.allowed)
-	if t.source.foregroundBash {
-		description = strings.Replace(description, "shell/mutation stay direct.", "bash(command, timeout_seconds=0) is guarded, single-call and foreground only. No background requests.", 1)
-		description = strings.Replace(description, "I/O, shell, mutation", "independent I/O, mutation", 1)
-	}
+	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })
+	description := nestedToolDescription(t.allowed, writes)
 	return tools.ToolSpec{
+		Manifest:         tools.DirectManifest(tools.ToolKinds.INTERPRETER, tools.ToolKinds.ORCHESTRATION),
 		Name:             ToolName,
 		Description:      description,
 		Parameters:       tools.SchemaFor[Args](),
-		AffectsWorkspace: t.source.foregroundBash,
-		DispatchBarrier:  t.source.foregroundBash,
+		AffectsWorkspace: writes,
+		DispatchBarrier:  writes,
 	}
 }
 
-func nestedToolDescription(specs []tools.ToolSpec) string {
-	if len(specs) == 0 {
-		return programDescription
+func nestedToolDescription(specs []tools.ToolSpec, writes bool) string {
+	intro := "Bounded Starlark over hidden read/search/catalogue tools; shell/mutation stay direct."
+	limits := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
+	if writes {
+		intro = "Bounded Starlark. Use multiple sequential calls in one script. call_many is for batchable reads only."
+		limits = "No imports, independent I/O, MCP, spawn or recursion."
 	}
+	if len(specs) == 0 {
+		return intro + programBody + limits
+	}
+	specs = slices.Clone(specs)
 	slices.SortFunc(specs, func(a, b tools.ToolSpec) int {
 		return strings.Compare(a.Name.String(), b.Name.String())
 	})
 	var b strings.Builder
-	b.WriteString(programDescription)
+	b.WriteString(intro + programBody + limits)
 	b.WriteString("\n\nInner tool signatures:")
 	for _, spec := range specs {
-		fmt.Fprintf(&b, "\n- %s(%s)", spec.Name, schemaSignature(spec.Parameters))
+		m := spec.Manifest
+		sig := m.Signature
+		if sig == "" {
+			sig = schemaSignature(spec.Parameters)
+		}
+		fmt.Fprintf(&b, "\n- %s(%s)", spec.Name, sig)
+		switch {
+		case m.Serial:
+			b.WriteString(" [sequential]")
+		case !m.Batch:
+			b.WriteString(" [call only]")
+		case !m.Call:
+			b.WriteString(" [call_many only]")
+		}
+		if m.Example != "" {
+			b.WriteString(" " + m.Example)
+		}
 	}
 	return b.String()
 }
@@ -305,6 +333,9 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 	metadata["tool_calls"] = stats.ToolCalls
 	metadata["parallel_batches"] = stats.ParallelBatches
 	metadata["execution_steps"] = stats.ExecutionSteps
+	if runner.edited {
+		metadata["nested_file_edit"] = true
+	}
 	if runner.recoveryRead {
 		metadata["recovery_read"] = true
 	}
@@ -354,20 +385,7 @@ func (s *Source) findAllowed(ctx context.Context, nc nestedCall) *tools.Error {
 		if spec.Name != name {
 			continue
 		}
-		exposure := s.permissions(spec)
-		if !exposure.Call {
-			return tools.Permission(op, fmt.Sprintf("tool %q is not allowed from program", name))
-		}
-		if nc.Batch && (!exposure.Batch || spec.ChangesWorkspace() || spec.Access() == tools.WorkspaceAccesses.WRITE || spec.DispatchBarrier || name == "bash") {
-			return tools.Permission(op, fmt.Sprintf("tool %q is not allowed in call_many", name))
-		}
-		if name == code.ToolNameBash {
-			if taskscope.DepthFrom(ctx) != 0 || taskscope.WorkModeFrom(ctx).IsValid() {
-				return tools.Permission(op, "nested bash is unavailable to delegated tasks")
-			}
-			return code.CheckForegroundBash(nc.Args)
-		}
-		return nil
+		return s.permissions(spec).admit(ctx, nc)
 	}
 	return tools.NotFound(op, fmt.Sprintf("tool %q is not visible", name))
 }

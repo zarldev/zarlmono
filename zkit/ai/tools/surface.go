@@ -20,6 +20,11 @@ type Exposure struct {
 type SurfaceEntry struct {
 	Name             ToolName
 	Exposure         Exposure
+	Manifest         ToolManifest
+	Access           WorkspaceAccess
+	Mutates          bool
+	AffectsWorkspace bool
+	DispatchBarrier  bool
 	SchemaBytes      int
 	DescriptionBytes int
 	Identity         [32]byte
@@ -48,9 +53,13 @@ func DescribeSurface(specs []ToolSpec, exposure func(ToolSpec) Exposure, authori
 			return Surface{}, fmt.Errorf("encode schema for %q: %w", spec.Name, err)
 		}
 		entry := SurfaceEntry{Name: spec.Name, Exposure: exposure(spec), SchemaBytes: len(schema), DescriptionBytes: len(spec.Description)}
+		entry.Manifest = spec.Manifest
+		entry.Manifest.Kinds = DirectManifest(spec.Manifest.Kinds...).Kinds
+		entry.Manifest.Exposure = entry.Exposure
+		entry.Access, entry.Mutates, entry.AffectsWorkspace, entry.DispatchBarrier = spec.Access(), spec.Mutates, spec.AffectsWorkspace, spec.DispatchBarrier
 		// ToolSpec.MarshalJSON intentionally omits host-only scope and barriers.
 		scope := spec.WorkspaceScope
-		encoded, err := json.Marshal([]any{"tool-surface-v1", authorityVersion, sourceVersion, spec.Name, json.RawMessage(schema), entry.Exposure, spec.Mutates, spec.AffectsWorkspace, spec.DispatchBarrier, spec.WorkspaceAccess.String(), scope.kind.String(), scope.argument, scope.fixed})
+		encoded, err := json.Marshal([]any{"tool-surface-v2", authorityVersion, sourceVersion, spec.Name, json.RawMessage(schema), entry.Manifest, spec.Mutates, spec.AffectsWorkspace, spec.DispatchBarrier, spec.WorkspaceAccess.String(), scope.kind.String(), scope.argument, scope.fixed})
 		if err != nil {
 			return Surface{}, fmt.Errorf("encode tool identity for %q: %w", spec.Name, err)
 		}

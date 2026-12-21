@@ -550,8 +550,10 @@ func (s WorkspaceScope) Paths(arguments ToolParameters) []string {
 // ToolSpec is the LLM-facing description of a tool. The Definition() method
 // on Tool returns one.
 type ToolSpec struct {
-	Name        ToolName `json:"name"`
-	Description string   `json:"description"`
+	// Manifest is host-owned policy, never accepted from provider or remote JSON.
+	Manifest    ToolManifest `json:"-"`
+	Name        ToolName     `json:"name"`
+	Description string       `json:"description"`
 	// Parameters is the tool's input JSON Schema. Typed tools derive it
 	// from their Args struct via SchemaFor; tools whose schema comes from
 	// an external source (e.g. an MCP server) ingest it via llm.SchemaFromMap,

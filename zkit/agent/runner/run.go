@@ -301,8 +301,7 @@ iterations:
 			// is the "real work happened" signal. Gated on completionGate
 			// being installed so the spec lookup is skipped entirely on the
 			// default path.
-			if r.completionGate != nil && d.rawResult != nil && d.rawResult.Success &&
-				r.toolMutates(ctx, tc.Function.Name) {
+			if r.completionGate != nil && d.rawResult != nil && r.toolMutates(ctx, tc.Function.Name, d.rawResult) {
 				t.st.mutatingCalls++
 			}
 			text, retained := r.inputResultText(d.result, tc.Function.Name)

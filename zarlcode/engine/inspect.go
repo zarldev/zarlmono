@@ -8,7 +8,6 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
-	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
@@ -21,26 +20,25 @@ import (
 // measureSurface runs only on explicit inspection, after late registration.
 // Local read tools can be hidden by program; remote and control definitions
 // come from the final resolved roster, never from a second remote enumeration.
-func (ins *Inspection) measureSurface(ctx context.Context, reg *tools.Registry) {
+func (ins *Inspection) measureSurface(ctx context.Context, reg *tools.Registry, manifest program.Manifest) {
 	roster, err := json.Marshal(ins.Tools)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "cannot measure tool roster")
 		return
 	}
 	ins.RosterBytes = len(roster)
-	var foreground bool
 	direct := make(map[tools.ToolName]bool, len(ins.Tools))
-	for _, spec := range ins.Tools {
-		direct[spec.Name] = true
-		if spec.Name == program.ToolName {
-			foreground = spec.AffectsWorkspace
-		}
-	}
 	specs := slices.Clone(ins.Tools)
+	for i, spec := range specs {
+		direct[spec.Name] = true
+		specs[i].Manifest = manifest.Resolve(spec).ToolManifest
+	}
 	if direct[program.ToolName] {
 		for tool := range reg.Tools(ctx) {
 			spec := tool.Definition()
-			if !direct[spec.Name] && coderunner.ProgramExposure(spec).Call {
+			capability := manifest.Resolve(spec)
+			if !direct[spec.Name] && capability.Nested {
+				spec.Manifest = capability.ToolManifest
 				specs = append(specs, spec)
 			}
 		}
@@ -50,10 +48,7 @@ func (ins *Inspection) measureSurface(ctx context.Context, reg *tools.Registry) 
 		mode = "plan-v1"
 	}
 	ins.Surface, err = tools.DescribeSurface(specs, func(spec tools.ToolSpec) tools.Exposure {
-		if direct[spec.Name] {
-			return tools.Exposure{Direct: true, Call: direct[program.ToolName] && (spec.Name == ToolNameResultGet || (spec.Name == code.ToolNameBash && foreground))}
-		}
-		return coderunner.ProgramExposure(spec)
+		return spec.Manifest.Exposure
 	}, mode, ins.Model)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "cannot identify tool surface")
@@ -146,10 +141,14 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	dummy := runner.New(inspectorClient{}, runner.WithTools(visible), runner.WithPrompt(runner.StaticPrompt("")), runner.WithSink(runner.NopSink{}))
 	l.registerSpawnTools(ctx, reg, dummy, group, nil, ins.SpawnDepth, ins.SpawnMaxIter, execution)
 
+	var manifest program.Manifest
 	for t := range visible.Tools(ctx) {
+		if t.Definition().Name == program.ToolName {
+			manifest = program.ToolManifest(t)
+		}
 		ins.Tools = append(ins.Tools, t.Definition())
 	}
-	ins.measureSurface(ctx, reg)
+	ins.measureSurface(ctx, reg, manifest)
 	selection := selectLivePrompt(ins.PlanMode, profile)
 	ins.PromptSource = selection.BodySource
 	ins.PromptPreferencesSource = selection.PreferencesSource

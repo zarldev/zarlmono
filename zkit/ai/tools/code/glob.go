@@ -88,6 +88,7 @@ func NewGlobTool(ws Workspace, opts ...ReadOption) *GlobTool {
 // enum; enumeration never mutates.
 func (t *GlobTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.SEARCH),
 		Name:            ToolNameGlob,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Enumerate workspace paths matching a glob pattern. Returns labelled plaintext " +

@@ -129,6 +129,7 @@ func (e *MCPExposure) ControlTools() []tools.Tool {
 // ToolSpecMCPSearch returns the stable agent-facing search definition.
 func ToolSpecMCPSearch() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.SEARCH, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPSearch,
 		Description: "Search metadata for tools already discovered from connected MCP servers. This performs no connection or network I/O.",
 		Parameters:  tools.SchemaFor[MCPSearchArgs](),
@@ -138,6 +139,7 @@ func ToolSpecMCPSearch() tools.ToolSpec {
 // ToolSpecMCPActivate returns the stable agent-facing activation definition.
 func ToolSpecMCPActivate() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPActivate,
 		Description: "Activate one exact MCP tool reference returned by tool_search for this session.",
 		Parameters:  tools.SchemaFor[MCPActivateArgs](),
@@ -147,6 +149,7 @@ func ToolSpecMCPActivate() tools.ToolSpec {
 // ToolSpecMCPDeactivate returns the stable agent-facing deactivation definition.
 func ToolSpecMCPDeactivate() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPDeactivate,
 		Description: "Deactivate one exact desired MCP tool reference for this session; dormant references can also be removed.",
 		Parameters:  tools.SchemaFor[MCPDeactivateArgs](),

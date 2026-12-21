@@ -11,6 +11,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
+	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
@@ -224,7 +225,8 @@ func ToolInfoFromSource(ctx context.Context, src tools.Source) []promptTool {
 	out := []promptTool{}
 	for t := range src.Tools(ctx) {
 		def := t.Definition()
-		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description, ForegroundBash: def.Name == "program" && def.AffectsWorkspace})
+		manifest := program.ToolManifest(t)
+		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description, ForegroundBash: manifest.Enabled("bash"), AnchorEdit: manifest.Enabled("edit")})
 	}
 	return out
 }

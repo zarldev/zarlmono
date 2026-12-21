@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
-	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
@@ -21,7 +20,11 @@ func TestDelegatedProgramSurface(t *testing.T) {
 				reg := tools.NewRegistry()
 				var allowed, denied atomic.Int32
 				for _, name := range []tools.ToolName{"read", "bash", "write", "agent_spawn", "computer_act", "remote_unknown"} {
-					if err := reg.Register(tools.New(tools.ToolSpec{Name: name}, func(ctx context.Context, _ struct{}) (string, error) {
+					spec := tools.ToolSpec{Name: name}
+					if name == "read" {
+						spec.Manifest = tools.ReadManifest(tools.ToolKinds.FILESYSTEM)
+					}
+					if err := reg.Register(tools.New(spec, func(ctx context.Context, _ struct{}) (string, error) {
 						if name != "read" || taskscope.WorkModeFrom(ctx) != mode {
 							denied.Add(1)
 						} else {
@@ -32,7 +35,7 @@ func TestDelegatedProgramSurface(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				src, err := program.NewSource(engine.NewModeFilteredSource(reg, func() bool { return plan }), program.WithExposure(coderunner.ProgramExposure))
+				src, err := program.NewSource(engine.NewModeFilteredSource(reg, func() bool { return plan }), program.WithManifest(program.NewManifest(ctx, reg, program.Features{})))
 				if err != nil {
 					t.Fatal(err)
 				}

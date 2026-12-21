@@ -42,6 +42,9 @@ var inspectorTabNames = []string{"tools", "prompt", "runtime", "processes", "mcp
 type InspectorSnapshot struct {
 	// Tools is the tool roster that would be registered for the next turn.
 	Tools []tools.ToolSpec
+	// Manifest includes nested-only declarations omitted from the direct roster.
+	Manifest    tools.Surface
+	RosterBytes int
 	// PlanMode is whether the runner is in PLAN mode.
 	PlanMode bool
 	// PromptSystem is the rendered system prompt for the current mode.
@@ -78,11 +81,13 @@ type InspectorSnapshot struct {
 
 type inspector struct {
 	*inspectionView
-	cursor        int // sidebar cursor; index into inspectorTabNames
-	processCursor int
-	status        string
-	scroll        int
-	height        int
+	cursor         int // sidebar cursor; index into inspectorTabNames
+	processCursor  int
+	manifestView   bool
+	manifestFilter int
+	status         string
+	scroll         int
+	height         int
 }
 
 func inspectorSummary(s InspectorSnapshot) string {
@@ -99,6 +104,19 @@ func (d *inspector) handleKey(msg tea.KeyPressMsg) action {
 	if msg.String() == "r" {
 		d.inspectionView = &inspectionView{}
 		return actionNone{}
+	}
+	if inspectorTab(d.cursor) == inspectorTabTools && len(d.snapshot.Manifest.Entries) > 0 {
+		switch msg.String() {
+		case "m":
+			d.manifestView = !d.manifestView
+			d.scroll = 0
+			return actionNone{}
+		case "f":
+			d.manifestView = true
+			d.manifestFilter = (d.manifestFilter + 1) % len(manifestFilters)
+			d.scroll = 0
+			return actionNone{}
+		}
 	}
 	if inspectorTab(d.cursor) == inspectorTabProcesses {
 		switch msg.String() {
@@ -241,6 +259,9 @@ func (d *inspector) contentLines(width int) []string {
 }
 
 func (d *inspector) toolLines(width int) []string {
+	if d.manifestView {
+		return d.manifestLines(width)
+	}
 	specs := d.snapshot.Tools
 	if len(specs) == 0 {
 		return append(d.errorLines(), palette.Muted.On(" no tools registered"))
@@ -260,6 +281,9 @@ func (d *inspector) toolLines(width int) []string {
 	lines := []string{
 		headerLine(fmt.Sprintf("tools · %s mode · %d available", mode, total), width, palette.Primary.On),
 		"",
+	}
+	if len(d.snapshot.Manifest.Entries) > 0 {
+		lines = append(lines, "  m manifest · f filter by usage and kind", "")
 	}
 	if surface := d.snapshot.ToolSurface; surface.Fingerprint != "" {
 		state := "stable"
@@ -542,6 +566,8 @@ func BuildInspectorSnapshot(ctx context.Context, session *Session, live *engine.
 		s.Processes = ins.Processes
 		s.Errors = ins.Errors
 		s.Tools = ins.Tools
+		s.Manifest = ins.Surface
+		s.RosterBytes = ins.RosterBytes
 		s.Guardrails = guardrailSummary(ins.Guardrails)
 		s.PromptStack = ins.PromptStack
 		s.PromptSource = ins.PromptSource

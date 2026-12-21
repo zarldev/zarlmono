@@ -156,12 +156,21 @@ func NewBashTool(ws Workspace, opts ...BashOption) *BashTool {
 // workspace-changing via ChangesWorkspace.
 func (t *BashTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:         BashManifest(),
 		Name:             ToolNameBash,
 		WorkspaceAccess:  tools.WorkspaceAccesses.WRITE,
 		AffectsWorkspace: true,
 		Description:      "Run a workspace shell command. Foreground returns output and exit code; background returns a process_id managed by bash_output/stop_process/list_processes. Never use pkill -f; use pgrep -x then kill.",
 		Parameters:       tools.SchemaFor[BashArgs](),
 	}
+}
+
+// BashManifest declares foreground-only eligibility; the host must still opt in.
+func BashManifest() tools.ToolManifest {
+	m := tools.ExclusiveManifest(tools.EffectProcess, tools.ToolKinds.SHELL, tools.ToolKinds.PROCESS, tools.ToolKinds.MUTATION)
+	m.Signature = "command, timeout_seconds=0"
+	m.Example = "Group related foreground commands in one script: emit([bash('pwd'), bash('git status --short')]). Each call is guarded. No background requests."
+	return m
 }
 
 type foregroundOnlyKey struct{}

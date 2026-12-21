@@ -172,6 +172,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 	enableWeb, enableMCP, enableBackground, enableProgrammatic := true, true, true, true
 	enableComputer, enableOutputRecovery := true, false
 	foregroundBash := l.programForegroundBash
+	anchorEdit := false
 	programParallel := 0
 	if l.settings != nil {
 		sctx := ctx
@@ -182,6 +183,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		enableComputer = l.settings.EnableComputer(sctx)
 		enableOutputRecovery = l.settings.ProgramOutputRecovery(sctx)
 		foregroundBash = foregroundBash || l.settings.ProgramForegroundBash(sctx)
+		anchorEdit = l.settings.ProgramEdit(sctx)
 		programParallel = l.settings.ProgrammaticParallelCalls(sctx)
 	}
 	pmArg := l.pm
@@ -332,20 +334,14 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 				programLimits.MaxToolCalls = programParallel
 			}
 		}
+		root := !execution.headless && !execution.delegated
+		manifest := programtools.NewManifest(ctx, reg, programtools.Features{ForegroundBash: root && foregroundBash, AnchorEdit: root && anchorEdit, ResultGet: root && durable})
 		programSource, err := programtools.NewSource(guarded,
-			programtools.WithExposure(func(spec tools.ToolSpec) tools.Exposure {
-				if durable && spec.Name == ToolNameResultGet {
-					return tools.Exposure{Direct: true, Call: true}
-				}
-				return coderunner.ProgramExposure(spec)
-			}),
+			programtools.WithManifest(manifest),
 			programtools.WithLimits(programLimits),
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("program tool source: %w", err)
-		}
-		if foregroundBash && !execution.headless && !execution.delegated {
-			programtools.WithForegroundBash()(programSource)
 		}
 		if enableOutputRecovery {
 			programtools.WithOutputRetainer(programOutputs)(programSource)

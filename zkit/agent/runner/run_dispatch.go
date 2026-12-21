@@ -279,9 +279,16 @@ func (r *Runner) toolTimeout(tools.ToolName) time.Duration {
 // sources (guarded / composite) still see the real spec; an unresolvable
 // name reads as non-mutating, which is the safe default (it cannot make
 // the gate believe work happened that didn't).
-func (r *Runner) toolMutates(ctx context.Context, name string) bool {
+func (r *Runner) toolMutates(ctx context.Context, name string, result *tools.ToolResult) bool {
 	spec, ok := r.specForGate(ctx, tools.ToolName(name))
-	return ok && spec.Mutates
+	if !ok {
+		return false
+	}
+	if spec.Manifest.Has(tools.ToolKinds.INTERPRETER) {
+		// A settled nested edit remains evidence even if the script later fails.
+		return result.Metadata["nested_file_edit"] == true && len(result.FileEffects()) > 0
+	}
+	return result.Success && spec.Mutates
 }
 
 // specForGate resolves a tool's authoritative spec for the dispatch gate.

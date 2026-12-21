@@ -32,6 +32,7 @@ func NewListInstructionsTool(nested func() []instructions.NestedDoc) *listInstru
 
 func (t *listInstructionsTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.CATALOGUE),
 		Name:            ToolNameListInstructions,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Return the nested workspace instruction index as labelled plaintext — one entry " +
@@ -92,6 +93,7 @@ type loadInstructionArgs struct {
 
 func (t *loadInstructionTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.CATALOGUE, tools.ToolKinds.INSPECTION, tools.ToolKinds.FILESYSTEM),
 		Name:            ToolNameLoadInstruction,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		WorkspaceScope:  tools.WorkspaceScopeArgument("path"),

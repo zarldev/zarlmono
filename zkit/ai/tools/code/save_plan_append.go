@@ -56,6 +56,7 @@ func NewSavePlanAppendTool(ws Workspace) *SavePlanAppendTool { return &SavePlanA
 // under the plans directory.
 func (t *SavePlanAppendTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.PLANNING, tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION),
 		Name:            ToolNameSavePlanAppend,
 		WorkspaceAccess: tools.WorkspaceAccesses.WRITE,
 		WorkspaceScope:  tools.WorkspaceScopeFixed(".zarlcode/plans"),

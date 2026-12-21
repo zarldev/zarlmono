@@ -39,7 +39,7 @@ func trackedFixture(t *testing.T, access *readAccess, value *string, partial boo
 	t.Helper()
 	reg := tools.NewRegistry()
 	params := tools.SchemaFor[fixturePath]()
-	if err := reg.Register(tools.New(tools.ToolSpec{Name: "read", Parameters: params}, func(context.Context, fixturePath) (string, error) { return *value, nil })); err != nil {
+	if err := reg.Register(tools.New(tools.ToolSpec{Name: "read", Manifest: tools.ReadManifest(tools.ToolKinds.FILESYSTEM), Parameters: params}, func(context.Context, fixturePath) (string, error) { return *value, nil })); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.Register(tools.New(tools.ToolSpec{Name: "edit", Parameters: params, Mutates: true}, func(context.Context, fixturePath) (string, error) {

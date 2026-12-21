@@ -54,6 +54,7 @@ func NewRetrieveCodeTool(ws Workspace, opts ...ReadOption) *RetrieveCodeTool {
 // Definition advertises retrieve_code as a read-only deterministic retrieval tool.
 func (t *RetrieveCodeTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.SEARCH),
 		Name:            ToolNameRetrieveCode,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Deterministically retrieve relevant source chunks without embeddings or LSP. " +

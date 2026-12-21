@@ -56,12 +56,23 @@ func (d Data) ProgramForegroundBash() bool {
 	return false
 }
 
+// ProgramEdit reports anchored single-call edit eligibility for this roster.
+func (d Data) ProgramEdit() bool {
+	for _, tool := range d.Tools {
+		if tool.Name == "program" {
+			return tool.AnchorEdit
+		}
+	}
+	return false
+}
+
 // ToolInfo is the name + description of a registered tool or skill as the
 // templates render it.
 type ToolInfo struct {
 	Name           string
 	Description    string
 	ForegroundBash bool
+	AnchorEdit     bool
 }
 
 // AgentInfo is a named sub-agent as a prompt template renders it.

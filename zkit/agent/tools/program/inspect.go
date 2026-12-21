@@ -39,6 +39,11 @@ func Inspect(script string) (Inspection, error) {
 			return true
 		}
 		switch fn.Name {
+		case "bash", "result_get":
+			// Native spellings are still nested tools. Report only their names;
+			// commands and opaque result handles do not belong in UI hints.
+			out.Calls = append(out.Calls, InspectedCall{Name: tools.ToolName(fn.Name), Dynamic: true})
+			out.Dynamic = true
 		case builtinCall:
 			out.Calls = append(out.Calls, inspectCallExpr(call))
 		case builtinCallMany:

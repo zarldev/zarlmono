@@ -106,6 +106,7 @@ type page struct {
 // description fragment naming their transport.
 func specFor(description string) tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.NETWORK, tools.ToolKinds.SEARCH),
 		Name:            ToolName,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description:     description,

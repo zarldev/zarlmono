@@ -62,7 +62,8 @@ func NewNewToolTool(builder *BuildTool, wsRoot string) *NewToolTool {
 // and registers a binary, so it's gated out of read-only spawn modes.
 func (t *NewToolTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
-		Name: ToolNameNewTool,
+		Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.MUTATION),
+		Name:     ToolNameNewTool,
 		Description: "Author + build + register a dynamic Go tool from typed pieces in ONE call. " +
 			"Pass name, description, args_fields (the body of the Args struct), body (the handler body), " +
 			"and optional out_type / imports. The tool writes tools/<name>/main.go using the canonical " +

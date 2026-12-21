@@ -25,7 +25,7 @@ func TestProgramForegroundBashSetting(t *testing.T) {
 			if !strings.Contains(modeResult(req.Messages, "write-check"), "plan_first") {
 				t.Error("nested mutation was not refused by the task's plan-first guard")
 			}
-			return modeCalls(namedModeCall("shell", "program", `{"script":"emit(bash('printf marker')['ok'])"}`))
+			return modeCalls(namedModeCall("shell", "program", `{"script":"emit([bash('printf first')['ok'], call('bash', {'command':'printf second'})['ok']])"}`))
 		}
 		result = modeResult(req.Messages, "shell")
 		return modeCalls()
@@ -45,7 +45,7 @@ func TestProgramForegroundBashSetting(t *testing.T) {
 	if err := live.RunTurn(ctx, "check foreground shell"); err != nil {
 		t.Fatal(err)
 	}
-	if result != "true" {
+	if result != "[true,true]" {
 		t.Fatalf("foreground call: %.160s", result)
 	}
 	if err := settings.Svc.SetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyProgramForegroundBash, "off"); err != nil {

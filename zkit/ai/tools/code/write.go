@@ -67,6 +67,7 @@ func (t *WriteTool) Definition() tools.ToolSpec { return writeSpec() }
 
 func writeSpec() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:       tools.DirectManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION),
 		Name:           ToolNameWrite,
 		Description:    "Create a new workspace file and parent directories. Refuses existing paths; use edit instead.",
 		WorkspaceScope: tools.WorkspaceScopeArgument("path"),

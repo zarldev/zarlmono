@@ -32,7 +32,7 @@ type resultFragment struct {
 // execution context. Hosts must register this through the guarded source only
 // for scopes whose stored output is suitable for delivery to the caller.
 func NewResultGetTool(store *db.Store, authorize func(context.Context) (db.ResultScope, error)) tools.Tool {
-	return tools.New(tools.ToolSpec{Name: ToolNameResultGet, Description: "Read a bounded page of a captured result without executing the original tool. Follow next_offset until done.", Parameters: tools.SchemaFor[ResultGetArgs]()}, func(ctx context.Context, args ResultGetArgs) (resultFragment, error) {
+	return tools.New(tools.ToolSpec{Manifest: tools.ReceiptManifest(true), Name: ToolNameResultGet, Description: "Read a bounded page of a captured result without executing the original tool. Follow next_offset until done.", Parameters: tools.SchemaFor[ResultGetArgs]()}, func(ctx context.Context, args ResultGetArgs) (resultFragment, error) {
 		scope, err := authorize(ctx)
 		if err != nil {
 			return resultFragment{}, tools.Permission("result_get", "result unavailable")

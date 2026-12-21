@@ -51,6 +51,7 @@ func NewCreateSkillTool(c *RuntimeCatalog) *createSkillTool { return &createSkil
 
 func (t *createSkillTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.CATALOGUE, tools.ToolKinds.MUTATION, tools.ToolKinds.FILESYSTEM),
 		Name:            ToolNameCreateSkill,
 		WorkspaceAccess: tools.WorkspaceAccesses.WRITE,
 		Mutates:         true,
@@ -101,6 +102,7 @@ func (t *loadSkillTool) refresh(ctx context.Context) error {
 
 func (t *loadSkillTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.CATALOGUE, tools.ToolKinds.INSPECTION),
 		Name:            ToolNameLoadSkill,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Load a skill's markdown body into context by exact name. Use this only " +
@@ -158,6 +160,7 @@ func (t *listSkillsTool) refresh(ctx context.Context) error {
 
 func (t *listSkillsTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.CATALOGUE),
 		Name:            ToolNameListSkills,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Return the workspace skill catalogue as labelled plaintext — one entry per skill " +
@@ -203,6 +206,7 @@ func NewListAgentsTool(c *RuntimeCatalog) *listAgentsTool { return &listAgentsTo
 
 func (t *listAgentsTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.CATALOGUE),
 		Name:            ToolNameListAgents,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Return the workspace named sub-agent catalogue as labelled plaintext — one entry " +

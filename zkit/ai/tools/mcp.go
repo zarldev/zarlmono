@@ -52,7 +52,9 @@ func NewRemoteTool(client *mcp.Client, def mcp.ToolDef) *RemoteTool {
 
 // Definition returns the LLM-facing spec assembled from the MCP discover.
 func (r *RemoteTool) Definition() ToolSpec {
-	return r.spec
+	spec := r.spec
+	spec.Manifest = DirectManifest(ToolKinds.REMOTE, ToolKinds.DYNAMIC, ToolKinds.NETWORK)
+	return spec
 }
 
 // Execute dispatches the call to the MCP server and returns the full

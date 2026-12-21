@@ -13,7 +13,10 @@ func TestProgrammaticReadPolicy(t *testing.T) {
 	policy := coderunner.ProgrammaticReadPolicy()
 	allowed := []tools.ToolName{code.ToolNameRead, code.ToolNameGrep, code.ToolNameGlob, code.ToolNameLs, code.ToolNameFileMap, code.ToolNameRetrieveCode, tools.ToolNameWebSearch, tools.ToolNameWebFetch, "list_skills", "list_agents", "list_instructions"}
 	for _, name := range allowed {
-		if !policy(tools.ToolSpec{Name: name}) {
+		if policy(tools.ToolSpec{Name: name}) {
+			t.Fatalf("name alone granted access for %s", name)
+		}
+		if !policy(tools.ToolSpec{Name: name, Manifest: tools.ReadManifest(tools.ToolKinds.INSPECTION)}) {
 			t.Fatalf("%s denied", name)
 		}
 	}

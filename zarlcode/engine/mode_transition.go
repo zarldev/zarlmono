@@ -206,6 +206,7 @@ type modeControlSource struct {
 
 func newModeControlSource(src tools.Source, transition *modeTransition) *modeControlSource {
 	control := tools.New(tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.PLANNING),
 		Name:            ToolNameSetMode,
 		Description:     "Switch workflow before the next model request, without approval. Plan for investigation/redesign; Build for authorized implementation, never explicit plan-only/review-only work. Call alone; later calls in this batch are refused. At most four changes per task.",
 		Parameters:      tools.SchemaFor[modeRequest](),

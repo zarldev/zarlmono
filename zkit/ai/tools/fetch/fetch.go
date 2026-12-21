@@ -109,6 +109,7 @@ func (t *WebFetchTool) ConfigureChromeBinary(path string) {
 // Definition is the LLM-facing spec.
 func (t *WebFetchTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.NETWORK),
 		Name:            ToolName,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description: "Fetch a web page and return its text content. Tries fast HTTP GET first; " +

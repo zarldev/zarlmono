@@ -47,7 +47,8 @@ func NewBuildTool(r *Registrar, wsRoot string) *BuildTool {
 // durable registry change, so it's gated out of read-only spawn modes.
 func (t *BuildTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
-		Name: ToolNameBuildTool,
+		Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.PROCESS),
+		Name:     ToolNameBuildTool,
 		Description: "Compile a Go directory written against pkg/ai/tools/toolkit " +
 			"and register the resulting binary in one step. Pass the directory " +
 			"path (e.g. tools/sha256_hex). The directory MUST NOT contain a go.mod — " +

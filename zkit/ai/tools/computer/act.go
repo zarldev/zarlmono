@@ -78,6 +78,7 @@ func (t *ActTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.Tool
 
 func actSpec() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:         tools.DirectManifest(tools.ToolKinds.COMPUTER, tools.ToolKinds.MUTATION),
 		Name:             ToolNameComputerAct,
 		Description:      "Act on the current surface with optional pre/post conditions; return the resulting observation.",
 		Parameters:       tools.SchemaFor[ActArgs](),

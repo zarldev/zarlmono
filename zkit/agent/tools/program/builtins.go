@@ -65,6 +65,7 @@ type runner struct {
 	outputReferences []tools.AdmissionReference
 	scriptErr        *tools.Error
 	effects          map[int][]tools.Effect
+	edited           bool
 	recoveryRead     bool
 }
 
@@ -105,7 +106,7 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 	predeclared["true"] = starlark.True
 	predeclared["false"] = starlark.False
 	predeclared["result_get"] = newBuiltin("result_get", r.resultGetBuiltin)
-	if r.source.foregroundBash {
+	if r.source.manifest.Enabled(code.ToolNameBash) {
 		predeclared["bash"] = newBuiltin("bash", r.bashBuiltin)
 	}
 	_, err := starlark.ExecFileOptions(&syntax.FileOptions{TopLevelControl: true}, thread, "program.star", script, predeclared)
@@ -410,7 +411,7 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	}
 	callCtx := tools.ContextWithWorkspaceWaitCall(r.ctx, tools.WorkspaceWaitCall{ToolID: call.ID, ToolName: call.ToolName, ParentToolID: r.callID, Sequence: nc.Sequence})
 	dispatched = true
-	if nc.Name == code.ToolNameBash {
+	if r.source.manifest.local[nc.Name].Effect == tools.EffectProcess {
 		callCtx = code.ForegroundBashContext(callCtx)
 	}
 	res, err := r.source.inner.Execute(callCtx, call)
@@ -444,7 +445,11 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	if res.Err != nil {
 		kind = res.Err.Kind
 	}
-	if len(res.Effects) > 0 && nc.Name != code.ToolNameBash {
+	if res.Success && r.source.manifest.local[nc.Name].Effect == tools.EffectFile && len(res.Effects) != 0 && r.source.manifest.acceptsEffects(nc.Name, res.Effects) {
+		// Only serialized file operations can produce this evidence.
+		r.edited = true
+	}
+	if !r.source.manifest.acceptsEffects(nc.Name, res.Effects) {
 		out = nestedFailure(nc, "nested tool produced effects")
 		return out
 	}

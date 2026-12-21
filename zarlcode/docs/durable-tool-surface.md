@@ -1,6 +1,21 @@
 # Program surface and durable result boundaries
 
-Baseline: `9ca3a968d9ee15704d916f77322c760ea85b9878` (main, release 0.26.0). The original `chore/workspace-split` tree and capability prototypes are not the integration base. Upstream already orders registry tools and nested signatures, hides nested reads from the direct roster, and preserves immutable output history. Adapt independent exposure from the prototype. Exclude its broad nested denylist and background-capable shell: `BashTool` can automatically background a command even when `background` is false. A native foreground policy requires enforcement at that boundary, not just an argument check.
+## Self-describing declarations
+
+Each local definition owns `ToolSpec.Manifest` (`zkit/ai/tools`), rather than requiring another name in a central switch. It declares multiple typed kinds, direct and nested visibility, `call` and `call_many` independently, serial/root-only constraints, accepted effects, historical/reuse/replay policy, and any narrower Starlark signature or example. This is host data, **not** input from a provider. Plain JSON, an unknown tool, or a matching name cannot grant nested execution.
+
+`program.NewManifest` binds declarations to registered local tools and intersects them with the host features and `KindFilter`. `All` is intersection, `Any` is union, `Exclude` vetoes and `Uses` requires every requested usage. Filter the resolved surface, not the direct roster, to include hidden reads. For example:
+
+```go
+reads := inspection.Surface.Filter(tools.KindFilter{
+    All: []tools.ToolKind{tools.ToolKinds.FILESYSTEM, tools.ToolKinds.INSPECTION},
+    Any: []tools.ToolKind{tools.ToolKinds.SEARCH, tools.ToolKinds.ANCHORED},
+    Exclude: []tools.ToolKind{tools.ToolKinds.MUTATION},
+    Uses: []tools.ToolUsage{tools.ToolUsages.NESTED, tools.ToolUsages.BATCH},
+})
+```
+
+In the interactive inspector (**Ctrl+O → tools**), press **m** for the manifest and **f** to cycle filters. Each entry shows kinds, usage, workspace access, schema and description byte counts. Plan-blocked entries remain visible because mode is enforced during dispatch. Run `go test -C zarlcode ./engine -run '^TestManifestInventory$' -count=1 -v` to reproduce the fixture report for the four opt-in combinations. Optional providers, background processes and MCP connections change actual rosters.
 
 ## Current roster
 
@@ -11,10 +26,20 @@ Baseline: `9ca3a968d9ee15704d916f77322c760ea85b9878` (main, release 0.26.0). The
 | Standard read, grep, ls, glob, file_map, retrieve_code | no | yes / yes |
 | list_agents, list_skills, list_instructions when registered | no | yes / yes |
 | web_search and web_fetch when enabled and available | no | yes / yes; not assumed deterministic |
-| Workspace edits, shell and process management, planning artifacts | when registered | no / no |
-| Computer, delegation, MCP, mode transitions, program, unknown names | when registered | no / no |
+| bash | yes | foreground opt-in / no |
+| hashline edit | yes | anchor edit opt-in / no |
+| write, append, patch, unanchored edits | when registered | no / no |
+| bash_output, list_processes, stop_process | with process manager | no / no |
+| save_plan, save_plan_append, update_plan, set_mode | when registered | no / no |
+| skill_load, skill_create, instruction_load, image_generate | when registered | no / no |
+| computer_observe, computer_act | with computer support | no / no |
+| agent_spawn, agent_status, agent_await, agent_stop, list_agent_tasks | within delegation policy | no / no |
+| board_post, board_list, board_read | collaboration only | no / no |
+| mcp_list, mcp_connect, mcp_disconnect, tool_search, tool_activate, tool_deactivate | with MCP support | no / no |
+| remote MCP definitions, compiled binaries and dynamic registration tools | when registered | no / no |
+| program | yes | no recursion |
 | program_output_read | recovery setting | no / no |
-| result_get | not registered by default | not admitted by default |
+| result_get | durable host option | yes with host authorization / no |
 
 Reclassification as a workspace writer or barrier excludes a read from the nested roster. Batch admission also rejects these flags independently of host policy, before launching any worker. This is not a transactional guarantee for later dispatch-time failures. `tools.DescribeSurface` takes the resolved specs, exposure function and host versions. Use a new authority version on policy changes; never reuse its fingerprint as proof of permission or freshness.
 
@@ -30,4 +55,15 @@ An embedding host must separately register `engine.NewResultGetTool` behind its 
 - `engine.WithDurableProgramResults(authorize)` requires `WithToolOutputSink`, a session pinned with `WithToolOutputSession`, and the same authorized root task. The host callback receives the operation context and returns a nonempty policy/source revision or an error. Change that revision when access, schema or source semantics change. The guarded `result_get` tool checks authority on every page. New tasks, delegated calls and Plan mode cannot inherit a handle. A database reopen does not extend a handle's 15-minute lifetime or restore a task identity.
 - Successful program emissions over 1 KiB may be shortened only when the original audit envelope is at most 1 MiB and its emitted projection exactly matches the model text. Raw stats, truncated/redacted data, attachments, effects, completion admissions and recovery pages are not substituted. `LiveRunner.ProgramResultSavings()` reports committed handle count and saved model text bytes. A missing reference never triggers a replay.
 
-In the interactive CLI, open **Ctrl+S → tools → Surface → program foreground bash**. This requires **programmatic tools**. The setting defaults to off, takes effect on the next turn, and follows the usual workspace override and global promotion (`p`) rules. Durable result retention remains a separate embedding option.
+Open **Ctrl+S → tools → Surface**. `program foreground bash` and `program edit` independently opt in to serial, guarded root Build calls. Both require programmatic tools. They apply next turn with ordinary workspace/global override rules. Write stays direct. Edits use the existing hashline tool and read-before-write policy; after an error, inspect actual effects before retrying. A sequence is not a transaction.
+
+```python
+# One model tool invocation, two guarded foreground commands in order.
+emit([bash('pwd'), bash('git status --short')])
+```
+
+`call_many` is parallel and rejects shell and mutations before dispatching any entry. The direct tools are still available: this is a capability, not a guarantee that a model selects it.
+
+## Cache boundaries
+
+Live guarded reads always dispatch. The loop tracker holds only digests and counts, not result bodies. Historical reads are explicit, scoped and non-executing. The semantic fingerprint incorporates the canonical kinds, uses, signature, scope, policy and schema, excluding volatile examples. The exact provider-facing roster can change when wording changes even without a semantic identity change. A stable session route is not proof of a provider hit. `RosterBytes` is pre-provider JSON, not billed tokens; count the extra requests when measuring recovery. In an offline 8 KiB fixture, preview-only reduced cumulative JSON by 6,513 bytes, while asking for a 128-byte page added approximately 11.5 KiB relative to inline output. This is workload-dependent and not a pricing claim.

@@ -46,21 +46,10 @@ func ProgrammaticReadPolicy() program.Policy {
 	return func(spec tools.ToolSpec) bool { return ProgramExposure(spec).Call }
 }
 
-// ProgramExposure classifies the live program surface. Unrecognized or
-// reclassified tools remain direct only, behind their existing dispatch guards.
+// ProgramExposure evaluates a local declaration with all opt-ins disabled.
+// A name alone is never sufficient to establish nested authority.
 func ProgramExposure(spec tools.ToolSpec) tools.Exposure {
-	direct := tools.Exposure{Direct: true}
-	if spec.ChangesWorkspace() || spec.Access() == tools.WorkspaceAccesses.WRITE || spec.DispatchBarrier {
-		return direct
-	}
-	switch spec.Name {
-	case code.ToolNameRead, code.ToolNameGrep, code.ToolNameGlob, code.ToolNameLs,
-		code.ToolNameFileMap, code.ToolNameRetrieveCode, tools.ToolNameWebSearch, tools.ToolNameWebFetch,
-		"list_skills", "list_agents", "list_instructions":
-		return tools.Exposure{Call: true, Batch: true}
-	default:
-		return direct
-	}
+	return (program.Features{}).Classify(spec).Exposure
 }
 
 // RegisterStandardTools registers the standard workspace code-tool set onto

@@ -435,6 +435,7 @@ type Args struct {
 // named-agent dispatch via the agent arg.
 func (*Tool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.DELEGATION, tools.ToolKinds.ORCHESTRATION),
 		Name:        ToolNameAgentSpawn,
 		Description: "Run a focused sub-task in a fresh agent. The sub-agent has the same tools but no memory of your conversation — describe the task fully. This compatibility implementation waits for the summary; production registration uses the asynchronous agent_spawn protocol. Pass an `agent` name returned by list_agents or omit it to use the parent runner.",
 		Parameters:  tools.SchemaFor[Args](),
