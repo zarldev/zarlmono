@@ -71,7 +71,9 @@ func (s *Settings) ActiveProvider(ctx context.Context, fb ProviderSpec) Provider
 		CodexEffort: s.setting(ctx, prefs.KeyCodexEffort, effort),
 	}
 	if spec.Name == fb.Name {
+		spec.Protocol = fb.Protocol
 		spec.BaseURL = fb.BaseURL
+		spec.CachePolicy = fb.CachePolicy
 		spec.APIKey = fb.APIKey
 	}
 	spec.CodexEffort = validCodexEffort(spec, spec.CodexEffort)

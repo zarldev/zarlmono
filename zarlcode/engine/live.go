@@ -476,6 +476,8 @@ func (l *LiveRunner) SetContextWindow(tokens int) {
 	if tokens > 0 {
 		l.mu.Lock()
 		l.target.Window = tokens
+		l.target.Facts = nil
+		l.target.RateCard = nil
 		l.mu.Unlock()
 	}
 }
@@ -553,6 +555,8 @@ func (l *LiveRunner) SetProvider(prov llm.Provider, model string) {
 	}
 	l.mu.Lock()
 	l.target.Provider = prov
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Model = model
 	l.target.Spec.Model = model
 	l.mu.Unlock()
@@ -571,6 +575,8 @@ func (l *LiveRunner) SetProviderSpec(prov llm.Provider, spec ProviderSpec) {
 	}
 	l.mu.Lock()
 	l.target.Provider = prov
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Model = spec.Model
 	l.target.Spec = spec
 	l.mu.Unlock()
@@ -587,6 +593,7 @@ func (l *LiveRunner) ApplyTarget(update TargetUpdate) {
 	}
 	l.mu.Lock()
 	l.target.Provider = update.Provider
+	l.target.Facts, l.target.RateCard = cloneTargetBasis(update.Facts, update.RateCard)
 	l.target.Model = update.Spec.Model
 	l.target.Spec = update.Spec
 	if update.Window > 0 {
@@ -605,6 +612,8 @@ func (l *LiveRunner) SetModel(name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.target.Model = name
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Spec.Model = name
 }
 

@@ -383,7 +383,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 	// Snapshot every re-pointable target field atomically. PLAN deliberately stays
 	// live through l.isPlan so a mode change gates the next dispatch in this turn.
 	l.mu.Lock()
-	target := l.target
+	target := l.target.Clone()
 	settings := l.settings
 	thinking := l.thinkingEnabledForLocked(target)
 	l.mu.Unlock()
@@ -507,6 +507,9 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		runner.WithTemperature(policy.temperature),
 		runner.WithModelOptions(policy.modelOptions),
 	)
+	if policy.target.RateCard != nil {
+		opts = append(opts, runner.WithRateCard(*policy.target.RateCard))
+	}
 	if scope.Account != nil {
 		opts = append(opts, runner.WithModelIdentity(policy.target.Provider.Name(), policy.target.Model))
 	}

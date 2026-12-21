@@ -179,11 +179,16 @@ iterations:
 		iterCtx, cancelIter := iterationContext(ctx, r.timeouts.iteration)
 		streamCtx, cancelStream := context.WithCancelCause(iterCtx)
 		var sr streamResult
-		admissionErr := r.inference.Invoke(streamCtx, inference.Call{Operation: "runner", Provider: r.providerName, Model: r.modelName}, r.client, req, func(stream llm.CompletionStream) {
+		call := inference.Call{Operation: "runner", Provider: r.providerName, Model: r.modelName}
+		if r.rateCard != nil {
+			call.RateCard = new(r.rateCard.Clone())
+		}
+		admissionErr := r.inference.Invoke(streamCtx, call, r.client, req, func(stream llm.CompletionStream) {
 			t.attempt++
 			stream = withStreamIdle(cancelStream, r.timeouts.streamIdle, stream)
 			// Drain synchronously; the idle wrapper joins its watchdog on return.
 			sr = t.drainStream(ctx, streamCtx, cancelStream, stream)
+			sr.rateCard = call.RateCard
 		})
 		cancelIter()
 		if admissionErr != nil {

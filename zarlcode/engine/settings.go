@@ -175,6 +175,8 @@ func newSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot 
 	reg := backends.NewRegistry(
 		backends.WithProviderDefinitions(defs),
 		backends.WithStore(store),
+		backends.WithRouteCachePolicyStore(store),
+		backends.WithRouteProtocolStore(store),
 		backends.WithSettingsService(providerKeyResolver{svc: svc}),
 		backends.WithModelsDevSource(src),
 	)

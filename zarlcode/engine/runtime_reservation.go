@@ -367,7 +367,7 @@ func (r *RuntimeReservation) restoreConversationState(messages []llm.Message, sa
 	r.owner.context.exact = true
 	r.owner.mu.Lock()
 	r.owner.rotateProgramOutputsLocked()
-	r.owner.target = target
+	r.owner.target = target.Clone()
 	r.owner.modeGeneration++
 	r.owner.mu.Unlock()
 	plan := r.owner.planStore

@@ -36,6 +36,7 @@ func (r *RuntimeReservation) applyTarget(update TargetUpdate, persist func() err
 	current := r.owner.target
 	r.owner.mu.Unlock()
 	next := current
+	next.Facts, next.RateCard = cloneTargetBasis(update.Facts, update.RateCard)
 	next.Provider, next.Spec, next.Model, next.Window = update.Provider, update.Spec, update.Spec.Model, update.Window
 	// Live continuation needs a compatible route, not the original model.
 	// Checkpoint restore still validates the saved target independently.
