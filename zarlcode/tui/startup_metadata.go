@@ -1,6 +1,9 @@
 package tui
 
-import "github.com/zarldev/zarlmono/zarlcode/engine"
+import (
+	"github.com/zarldev/zarlmono/zarlcode/engine"
+	"github.com/zarldev/zarlmono/zarlcode/prefs"
+)
 
 // Startup discovery is advisory. It cannot repoint a restored, manually changed
 // or busy runtime, even when the eventual provider/model name happens to match.
@@ -21,10 +24,16 @@ func (m *UI) applyStartupMetadata(msg startupReadyMsg) {
 		return // Never block or alter a turn for advisory discovery.
 	}
 	defer reservation.Release()
-	if err := reservation.ApplyTarget(msg.target); err != nil {
+	spec, window := msg.target.Spec, msg.target.Window
+	if msg.modelChanged {
+		selection := prefs.ModelSelection{Provider: spec.Name, Model: spec.Model}
+		err = reservation.ApplyTargetSelection(m.appContext(), msg.target, m.settings.Svc, selection)
+	} else {
+		err = reservation.ApplyTarget(msg.target)
+	}
+	if err != nil {
 		return
 	}
-	spec, window := msg.target.Spec, msg.target.Window
 	if msg.modelChanged {
 		m.session.SetActiveProviderSpec(spec)
 		m.session.ApplyProviderCostBasis(spec)

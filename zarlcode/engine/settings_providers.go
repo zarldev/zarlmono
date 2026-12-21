@@ -109,10 +109,14 @@ func (s *Settings) resolveProvider(ctx context.Context, def string) string {
 func (s *Settings) BuildActive(ctx context.Context, fb ProviderSpec) (llm.Provider, ProviderSpec, error) {
 	spec := s.ActiveProvider(ctx, fb)
 	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
+	return prov, spec, providerSetupError(spec, err)
+}
+
+func providerSetupError(spec ProviderSpec, err error) error {
 	if errors.Is(err, backends.ErrProviderDisabled) && spec.Name == llm.LLMProviders.LITELLM.String() {
-		return nil, spec, fmt.Errorf("edit the LiteLLM gateway in Settings → Providers (e) and restart: %w", err)
+		return fmt.Errorf("edit the LiteLLM gateway in Settings → Providers (e) and restart: %w", err)
 	}
-	return prov, spec, err
+	return err
 }
 
 // ContextWindow resolves the compaction budget for the active provider.
@@ -140,8 +144,8 @@ func (s *Settings) ContextWindow(ctx context.Context, spec ProviderSpec) int {
 }
 
 // ValidateCodexModel checks an OAuth Codex model against the account's live
-// catalogue. If a persisted model disappeared, it selects and persists the
-// first supported model so subsequent launches do not repeat the failure.
+// catalogue. It proposes the first supported model if the saved one disappeared.
+// Only the owner of the still-current target may commit that proposal.
 // Other providers and catalogue probe failures leave the selection unchanged.
 func (s *Settings) ValidateCodexModel(ctx context.Context, spec ProviderSpec) (ProviderSpec, bool, error) {
 	if s == nil || s.Svc == nil {
@@ -166,10 +170,6 @@ func (s *Settings) ValidateCodexModel(ctx context.Context, spec ProviderSpec) (P
 		return spec, false, errors.New("codex account returned no supported models")
 	}
 	spec.Model = models[0].ID
-	selection := prefs.ModelSelection{Provider: spec.Name, Model: spec.Model}
-	if err := s.Svc.SetModelSelection(ctx, prefs.ScopeWorkspace, selection); err != nil {
-		return spec, false, fmt.Errorf("persist supported Codex model: %w", err)
-	}
 	return spec, true, nil
 }
 

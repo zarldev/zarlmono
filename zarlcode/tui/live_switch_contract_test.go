@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,6 +20,10 @@ func TestProviderOnlySwitchDoesNotBorrowOtherGlobalModel(t *testing.T) {
 	settings.Registry = backends.NewRegistry(backends.WithProviderDefinitions([]backends.ProviderDefinition{{Name: "local", AdapterType: backends.AdapterTypes.OPENAICOMPATIBLE, BaseURL: "http://127.0.0.1:1", DefaultModel: "local-default", Enabled: true}}))
 	ui, live := newTargetUI(t, settings, prefs.ModelSelection{Provider: "local", Model: "prior"})
 	step(t, ui, ui.SwitchTarget(prefs.ModelSelection{Provider: "local"})())
+	saved, err := settings.Svc.GetSetting(t.Context(), prefs.ScopeWorkspace, prefs.KeyModel)
+	if !errors.Is(err, prefs.ErrNotFound) {
+		t.Fatalf("clearing override pinned model %q: %v", saved.Value, err)
+	}
 	if got := live.RunTarget().Model; got != "local-default" {
 		t.Fatalf("model=%s", got)
 	}

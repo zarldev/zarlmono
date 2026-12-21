@@ -34,7 +34,7 @@ func (s *Settings) PrepareTargetCached(ctx context.Context, spec ProviderSpec) (
 func (s *Settings) prepareTarget(ctx context.Context, spec ProviderSpec, window func(context.Context, ProviderSpec) int) (TargetUpdate, error) {
 	built, err := buildProviderResolved(ctx, s.Registry, s.Svc, spec, spec.CachePolicy)
 	if err != nil {
-		return TargetUpdate{}, err
+		return TargetUpdate{}, providerSetupError(spec, err)
 	}
 	provider := built.Provider
 	if built.Model != "" {

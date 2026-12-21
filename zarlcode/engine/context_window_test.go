@@ -66,4 +66,18 @@ func TestValidateCodexModelKeepsAstraPreset(t *testing.T) {
 	if err != nil || changed || got.Model != spec.Model {
 		t.Fatalf("validated model = %q, changed = %v, err = %v", got.Model, changed, err)
 	}
+	// A later picker selection may already have committed by the time discovery finishes.
+	manual := prefs.ModelSelection{Provider: "local", Model: "manual"}
+	if err := settings.Svc.SetModelSelection(ctx, prefs.ScopeWorkspace, manual); err != nil {
+		t.Fatal(err)
+	}
+	spec.Model = "unavailable"
+	got, changed, err = settings.ValidateCodexModel(ctx, spec)
+	if err != nil || !changed || got.Model == spec.Model {
+		t.Fatalf("fallback = %q, changed = %v, err = %v", got.Model, changed, err)
+	}
+	saved, err := settings.Svc.GetSetting(ctx, prefs.ScopeWorkspace, prefs.KeyModel)
+	if err != nil || saved.Value != manual.Model {
+		t.Fatalf("discovery changed saved model to %q: %v", saved.Value, err)
+	}
 }

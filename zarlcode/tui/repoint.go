@@ -190,12 +190,10 @@ func (m *UI) buildProviderTargetCmd(
 		if err != nil {
 			return providerRepointedMsg{seq: seq, spec: spec, selection: selection, persist: persist, done: done, err: err}
 		}
-		// Persist configured aliases from this construction. OAuth defaults are
-		// account/constructor selections, not registry aliases: clearing their
-		// override must retain the existing restart/inheritance semantics.
+		// An empty selection clears the workspace override. The resolved
+		// runtime default is not a request to pin that model.
 		selection.Provider = target.Spec.Name
-		id, _ := llm.ParseLLMProvider(target.Spec.Name)
-		if selection.Model != "" || (id != backends.NameOpenAICodex && id != backends.NameClaudeCode) {
+		if selection.Model != "" {
 			selection.Model = target.Spec.Model
 		}
 		return providerRepointedMsg{

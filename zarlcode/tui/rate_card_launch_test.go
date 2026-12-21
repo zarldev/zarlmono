@@ -235,6 +235,7 @@ func TestRateCardLaunchStartupRebindAndManualClear(t *testing.T) {
 			ui.SetSettings(settings)
 			ui.SetLiveRunner(live)
 			ui.SetProviderContext(initial.Spec, initial.Spec)
+			_ = ui.Init() // Initial mode routing must not invalidate a matching discovery.
 			before := live.RunTarget()
 			if err := os.WriteFile(path, launchCardData(t, selector, "v2"), 0o600); err != nil {
 				t.Fatal(err)

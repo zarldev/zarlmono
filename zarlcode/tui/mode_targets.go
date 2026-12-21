@@ -80,15 +80,20 @@ func (m *UI) requestModeTarget(plan bool, modeGeneration uint64) tea.Cmd {
 	m.modeTarget.err = nil
 	m.modeTarget.prepared = nil
 	m.modeTarget.building = false
-	atomic.AddUint64(&m.repointSeq, 1) // invalidate an older manual/settings build
 
 	if m.manualCompaction != nil || m.liveOperation != nil || m.sessionRetry != nil {
+		atomic.AddUint64(&m.repointSeq, 1)
 		m.modeTarget.deferred = true
 		return nil
 	}
 	m.modeTarget.deferred = false
 	active := m.live.RunTarget().Spec
 	spec := m.settings.MainModeTarget(m.appContext(), plan, active)
+	// A no-op initial route has no older manual build to invalidate. Keep
+	// startup discovery eligible until the first actual routing request.
+	if spec != active || m.repointSeq != 0 {
+		atomic.AddUint64(&m.repointSeq, 1)
+	}
 	if spec == active {
 		return m.finishModeTargetWithoutSwitch()
 	}
