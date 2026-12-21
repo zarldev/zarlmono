@@ -100,6 +100,9 @@ type UI struct {
 	// maybeRepoint compares them to detect an edit and rebuild.
 	appliedReasoning llm.ReasoningHistory
 	appliedWindow    int
+	// routeProtocols is owned by the serial UI loop, not provider build commands.
+	routeProtocols map[routeProtocolKey]routeProtocolChange
+	routeCaches    map[routeProtocolKey]routeCacheChange
 	// widthMethod is how we measure grapheme width when laying out the
 	// canvas. It mirrors bubbletea's renderer: WcWidth by default, switched
 	// to GraphemeWidth once the terminal reports mode 2027 (Unicode core)
