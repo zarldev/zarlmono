@@ -93,7 +93,7 @@ func (m *UI) foregroundSwarmAdmissionError() error {
 		return errors.New("wait for the current turn to finish before starting a swarm")
 	case m.sessionRetry != nil, m.pendingTarget != nil, m.modeTarget.building, m.modeTarget.prepared != nil:
 		return errors.New("wait for the pending target change to settle")
-	case m.unsavedTurnError != nil, m.sourceConflict:
+	case m.unsavedTurnError != nil, m.sourceConflict, m.rewindRecovery != "":
 		return errors.New("save the pending session before starting a swarm")
 	case m.hasIdleQueuedTurn():
 		return errors.New("dispatch the queued input before starting a swarm")
@@ -236,6 +236,9 @@ func (m *UI) handleForegroundSwarmActivation(msg foregroundSwarmActivationMsg) t
 	if !msg.offer.accept() {
 		return nil
 	}
+	// Eligibility can change while the activation waits for UI delivery. Reject
+	// through settlement before binding the borrowed admission to a BEFORE.
+	admissionErr := m.foregroundSwarmAdmissionError()
 	m.liveGeneration++
 	op := liveTurnOperation{
 		sessionID:   m.session.ID,
@@ -245,6 +248,9 @@ func (m *UI) handleForegroundSwarmActivation(msg foregroundSwarmActivationMsg) t
 		swarmOffer:  msg.offer,
 	}
 	m.liveOperation = &op
+	if admissionErr != nil {
+		return m.rejectSwarmBeforeTurn(op, msg.handle, admissionErr)
+	}
 	return m.enqueueSwarmBeforeTurn(op, msg.handle)
 }
 

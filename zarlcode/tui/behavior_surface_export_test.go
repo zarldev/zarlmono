@@ -520,9 +520,10 @@ func (m *UI) QueueLatestTranscriptPersist() {
 
 // QueueDeletePersist queues a delete barrier without starting it.
 func (m *UI) QueueDeletePersist(sessionID string) {
+	running := m.sessionPersistRunning
 	m.sessionPersistRunning = true
 	m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistDelete, oldID: sessionID})
-	m.sessionPersistRunning = false
+	m.sessionPersistRunning = running
 }
 
 // StartTranscriptPersistWithoutDelivering starts one transcript command and

@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/zarldev/zarlmono/zarlcode/draft"
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
 	"github.com/zarldev/zarlmono/zkit/ai/llm/openai"
@@ -192,6 +193,81 @@ func TestSwarmPendingBeforeShutdownRetainsBorrowedAdmission(t *testing.T) {
 					if err != nil || snapshot.Boundary.PromptText != "recover this assignment" {
 						t.Fatal("recovered checkpoint lost assignment", err)
 					}
+				}
+			})
+		})
+	}
+}
+
+func TestSwarmActivationRejectsSourceConflictBeforeDelivery(t *testing.T) {
+	for _, settle := range []bool{false, true} {
+		t.Run(map[bool]string{false: "shutdown settles rejection", true: "UI settles rejection"}[settle], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newBeforeFixture(t)
+				f.provider.check = func(context.Context) {}
+				settleRewindTurn(t, f, "seed exact session")
+				transport := &swarmRecoveryTransport{}
+				provider := openai.NewProvider("fixture-key", openai.WithModel("saved-model"), openai.WithHTTPClient(&http.Client{Transport: transport}))
+				f.live.SetProviderSpec(provider, engine.ProviderSpec{Name: "openai", Model: "saved-model"})
+				id := f.ui.SessionIdentity()
+				before, err := f.store.ListSessionCheckpoints(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.ui.StartSwarm("must not dispatch after conflict")
+				if !strings.Contains(f.ui.ToastText(), "swarm started") {
+					t.Fatal(f.ui.ToastText())
+				}
+				synctest.Wait()
+				f.sink.Drain()
+				f.mu.Lock()
+				events := f.events
+				f.events = nil
+				f.mu.Unlock()
+				if len(events) == 0 {
+					t.Fatal("activation offer not delivered to sink")
+				}
+				// A competing write is acknowledged before the held activation is
+				// delivered, closing persistence admission after StartSwarm.
+				record, err := f.store.GetSession(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				record.PendingJSON, err = draft.Encode("foreign draft")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.store.SaveSessionDraft(t.Context(), record); err != nil {
+					t.Fatal(err)
+				}
+				driveBeforeCommand(f, f.ui.ForceTranscriptPersist())
+				if err := f.ui.SaveSession(t.Context()); !errors.Is(err, db.ErrCheckpointConflict) {
+					t.Fatalf("source conflict not established: %v", err)
+				}
+				for _, event := range events {
+					_, command := f.ui.Update(event)
+					if settle {
+						driveBeforeCommand(f, command)
+					}
+				}
+				_ = f.ui.StopSwarm()
+				synctest.Wait()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if err := f.ui.FlushSessionPersistence(ctx); !errors.Is(err, db.ErrCheckpointConflict) || errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("shutdown must join rejected activation and retain conflict: %v", err)
+				}
+				reservation, err := f.live.ReserveRuntime()
+				if err != nil {
+					t.Fatal("rejected activation retained borrowed admission", err)
+				}
+				reservation.Release()
+				if transport.calls.Load() != 0 {
+					t.Fatal("conflicting activation dispatched a model call")
+				}
+				after, err := f.store.ListSessionCheckpoints(t.Context(), id)
+				if err != nil || len(after) != len(before) {
+					t.Fatalf("rejected activation wrote a BEFORE: checkpoints=%d, want=%d, err=%v", len(after), len(before), err)
 				}
 			})
 		})
