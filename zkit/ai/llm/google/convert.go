@@ -484,6 +484,11 @@ func toolNameFromID(ctx context.Context, messages []llm.Message, id string) (str
 
 func validateMessages(messages []llm.Message) error {
 	for _, message := range messages {
+		for _, item := range message.ContinuationItems {
+			if item.Provider == continuationProvider && item.Format == interactionsContinuationFormat {
+				return interactionsUnsupported()
+			}
+		}
 		for _, part := range message.Parts {
 			switch part.Type {
 			case llm.ContentTypeText:

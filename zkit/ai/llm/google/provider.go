@@ -30,11 +30,12 @@ const (
 
 // Provider implements the Google Gemini LLM provider using the official Go SDK.
 type Provider struct {
-	apiKey     string
-	client     *genai.Client
-	model      string
-	baseURL    string       // optional override for HTTPOptions.BaseURL (tests / private proxy)
-	httpClient *http.Client // optional, borrowed SDK transport policy
+	interactionsAPI bool
+	apiKey          string
+	client          *genai.Client
+	model           string
+	baseURL         string       // optional override for HTTPOptions.BaseURL (tests / private proxy)
+	httpClient      *http.Client // optional, borrowed SDK transport policy
 }
 
 // NewProvider creates a Generative Language API (AI Studio) provider
@@ -143,6 +144,10 @@ func (p *Provider) Complete(ctx context.Context, req llm.CompletionRequest) llm.
 	return func(yield func(llm.CompletionChunk, error) bool) {
 		if cause := context.Cause(ctx); cause != nil {
 			yield(llm.CompletionChunk{}, cause)
+			return
+		}
+		if p.interactionsAPI {
+			p.streamInteractions(ctx, req, yield)
 			return
 		}
 		p.streamCompletion(ctx, req, yield)
@@ -689,4 +694,15 @@ func rateLimitError(err error, fallback error) error {
 		Message:    msg,
 		RetryAfter: backoffWithRetryAfter(err, 0),
 	}
+}
+
+// WithInteractionsAPI selects stateless Gemini v1beta Interactions instead of
+// GenerateContent. False (the default) retains GenerateContent. Selection is
+// validated against the actual client when the completion stream is iterated.
+// Requests explicitly disable storage and background execution and replay the
+// full supplied history. Host Affinity and prompt_cache_key hints do not select
+// a server session or guarantee routing. Explicit thinking budgets/levels and
+// local chat-template controls are unsupported; returned thoughts are retained.
+func WithInteractionsAPI(enabled bool) options.Option[Provider] {
+	return func(p *Provider) { p.interactionsAPI = enabled }
 }
