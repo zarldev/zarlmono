@@ -78,7 +78,7 @@ func launchCardLive(t *testing.T, settings *engine.Settings, target engine.Targe
 	opts = append(opts, engine.WithSettings(settings))
 	live := engine.NewLiveRunner(target.Provider, ws, target.Spec.Model, opts...)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
 		if err := live.Close(ctx); err != nil {
 			t.Error(err)
