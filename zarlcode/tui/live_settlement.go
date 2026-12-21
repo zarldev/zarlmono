@@ -35,6 +35,7 @@ type liveTurnOperation struct {
 	promotingExact bool
 	source         *sourceObservation // trusted BEFORE receipt retained through model execution
 	swarmSettle    chan error
+	swarmOffer     *swarmActivationOffer
 }
 
 type settledLiveTurnMsg struct {

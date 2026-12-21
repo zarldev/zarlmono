@@ -46,7 +46,8 @@ type sessionPersistOp struct {
 	oldID             string
 	label             string
 	done              chan sessionPersistedMsg
-	claimed           *atomic.Bool // exactly one command or shutdown executor owns completion
+	completed         chan struct{} // closed after publication has finished using dependencies
+	claimed           *atomic.Bool  // exactly one command or shutdown executor owns completion
 	settledGeneration uint64
 	before            *beforeTurn
 	beforeGeneration  uint64
@@ -98,6 +99,21 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 		current := m.sessionPersistCurrent
 		if current == nil || msg.operation != current.done {
 			return nil, true // duplicate/old acknowledgement must not release a newer write
+		}
+		// A BEFORE marker may reach Update while its publisher still uses the
+		// sink. Defer the acknowledgement without blocking the UI event loop.
+		select {
+		case <-current.completed:
+		default:
+			ctx := m.appContext()
+			return func() tea.Msg {
+				select {
+				case <-current.completed:
+					return msg
+				case <-ctx.Done():
+					return nil // shutdown retains the operation and joins its publisher
+				}
+			}, true
 		}
 		if msg.err == nil && msg.sessionID == m.session.ID {
 			m.acknowledgeDurableDraft(current)
@@ -416,7 +432,12 @@ func (m *UI) dropQueuedSession(sessionID string) {
 		case queued.sessionID() != sessionID:
 			queue = append(queue, queued)
 		case queued.before != nil:
-			queued.before.reservation.Release()
+			if queued.before.swarm == nil {
+				queued.before.reservation.Release()
+			}
+			if queued.before.swarmOffer != nil {
+				queued.before.swarmOffer.complete()
+			}
 		case queued.retry != nil:
 			queued.retry.reservation.Release()
 		}
@@ -446,6 +467,7 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		}
 	}
 	op.claimed = new(atomic.Bool)
+	op.completed = make(chan struct{})
 	m.sessionPersistCurrent = &op
 	m.sessionPersistRunning = true
 	settings := m.settings
@@ -469,6 +491,7 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 			settledGeneration: op.settledGeneration,
 			operation:         op.done,
 		}
+		close(op.completed)
 		op.done <- msg
 		close(op.done)
 		return msg

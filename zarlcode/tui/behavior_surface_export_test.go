@@ -536,8 +536,8 @@ func (m *UI) StartTranscriptPersistWithoutDelivering() tea.Cmd {
 }
 
 // StartBlockingTranscriptPersist starts a transcript write through a test gate.
-func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-chan struct{}, result error) tea.Cmd {
-	op := sessionPersistOp{kind: sessionPersistTranscript, generation: m.transcriptGeneration, done: make(chan sessionPersistedMsg, 1), claimed: new(atomic.Bool)}
+func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-chan struct{}, result error, early ...chan<- tea.Msg) tea.Cmd {
+	op := sessionPersistOp{kind: sessionPersistTranscript, generation: m.transcriptGeneration, done: make(chan sessionPersistedMsg, 1), completed: make(chan struct{}), claimed: new(atomic.Bool)}
 	m.sessionPersistCurrent = &op
 	m.sessionPersistRunning = true
 	return func() tea.Msg {
@@ -545,8 +545,12 @@ func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-c
 			return nil
 		}
 		close(started)
-		<-release
 		msg := sessionPersistedMsg{kind: op.kind, generation: op.generation, err: result, operation: op.done}
+		if len(early) != 0 {
+			early[0] <- msg
+		}
+		<-release
+		close(op.completed)
 		op.done <- msg
 		close(op.done)
 		return msg

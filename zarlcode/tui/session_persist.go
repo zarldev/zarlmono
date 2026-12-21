@@ -815,6 +815,10 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	var firstErr error
 	// A recorded swarm activation must not block its worker past shutdown.
 	m.resolveSwarmSettle(m.liveOperation, errSwarmShutdown)
+	owner := m.foreground
+	if owner != nil && !owner.stopping {
+		m.stopForegroundSwarm()
+	}
 	protectedInput := m.sessionPersistCurrent != nil && m.sessionPersistCurrent.before != nil
 	deletingSession := m.sessionDeletionPending()
 	// A timed-out flush retains queued reservation ownership for the lifecycle
@@ -836,8 +840,12 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 			// Bubble Tea may never start a returned command after it stops. Take
 			// ownership synchronously; its late closure becomes a no-op.
 			err := m.flushUnstartedSessionPersist(ctx, current)
+			close(current.completed)
 			current.done <- sessionPersistedMsg{sessionID: current.sessionID(), revision: current.transcriptRevision(), err: err}
 			close(current.done)
+			if current.before != nil && current.before.swarmOffer != nil {
+				current.before.swarmOffer.complete()
+			}
 		}
 		select {
 		case result := <-m.sessionPersistCurrent.done:
@@ -858,6 +866,9 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 				m.finishSessionRetry(current, result)
 			}
 			m.sessionPersistRunning = false
+			if current.before != nil && current.before.swarmOffer != nil {
+				current.before.swarmOffer.complete()
+			}
 			m.sessionPersistCurrent = nil
 			if current.manual != nil {
 				if result.err != nil {
@@ -892,6 +903,9 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 			protectedInput = true
 		}
 		err := m.flushUnstartedSessionPersist(ctx, &op)
+		if op.before != nil && op.before.swarmOffer != nil {
+			op.before.swarmOffer.complete()
+		}
 		if err != nil {
 			if op.sessionID() == m.session.ID && errors.Is(err, db.ErrCheckpointConflict) {
 				m.sourceConflict = true
@@ -912,6 +926,13 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 		}
 	}
 	m.sessionPersistQueue = nil
+	if owner != nil {
+		select {
+		case <-owner.stopped:
+		case <-ctx.Done():
+			return errors.Join(firstErr, ctx.Err())
+		}
+	}
 	if protectedInput || deletingSession {
 		return firstErr // preserve recovery input and deletion barriers
 	}
@@ -932,13 +953,15 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 // an unstarted operation. BEFORE work saves recovery state but never dispatches.
 func (m *UI) flushUnstartedSessionPersist(ctx context.Context, op *sessionPersistOp) error {
 	if m.sourceConflict && op.sessionID() == m.session.ID {
-		if op.before != nil {
+		if op.before != nil && op.before.swarm == nil {
 			op.before.reservation.Release()
 		}
 		return db.ErrCheckpointConflict
 	}
 	if op.before != nil {
-		defer op.before.reservation.Release()
+		if op.before.swarm == nil {
+			defer op.before.reservation.Release()
+		}
 		return op.before.save(ctx, m.settings.Store, op.snapshot)
 	}
 	err := executeSessionPersist(ctx, m.settings, op)

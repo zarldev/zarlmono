@@ -34,6 +34,7 @@ type beforeTurn struct {
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
 	swarm          *engine.RecordedSwarmActivation
+	swarmOffer     *swarmActivationOffer
 	protectExact   bool
 	mu             sync.Mutex
 	stopping       bool
@@ -314,8 +315,12 @@ func (m *UI) beforeTurnCommand(op sessionPersistOp) tea.Cmd {
 		if !op.before.stopped() {
 			sink.AfterEvents(msg)
 		}
+		close(op.completed)
 		op.done <- msg
 		close(op.done)
+		if op.before.swarmOffer != nil {
+			op.before.swarmOffer.complete()
+		}
 		return nil
 	}
 }
