@@ -224,7 +224,7 @@ func ToolInfoFromSource(ctx context.Context, src tools.Source) []promptTool {
 	out := []promptTool{}
 	for t := range src.Tools(ctx) {
 		def := t.Definition()
-		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description})
+		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description, ForegroundBash: def.Name == "program" && def.AffectsWorkspace})
 	}
 	return out
 }

@@ -36,6 +36,7 @@
     "KeyPlanFirst": "plan_first",
     "KeyPprofAddr": "pprof_addr",
     "KeyProcessOutputBuffer": "process_output_buffer",
+    "KeyProgramForegroundBash": "program_foreground_bash",
     "KeyProgramOutputRecovery": "program_output_recovery",
     "KeyProgramParallel": "program_parallel_calls",
     "KeyProgrammaticTools": "programmatic_tools",

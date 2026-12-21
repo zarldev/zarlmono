@@ -188,6 +188,7 @@ const (
 	KeyEnableComputer                = "enable_computer"
 	KeyProgrammaticTools             = "programmatic_tools"
 	KeyProgramOutputRecovery         = "program_output_recovery"
+	KeyProgramForegroundBash         = "program_foreground_bash"
 	KeyEnableMCP                     = "enable_mcp"
 	KeyMCPToolExposure               = "mcp_tool_exposure"
 	KeyEnableBackground              = "enable_background"

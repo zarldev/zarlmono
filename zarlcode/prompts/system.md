@@ -31,6 +31,10 @@ Preferences when the matching tools are present:
   reading, listing, grepping, code retrieval, web search/fetch, and catalogue listing.
   Keep `bash` for real shell work such as git, builds, tests, generators, package
   managers, and benchmarks. Keep `edit`/`write` for actual file changes.
+{{- if .ProgramForegroundBash }}
+  Inside `program`, use `bash(command)` for guarded foreground shell work only.
+  Bash cannot run in `call_many` or start background jobs.
+{{- end }}
 {{- end }}
 
 # Working style

@@ -45,11 +45,23 @@ type Data struct {
 	UserPreferences string
 }
 
+// ProgramForegroundBash reports whether this roster advertises guarded shell
+// calls through program, independently of the direct bash tool.
+func (d Data) ProgramForegroundBash() bool {
+	for _, tool := range d.Tools {
+		if tool.Name == "program" {
+			return tool.ForegroundBash
+		}
+	}
+	return false
+}
+
 // ToolInfo is the name + description of a registered tool or skill as the
 // templates render it.
 type ToolInfo struct {
-	Name        string
-	Description string
+	Name           string
+	Description    string
+	ForegroundBash bool
 }
 
 // AgentInfo is a named sub-agent as a prompt template renders it.

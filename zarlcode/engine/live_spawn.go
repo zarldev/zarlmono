@@ -241,6 +241,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	} else if l.sink != nil {
 		opts = append(opts, runner.WithSink(l.sink))
 	}
+	execution.delegated = true
 	src, reg, err := l.source(ctx, webSearch, execution, l.childMCPExposure())
 	if err != nil {
 		return spawnTarget{}, err

@@ -531,6 +531,11 @@ func (s *Settings) ProgrammaticTools(ctx context.Context) bool {
 	return s.setting(ctx, prefs.KeyProgrammaticTools, "on") == "on"
 }
 
+// ProgramForegroundBash opts into guarded foreground shell calls from program.
+func (s *Settings) ProgramForegroundBash(ctx context.Context) bool {
+	return s.setting(ctx, prefs.KeyProgramForegroundBash, "off") == "on"
+}
+
 // ProgramOutputRecovery enables bounded memory-only final-emission recovery.
 // It is opt-in; ordinary program limits and exposure remain unchanged when off.
 func (s *Settings) ProgramOutputRecovery(ctx context.Context) bool {

@@ -171,6 +171,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 	// bash_output/stop_process/list_processes trio is omitted (pm = nil).
 	enableWeb, enableMCP, enableBackground, enableProgrammatic := true, true, true, true
 	enableComputer, enableOutputRecovery := true, false
+	foregroundBash := l.programForegroundBash
 	programParallel := 0
 	if l.settings != nil {
 		sctx := ctx
@@ -180,6 +181,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		enableProgrammatic = l.settings.ProgrammaticTools(sctx)
 		enableComputer = l.settings.EnableComputer(sctx)
 		enableOutputRecovery = l.settings.ProgramOutputRecovery(sctx)
+		foregroundBash = foregroundBash || l.settings.ProgramForegroundBash(sctx)
 		programParallel = l.settings.ProgrammaticParallelCalls(sctx)
 	}
 	pmArg := l.pm
@@ -342,7 +344,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		if err != nil {
 			return nil, nil, fmt.Errorf("program tool source: %w", err)
 		}
-		if l.programForegroundBash && !execution.headless {
+		if foregroundBash && !execution.headless && !execution.delegated {
 			programtools.WithForegroundBash()(programSource)
 		}
 		if enableOutputRecovery {
@@ -351,7 +353,12 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		// Program is synthetic and was added after the ordinary source was
 		// guarded. Guard only its outer boundary with a fresh chain; direct tools
 		// keep using the original chain, while nested program calls re-enter it.
-		programBoundary, err := sourcechain.New(programSource, deps)
+		// The synthetic wrapper reserves exclusive access when shell is enabled,
+		// but only the inner chain sees update_plan and the actual bash command.
+		// Enforce plan-first there, not against an unrelated empty plan ledger.
+		boundaryDeps := deps
+		boundaryDeps.PlanFirst = false
+		programBoundary, err := sourcechain.New(programSource, boundaryDeps)
 		if err != nil {
 			return nil, nil, fmt.Errorf("program boundary guardrails: %w", err)
 		}
@@ -457,6 +464,7 @@ type turnExecution struct {
 	recording turnOptionsFactory
 	bound     turnRecordingOptions
 	headless  bool
+	delegated bool
 	scope     inference.Scope
 	view      discoveryView
 	profiles  profileLimits
