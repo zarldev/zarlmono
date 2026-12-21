@@ -340,6 +340,10 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 		if err := m.resumeLatestSession(ctx); err != nil {
 			return nil, fmt.Errorf("continue: %w", err)
 		}
+	case !p.Headless && p.Prompt != "":
+		// Queue the supplied task for normal interactive startup. The existing
+		// readiness path waits for mode routing before starting the live turn.
+		m.startupPrompt = p.Prompt
 	case !p.Headless:
 		m.ActivateIntro(ctx)
 	}

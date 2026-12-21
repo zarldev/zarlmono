@@ -55,6 +55,8 @@ func Main() {
 			os.Exit(cli.RunKeys(os.Args[2:], os.Stdout))
 		case "upgrade":
 			os.Exit(cli.RunUpgrade(os.Args[2:], os.Stdout))
+		case "quick-ask":
+			os.Exit(cli.RunQuickAsk(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		}
 	}
 
@@ -79,7 +81,7 @@ func Main() {
 	promptText := flag.String(
 		"prompt-text",
 		"",
-		"inline task prompt (for --headless; mutually exclusive with --prompt-file)",
+		"initial task for the interactive session or --headless (mutually exclusive with --prompt-file)",
 	)
 	promptProfileFlag := flag.String(
 		"prompt-profile",
@@ -121,7 +123,7 @@ func Main() {
 	// Resolve the task prompt up front so usage errors exit 4 before any
 	// service is wired. headless permits an empty prompt (the runner decides).
 	var prompt string
-	if *headlessFlag {
+	if *headlessFlag || *promptText != "" {
 		p, perr := cli.ResolvePrompt(*promptFile, *promptText)
 		if perr != nil {
 			fmt.Fprintln(os.Stderr, "prompt:", perr)
