@@ -235,10 +235,11 @@ func (m *UI) finishSessionRetry(op *sessionPersistOp, msg sessionPersistedMsg) t
 	if m.completedBoundary != b || m.session.ID != b.sessionID {
 		return nil
 	}
+	route := m.deferModeTargetQueueLaunch(false)
 	if msg.err != nil {
 		m.unsavedTurnError = msg.err
 		m.session.SetErrorToast(m.sessionSaveRetryReason())
-		return nil
+		return route
 	}
 	m.unsavedTurnError = nil
 	m.completedBoundary = nil
@@ -247,9 +248,9 @@ func (m *UI) finishSessionRetry(op *sessionPersistOp, msg sessionPersistedMsg) t
 	m.session.SetSuccessToast("Completed conversation saved; no model or tools invoked. Composer retained.")
 	// A draft edited after capture remains dirty, and no queued prompt is sent.
 	if m.composer.text() != m.durableDraftText {
-		return m.scheduleDraftSave()
+		return tea.Batch(route, m.scheduleDraftSave())
 	}
-	return nil
+	return route
 }
 
 func (m *UI) observeCompletedSource() (sourceObservation, error) {
