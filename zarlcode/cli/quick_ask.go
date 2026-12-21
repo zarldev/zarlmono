@@ -18,6 +18,22 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
+const (
+	quickSearchPath = "PATH=/usr/bin:/bin"
+	quickInventory  = "inventory.json"
+	quickToday      = "today"
+	quickTomorrow   = "tomorrow"
+	homeAutomation  = "automation"
+	homePower       = "power"
+	homeEnergy      = "energy"
+	homeLight       = "light"
+	homeSwitch      = "switch"
+	homeClimate     = "climate"
+	homeAll         = "all"
+	homeOff         = "off"
+	homeUnavailable = "unavailable"
+)
+
 // QuickAskCommand orchestrates one drawer turn with a per-request tool registry.
 // Build is invoked only after input validation; the caller owns its provider lifecycle.
 type QuickAskCommand struct {

@@ -33,7 +33,7 @@ func executeAction(ctx context.Context, instruction string, p drawerProposal) st
 	defer cancel()
 	helper := filepath.Join(home, ".local/libexec/quick-zarl/quick-action.py")
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", helper)
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1"}
+	cmd.Env = []string{"HOME=" + home, quickSearchPath, "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1"}
 	for _, key := range []string{"XDG_RUNTIME_DIR", "DANKCAL_SOCKET", "TZ"} {
 		if v, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+v)

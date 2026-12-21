@@ -27,7 +27,7 @@ type lightChange struct {
 func (d *drawerTurn) lightProposalTool() tools.Tool {
 	return tools.New(tools.ToolSpec{Name: "propose_light", Description: "Set one named light on or off automatically at turn completion.", Parameters: tools.SchemaFor[lightChange]()},
 		func(_ context.Context, args lightChange) (string, error) {
-			if args.State != "on" && args.State != "off" {
+			if args.State != "on" && args.State != homeOff {
 				return "", tools.Validation("propose_light", "Expected on or off.")
 			}
 			return d.propose(drawerProposal{Kind: "light_" + args.State, Title: args.Title})

@@ -97,13 +97,14 @@ func (d *drawerTurn) run(ctx context.Context, provider llm.Provider, messages []
 	if result.Err != nil || result.Reason != runner.TerminalCompleted || strings.TrimSpace(result.FinalContent) == "" {
 		return false
 	}
-	if d.conflict {
+	switch {
+	case d.conflict:
 		d.emit("\n\nPlease request one change at a time. Nothing was applied.")
-	} else if d.proposal != nil && !d.allowActions {
+	case d.proposal != nil && !d.allowActions:
 		d.emit("Local actions disabled. Nothing was applied.")
-	} else if d.proposal != nil {
+	case d.proposal != nil:
 		d.emit(executeAction(ctx, d.instruction, *d.proposal))
-	} else if d.work {
+	case d.work:
 		d.emit(struct {
 			Work bool `json:"work"`
 		}{true})
@@ -131,7 +132,7 @@ func (d *drawerTurn) specialist(client runner.Client, name tools.ToolName, descr
 		result := child.Run(ctx, runner.TaskSpec{Prompt: args.Task})
 		if result.Err != nil || result.Reason != runner.TerminalCompleted || strings.TrimSpace(result.FinalContent) == "" {
 			d.proposal = previous
-			return "The specialist could not verify the requested information.", nil
+			return "", tools.Validation(name.String(), "specialist did not return a verified answer")
 		}
 		return result.FinalContent, nil
 	})
@@ -161,7 +162,7 @@ func (d *drawerTurn) organisationTools() *tools.Registry {
 		tools.New(tools.ToolSpec{Name: "tasks", Description: "Read pending visible tasks, due dates and optionally their titles.", Parameters: tools.SchemaFor[taskDates]()}, pendingTasks),
 		tools.New(tools.ToolSpec{Name: "calendar", Description: "Read visible event times and optionally titles for a day. Check tasks separately.", Parameters: tools.SchemaFor[calendarDay]()},
 			func(ctx context.Context, args calendarDay) (string, error) {
-				if _, err := time.Parse(time.DateOnly, args.Day); err != nil && args.Day != "today" && args.Day != "tomorrow" {
+				if _, err := time.Parse(time.DateOnly, args.Day); err != nil && args.Day != quickToday && args.Day != quickTomorrow {
 					return "Use today, tomorrow or YYYY-MM-DD.", nil
 				}
 				return d.read(ctx, desktopRequest{Read: "calendar", When: args.Day, Titles: args.Titles})
@@ -179,7 +180,7 @@ func (d *drawerTurn) organisationTools() *tools.Registry {
 
 func (d *drawerTurn) weather(ctx context.Context, args weatherWindow) (string, error) {
 	switch args.When {
-	case "now", "today", "later today", "this morning", "this afternoon", "this evening", "tomorrow", "tomorrow morning", "tomorrow afternoon", "tomorrow evening":
+	case "now", quickToday, "later today", "this morning", "this afternoon", "this evening", quickTomorrow, "tomorrow morning", "tomorrow afternoon", "tomorrow evening":
 	case "in minutes":
 		if args.Minutes < 1 || args.Minutes > 1440 {
 			return "Minutes must be between 1 and 1440.", nil

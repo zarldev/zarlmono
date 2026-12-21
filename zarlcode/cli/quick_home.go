@@ -19,8 +19,8 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
-var homeCategories = []string{"light", "switch", "climate", "temperature", "humidity", "power", "energy", "automation"}
-var homeFilters = []string{"all", "on", "off", "unavailable"}
+var homeCategories = []string{homeLight, homeSwitch, homeClimate, "temperature", "humidity", homePower, homeEnergy, homeAutomation}
+var homeFilters = []string{homeAll, "on", homeOff, homeUnavailable}
 
 type homeQuery struct {
 	Category string `json:"category" enum:"light,switch,climate,temperature,humidity,power,energy,automation" doc:"One supported category."`
@@ -102,7 +102,7 @@ func (d *drawerTurn) homeTools() *tools.Registry {
 			if !ok {
 				return homeDiscoveryResult{}, tools.Validation("home_discover", "Home Assistant unavailable. Do not infer current state.")
 			}
-			q := homeQuery{Category: args.Category, Name: strings.TrimSpace(args.Name), State: "all"}
+			q := homeQuery{Category: args.Category, Name: strings.TrimSpace(args.Name), State: homeAll}
 			selected, count, unresolved := q.selectReadings(entities)
 			out := homeDiscoveryResult{Matches: count, Exact: unresolved == 0, UnresolvedGroups: unresolved, Entities: []homeDiscovered{}}
 			for _, entry := range selected {
@@ -241,7 +241,7 @@ func homeClient(ctx context.Context, args ...string) ([]byte, bool) {
 	if err != nil || !filepath.IsAbs(home) {
 		return nil, false
 	}
-	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
+	env := []string{"HOME=" + home, quickSearchPath, "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
 	return readLocalClient(ctx, filepath.Join(home, "src", "homeass", "ha"), env, args...)
 }
 
@@ -275,8 +275,9 @@ func readHomeHistory(ctx context.Context, entity homeEntity) (homeHistoryResult,
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || len(entity.ID) > 128 {
 		return homeHistoryResult{}, tools.Validation("home_history", "Unsupported entity.")
 	}
+
 	for _, c := range entity.ID {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.') {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '.' {
 			return homeHistoryResult{}, tools.Validation("home_history", "Unsupported entity.")
 		}
 	}
@@ -306,7 +307,7 @@ func readHomeHistory(ctx context.Context, entity homeEntity) (homeHistoryResult,
 			candidate.State = event.State
 			// Discard every history attribute. Only the validated live entity's
 			// unit/class is used to interpret a historical state.
-			if _, valid := (homeQuery{Category: homeCategory(entity), State: "all"}).reading(candidate); !valid {
+			if _, valid := (homeQuery{Category: homeCategory(entity), State: homeAll}).reading(candidate); !valid {
 				continue
 			}
 			if len(out.Events) == 20 {
@@ -350,12 +351,12 @@ func temperature(raw json.RawMessage) *float64 {
 func (q homeQuery) reading(e homeEntity) (homeReading, bool) {
 	domain, label, _ := strings.Cut(e.ID, ".")
 	if domain == "sensor" {
-		if !slices.Contains([]string{"temperature", "humidity", "power", "energy"}, e.Attrs.Class) {
+		if !slices.Contains([]string{"temperature", "humidity", homePower, homeEnergy}, e.Attrs.Class) {
 			return homeReading{}, false
 		}
 		domain = e.Attrs.Class
 	}
-	if domain != q.Category || (q.State != "all" && e.State != q.State) {
+	if domain != q.Category || (q.State != homeAll && e.State != q.State) {
 		return homeReading{}, false
 	}
 	label = strings.ReplaceAll(label, "_", " ")
@@ -367,20 +368,20 @@ func (q homeQuery) reading(e homeEntity) (homeReading, bool) {
 		return homeReading{}, false
 	}
 	r := homeReading{Name: name, Room: e.Room, State: e.State}
-	if e.State == "unknown" || e.State == "unavailable" {
+	if e.State == "unknown" || e.State == homeUnavailable {
 		return r, true
 	}
 	switch domain {
-	case "climate":
-		if !slices.Contains([]string{"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"}, e.State) {
+	case homeClimate:
+		if !slices.Contains([]string{homeOff, "heat", "cool", "heat_cool", "auto", "dry", "fan_only"}, e.State) {
 			return homeReading{}, false
 		}
 		r.Current, r.Target = temperature(e.Attrs.Current), temperature(e.Attrs.Target)
-	case "automation", "light", "switch":
-		if e.State != "on" && e.State != "off" {
+	case homeAutomation, homeLight, homeSwitch:
+		if e.State != "on" && e.State != homeOff {
 			return homeReading{}, false
 		}
-		if domain == "automation" {
+		if domain == homeAutomation {
 			if stamp, err := time.Parse(time.RFC3339, e.Attrs.LastRun); err == nil {
 				r.LastRun = stamp.Format(time.RFC3339)
 			}
@@ -394,7 +395,7 @@ func (q homeQuery) reading(e homeEntity) (homeReading, bool) {
 			return homeReading{}, false
 		}
 		r.Unit = e.Attrs.Unit
-		if domain == "power" {
+		if domain == homePower {
 			r.watts = value
 			if r.Unit == "kW" {
 				r.watts *= 1000
@@ -460,7 +461,7 @@ func (q homeQuery) selectReadings(entities []homeEntity) ([]homeSelected, int, i
 	// aggregate. A room match alone does not relocate members to that room.
 	groupLeaves := make(map[string]bool)
 	resolved := make(map[string]bool)
-	if q.Category == "light" && q.Name != "" {
+	if q.Category == homeLight && q.Name != "" {
 		for _, e := range entities {
 			row, ok := q.reading(e)
 			label := strings.ReplaceAll(strings.TrimPrefix(e.ID, "light."), "_", " ")
@@ -481,7 +482,7 @@ func (q homeQuery) selectReadings(entities []homeEntity) ([]homeSelected, int, i
 			continue
 		}
 		seen[e.ID] = true
-		if q.Category == "light" && e.Attrs.Members != nil {
+		if q.Category == homeLight && e.Attrs.Members != nil {
 			if knownHomeGroup(e.ID, byID, resolved) {
 				continue
 			}

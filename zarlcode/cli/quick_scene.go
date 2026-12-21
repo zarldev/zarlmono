@@ -28,7 +28,7 @@ var sceneID = regexp.MustCompile(`^scene\.[a-z0-9_]+$`)
 var lightID = regexp.MustCompile(`^light\.[a-z0-9_]+$`)
 
 func lightingScene(e homeEntity) bool {
-	if !sceneID.MatchString(e.ID) || e.State == "unavailable" || len(e.Attrs.Members) == 0 {
+	if !sceneID.MatchString(e.ID) || e.State == homeUnavailable || len(e.Attrs.Members) == 0 {
 		return false
 	}
 	for _, member := range e.Attrs.Members {

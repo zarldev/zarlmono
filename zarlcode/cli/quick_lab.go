@@ -123,7 +123,7 @@ func labTools() *tools.Registry {
 				return labResult{}, tools.Validation("lab_service", "Service not found or name ambiguous; use its host/service ID.")
 			}
 			s := matches[0]
-			return labResult{Source: "inventory.json", Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), ObservedOn: labDate(i.Policy.ObservedOn), Name: labToken(s.ID), Host: labToken(s.Host), Project: labToken(s.Project), ComposeService: labToken(s.Compose), Container: labToken(s.Container)}, nil
+			return labResult{Source: quickInventory, Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), ObservedOn: labDate(i.Policy.ObservedOn), Name: labToken(s.ID), Host: labToken(s.Host), Project: labToken(s.Project), ComposeService: labToken(s.Compose), Container: labToken(s.Container)}, nil
 		}),
 		tools.New(tools.ToolSpec{Name: "lab_host", Description: "Look up a documented host by alias and list its service names. Historical wiki only; no addresses, domains or live state.", Parameters: tools.SchemaFor[labName]()}, func(_ context.Context, q labName) (labResult, error) {
 			if !labLookupName(q.Name) {
@@ -137,7 +137,7 @@ func labTools() *tools.Registry {
 				if !strings.EqualFold(q.Name, h.ID) && !strings.EqualFold(q.Name, h.Alias) {
 					continue
 				}
-				r := labResult{Source: "inventory.json", Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), ObservedOn: labDate(h.ServicesOn), Name: labToken(h.ID)}
+				r := labResult{Source: quickInventory, Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), ObservedOn: labDate(h.ServicesOn), Name: labToken(h.ID)}
 				for _, role := range h.Roles {
 					if v := labToken(role); v != "" {
 						r.Roles = append(r.Roles, v)
@@ -171,7 +171,7 @@ func labTools() *tools.Registry {
 			if len(matches) != 1 {
 				return labResult{}, tools.Validation("lab_dependencies", "Service not found or name ambiguous; use its host/service ID.")
 			}
-			r := labResult{Source: "inventory.json", Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), Name: labToken(matches[0].ID), Dependencies: []labDependency{}}
+			r := labResult{Source: quickInventory, Freshness: labCaveat, AssembledOn: labDate(i.AssembledOn), Name: labToken(matches[0].ID), Dependencies: []labDependency{}}
 			for _, d := range i.Dependencies {
 				if d.Service != matches[0].ID {
 					continue
@@ -233,7 +233,7 @@ func readLabWiki(name string, out any) error {
 
 func readLabInventory() (labInventory, error) {
 	var i labInventory
-	if err := readLabWiki("inventory.json", &i); err != nil {
+	if err := readLabWiki(quickInventory, &i); err != nil {
 		return i, err
 	}
 	if len(i.Hosts) > 32 || len(i.Services) > 128 || len(i.Dependencies) > 128 || labDate(i.AssembledOn) == "" || labDate(i.Policy.ObservedOn) == "" {

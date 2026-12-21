@@ -17,7 +17,6 @@ type homeProvider struct {
 	requests  []llm.CompletionRequest
 	childStep int
 	mode      string
-	seen      []string
 }
 
 func (*homeProvider) Name() string { return "fixture" }
@@ -33,8 +32,10 @@ func (p *homeProvider) Complete(_ context.Context, req llm.CompletionRequest) ll
 			specialist = true
 		}
 	}
-	if specialist {
-		if p.childStep == 0 {
+	switch {
+	case specialist:
+		switch {
+		case p.childStep == 0:
 			name, args := "home_status", `{"category":"light","name":"kitchen","state":"on"}`
 			if p.mode == "history" {
 				name, args = "home_discover", `{"category":"light","name":"kitchen"}`
@@ -55,7 +56,7 @@ func (p *homeProvider) Complete(_ context.Context, req llm.CompletionRequest) ll
 				name, args = "home_status", `{"category":"light","name":"All lights","state":"all"}`
 			}
 			chunk.ToolCalls = []llm.ToolCall{{ID: "child-1", Type: "function", Function: llm.ToolCallFunction{Name: name, Arguments: args}}}
-		} else if p.mode == "history" && p.childStep == 1 {
+		case p.mode == "history" && p.childStep == 1:
 			ref := ""
 			for _, msg := range req.Messages {
 				if msg.Role != llm.RoleTool {
@@ -76,11 +77,11 @@ func (p *homeProvider) Complete(_ context.Context, req llm.CompletionRequest) ll
 			} else {
 				chunk.Content = "No reference."
 			}
-		} else {
+		default:
 			chunk.Content = "Only one."
 		}
 		p.childStep++
-	} else if parent {
+	case parent:
 		used := false
 		for _, msg := range req.Messages {
 			if msg.Role == llm.RoleTool {
@@ -92,7 +93,7 @@ func (p *homeProvider) Complete(_ context.Context, req llm.CompletionRequest) ll
 		} else {
 			chunk.ToolCalls = []llm.ToolCall{{ID: "parent-1", Type: "function", Function: llm.ToolCallFunction{Name: "home_assistant", Arguments: `{"task":"What happened with the kitchen lights?"}`}}}
 		}
-	} else {
+	default:
 		chunk.Content = "Only one."
 	}
 	return func(yield func(llm.CompletionChunk, error) bool) { yield(chunk, nil) }

@@ -40,7 +40,7 @@ func TestQuickAskCapabilities(t *testing.T) {
 	var out, diagnostic bytes.Buffer
 	cmd := cli.QuickAskCommand{Build: func(context.Context) (llm.Provider, error) {
 		t.Fatal("capability probe built a provider")
-		return nil, nil
+		return nil, errors.New("unexpected provider build")
 	}}
 	if code := cmd.Execute(t.Context(), []string{"--capabilities"}, strings.NewReader(""), &out, &diagnostic); code != 0 || out.String() != "quick-zarl-v3\n" || diagnostic.Len() != 0 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), diagnostic.String())
@@ -71,7 +71,7 @@ func TestQuickAskConversation(t *testing.T) {
 func TestQuickAskRejectsInvalidInputBeforeProvider(t *testing.T) {
 	cmd := cli.QuickAskCommand{Build: func(context.Context) (llm.Provider, error) {
 		t.Fatal("invalid input built a provider")
-		return nil, nil
+		return nil, errors.New("unexpected provider build")
 	}}
 	for _, input := range []string{"", "null", `{}`, `{"messages":[]}`, `{"messages":[{"role":"system","content":"x"}]}`, `{"messages":[{"role":"user"}]}`, `{"messages":[{"role":"user","content":123}]}`, `{"messages":[{"role":"user","content":"x","tool_calls":[]}]}`, `{"messages":[{"role":"user","content":"x"}]} {}`} {
 		t.Run(input, func(t *testing.T) {

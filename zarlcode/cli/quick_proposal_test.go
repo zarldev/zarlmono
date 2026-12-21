@@ -134,12 +134,13 @@ else:
 	if code := p.command().Execute(t.Context(), nil, input, &out, io.Discard); code != 0 || len(p.requests) != 4 || !strings.Contains(out.String(), `"when":"2035-05-06","titles":true`) {
 		t.Fatalf("exit %d: %q", code, out.String())
 	}
-	var results string
+	var output strings.Builder
 	for _, m := range p.requests[2].Messages {
 		if m.Role == llm.RoleTool {
-			results += m.Content
+			output.WriteString(m.Content)
 		}
 	}
+	results := output.String()
 	if !strings.Contains(results, "Visible") || !strings.Contains(results, "Workshop") || strings.Contains(results, "Hidden") || strings.Contains(results, "Done") || strings.Contains(results, "private-data") {
 		t.Fatalf("incorrect projection %s", results)
 	}

@@ -34,8 +34,8 @@ func pendingTasks(ctx context.Context, args taskDates) (taskAgenda, error) {
 	now := time.Now()
 	start, end := now, now
 	switch args.When {
-	case "today":
-	case "tomorrow":
+	case quickToday:
+	case quickTomorrow:
 		start = now.AddDate(0, 0, 1)
 		end = start
 	case "upcoming":
@@ -53,7 +53,7 @@ func pendingTasks(ctx context.Context, args taskDates) (taskAgenda, error) {
 		return taskAgenda{}, unavailable
 	}
 	binary := filepath.Join(home, ".local/opt/dux-companions-2.1/usr/bin/dcal")
-	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	env := []string{"HOME=" + home, quickSearchPath}
 	if runtime := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtime) {
 		env = append(env, "XDG_RUNTIME_DIR="+runtime)
 	}
