@@ -53,6 +53,30 @@ func TestComposerDeleteForward(t *testing.T) {
 	}
 }
 
+func TestBrowseComposerDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		key  tea.KeyPressMsg
+		want string
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyBackspace}, "aXd"},
+		{tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift}, "aXd"},
+		{tea.KeyPressMsg{Code: tea.KeyDelete}, "a🙂X"},
+		{tea.KeyPressMsg{Code: tea.KeyDelete, Mod: tea.ModShift}, "a🙂X"},
+	} {
+		t.Run(tc.key.String(), func(t *testing.T) {
+			ui := tui.New()
+			ui.Update(tea.PasteMsg{Content: "a🙂d"})
+			ui.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+			ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			ui.Update(tc.key)
+			ui.Update(tea.KeyPressMsg{Code: 'x', Text: "X", Mod: tea.ModShift})
+			if got := ui.ComposerText(); got != tc.want {
+				t.Fatalf("after deletion and insertion = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPromptShiftDeletion(t *testing.T) {
 	for _, editor := range []string{"intro", "composer"} {
 		t.Run(editor, func(t *testing.T) {

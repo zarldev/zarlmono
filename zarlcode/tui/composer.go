@@ -393,7 +393,7 @@ func (m *UI) handleBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.composer.text() != "" {
 		switch msg.String() {
-		case "enter", "backspace", "left", "right":
+		case "enter", "backspace", "shift+backspace", "delete", "shift+delete", "left", "right":
 			return m.handleComposerKey(msg)
 		}
 	}
