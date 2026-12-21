@@ -110,10 +110,7 @@ func TestManualAccountingMigration43(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.Down(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.Down(t.Context()); err != nil {
+	if _, err := provider.DownTo(t.Context(), 42); err != nil {
 		t.Fatal(err)
 	}
 	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != 42 {

@@ -105,7 +105,9 @@ type LiveRunner struct {
 
 	// toolOutputSink persists full, untruncated tool results for the history
 	// viewer. nil disables capture.
-	toolOutputSink *ToolOutputSink
+	toolOutputSink        *ToolOutputSink
+	programForegroundBash bool
+	programResults        *programResults
 
 	// planStore is an engine-side adapter for update_plan: SetPlan pushes a
 	// PlanUpdatedMsg through the sink so the TUI writes the canonical Session.Plan,

@@ -2,33 +2,83 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
+	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
+	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
+// measureSurface runs only on explicit inspection, after late registration.
+// Local read tools can be hidden by program; remote and control definitions
+// come from the final resolved roster, never from a second remote enumeration.
+func (ins *Inspection) measureSurface(ctx context.Context, reg *tools.Registry) {
+	roster, err := json.Marshal(ins.Tools)
+	if err != nil {
+		ins.Errors = append(ins.Errors, "cannot measure tool roster")
+		return
+	}
+	ins.RosterBytes = len(roster)
+	var foreground bool
+	direct := make(map[tools.ToolName]bool, len(ins.Tools))
+	for _, spec := range ins.Tools {
+		direct[spec.Name] = true
+		if spec.Name == program.ToolName {
+			foreground = spec.AffectsWorkspace
+		}
+	}
+	specs := slices.Clone(ins.Tools)
+	if direct[program.ToolName] {
+		for tool := range reg.Tools(ctx) {
+			spec := tool.Definition()
+			if !direct[spec.Name] && coderunner.ProgramExposure(spec).Call {
+				specs = append(specs, spec)
+			}
+		}
+	}
+	mode := "build-v1"
+	if ins.PlanMode {
+		mode = "plan-v1"
+	}
+	ins.Surface, err = tools.DescribeSurface(specs, func(spec tools.ToolSpec) tools.Exposure {
+		if direct[spec.Name] {
+			return tools.Exposure{Direct: true, Call: direct[program.ToolName] && (spec.Name == ToolNameResultGet || (spec.Name == code.ToolNameBash && foreground))}
+		}
+		return coderunner.ProgramExposure(spec)
+	}, mode, ins.Model)
+	if err != nil {
+		ins.Errors = append(ins.Errors, "cannot identify tool surface")
+	}
+}
+
 // Inspection previews turn assembly using the latest published discovery
 // snapshots: the resolved run target, tool roster, rendered system prompt,
 // discovery errors, and loaded skills/agents/hooks. It starts no run and mutates
 // no persistent state. The TUI maps it into its own presentation type.
 type Inspection struct {
-	PlanMode                bool
-	Model                   string
-	WorkspaceRoot           string
-	SpawnDepth              int
-	SpawnMaxIter            int
-	Processes               []code.ProcessInfo
-	Guardrails              guardrails.Deps
-	MCPActive               bool
-	Tools                   []tools.ToolSpec
+	PlanMode      bool
+	Model         string
+	WorkspaceRoot string
+	SpawnDepth    int
+	SpawnMaxIter  int
+	Processes     []code.ProcessInfo
+	Guardrails    guardrails.Deps
+	MCPActive     bool
+	Tools         []tools.ToolSpec
+	// Surface also measures nested definitions omitted from the direct roster.
+	// It describes exposure, not runtime authorization or cache freshness.
+	Surface tools.Surface
+	// RosterBytes is the JSON size of the direct ToolSpec list before provider conversion.
+	RosterBytes             int
 	PromptSystem            string
 	PromptStack             prompts.Stack
 	PromptSource            string
@@ -99,6 +149,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	for t := range visible.Tools(ctx) {
 		ins.Tools = append(ins.Tools, t.Definition())
 	}
+	ins.measureSurface(ctx, reg)
 	selection := selectLivePrompt(ins.PlanMode, profile)
 	ins.PromptSource = selection.BodySource
 	ins.PromptPreferencesSource = selection.PreferencesSource

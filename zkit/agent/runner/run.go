@@ -305,9 +305,10 @@ iterations:
 				r.toolMutates(ctx, tc.Function.Name) {
 				t.st.mutatingCalls++
 			}
+			text, retained := r.inputResultText(d.result, tc.Function.Name)
 			if r.toolOutputSink != nil {
 				success, terminalError, kind := classifyToolOutput(d.result)
-				err := r.toolOutputSink.Record(ctx, ToolOutput{
+				out := ToolOutput{
 					ExecutionID: d.executionID,
 					TaskID:      string(spec.ID), Attempt: t.attempt, Dispatched: new(d.dispatched),
 					Parts:      resultParts(d.rawResult),
@@ -320,12 +321,13 @@ iterations:
 					Error:      terminalError,
 					Kind:       kind,
 					Effects:    resultEffects(d.rawResult),
-				})
+				}
+				var err error
+				text, err = recordModelResult(ctx, r.toolOutputSink, out, text, retained, d.result)
 				if err != nil {
 					captureErr = errors.Join(captureErr, fmt.Errorf("%w: %w", ErrToolHistory, err))
 				}
 			}
-			text, retained := r.inputResultText(d.result, tc.Function.Name)
 			message := llm.Message{
 				Role:       llm.RoleTool,
 				Content:    text,
@@ -521,6 +523,15 @@ func (r *Runner) initialMessages(ctx context.Context, spec TaskSpec) ([]llm.Mess
 		msgs = append(msgs, msg)
 	}
 	return msgs, nil
+}
+
+// Never replace a recovery page with another handle or count a preview as
+// delivery of a completion admission.
+func recordModelResult(ctx context.Context, sink ToolOutputSink, out ToolOutput, text string, retained bool, result *tools.ToolResult) (string, error) {
+	if model, ok := sink.(ModelOutputSink); ok && retained && result != nil && len(result.AdmissionReferences) == 0 && result.Metadata["recovery_read"] != true {
+		return model.RecordModelOutput(ctx, out, text)
+	}
+	return text, sink.Record(ctx, out)
 }
 
 // rawToolResultText preserves complete result data for audit storage, without

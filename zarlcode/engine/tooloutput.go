@@ -67,26 +67,34 @@ func (s *ToolOutputSink) recordForSession(ctx context.Context, sessionID string,
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	record, err := outputHistory(out)
+	if err != nil {
+		return err
+	}
+	return s.Store.CaptureToolOutput(ctx, sessionID, record)
+}
+
+func outputHistory(out runner.ToolOutput) (db.ToolOutputHistory, error) {
 	parts, err := json.Marshal(out.Parts)
 	if err != nil {
-		return fmt.Errorf("encode tool history parts: %w", err)
+		return db.ToolOutputHistory{}, fmt.Errorf("encode tool history parts: %w", err)
 	}
 	parameters, err := json.Marshal(out.Parameters)
 	if err != nil {
-		return fmt.Errorf("encode tool history parameters: %w", err)
+		return db.ToolOutputHistory{}, fmt.Errorf("encode tool history parameters: %w", err)
 	}
 	effects, err := json.Marshal(out.Effects)
 	if err != nil {
-		return fmt.Errorf("encode tool history effects: %w", err)
+		return db.ToolOutputHistory{}, fmt.Errorf("encode tool history effects: %w", err)
 	}
-	return s.Store.CaptureToolOutput(ctx, sessionID, db.ToolOutputHistory{
+	return db.ToolOutputHistory{
 		ToolOutputRecord: db.ToolOutputRecord{ToolCallID: out.ToolCallID, ToolName: out.ToolName, ArgsJSON: out.Args, Output: out.Output},
 		ExecutionID:      out.ExecutionID, ParentToolCallID: out.ParentToolCallID,
 		ParentExecutionID: out.ParentExecutionID, TaskID: out.TaskID,
 		Attempt: out.Attempt, Sequence: out.Sequence, Dispatched: out.Dispatched,
 		ParametersJSON: string(parameters), PartsJSON: string(parts), EffectsJSON: string(effects),
 		Success: out.Success, Error: out.Error, Kind: out.Kind,
-	})
+	}, nil
 }
 
 // RecordProcess adapts a background process's exit output to a ToolOutput

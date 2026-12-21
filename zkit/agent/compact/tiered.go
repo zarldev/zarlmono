@@ -348,7 +348,7 @@ func tieredAssistantSuffixStart(content string) int {
 // preserving their text neither extends their lifetime nor grants reader access.
 func toolRecoveryStart(content string) int {
 	start := -1
-	for _, marker := range []string{"\n\n[truncated by ", "Read with program_output_read(receipt="} {
+	for _, marker := range []string{"\n\n[truncated by ", "Read with program_output_read(receipt=", "Read with result_get(handle="} {
 		candidate := strings.LastIndex(content, marker)
 		if candidate >= 0 && len(content)-candidate <= 2048 && (start < 0 || candidate < start) {
 			start = candidate

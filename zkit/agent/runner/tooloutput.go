@@ -78,3 +78,11 @@ func classifyNestedToolOutput(e tools.NestedToolResult) (bool, string, tools.Kin
 type ToolOutputSink interface {
 	Record(ctx context.Context, out ToolOutput) error
 }
+
+// ModelOutputSink records one direct tool result instead of Record and may
+// replace its already formatted model text with a committed recovery reference.
+// Never promote the raw audit output to model text. Nested calls use Record.
+type ModelOutputSink interface {
+	ToolOutputSink
+	RecordModelOutput(ctx context.Context, out ToolOutput, visible string) (string, error)
+}

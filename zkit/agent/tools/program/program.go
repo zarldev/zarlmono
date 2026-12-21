@@ -18,6 +18,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
+	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
@@ -79,9 +80,16 @@ type Policy func(tools.ToolSpec) bool
 // Source wraps an inner source with the synthetic program tool.
 type Source struct {
 	inner          tools.Source
-	policy         Policy
+	exposure       func(tools.ToolSpec) tools.Exposure
 	limits         Limits
 	outputRetainer OutputRetainer
+	foregroundBash bool
+}
+
+// WithForegroundBash permits a single managed foreground call to the host's
+// guarded bash tool. The host must supply the local tool, not a remote alias.
+func WithForegroundBash() options.Option[Source] {
+	return func(s *Source) { s.foregroundBash = true }
 }
 
 // NewSource returns a source that exposes program alongside inner's tools.
@@ -89,12 +97,9 @@ func NewSource(inner tools.Source, opts ...options.Option[Source]) (*Source, err
 	if inner == nil {
 		return nil, errors.New("program source: inner source is nil")
 	}
-	s := &Source{inner: inner, policy: denyAllPolicy, limits: defaultLimits()}
+	s := &Source{inner: inner, exposure: directOnly, limits: defaultLimits()}
 	for _, opt := range opts {
 		opt(s)
-	}
-	if s.policy == nil {
-		s.policy = denyAllPolicy
 	}
 	limits, err := normalizeLimits(s.limits)
 	if err != nil {
@@ -104,15 +109,30 @@ func NewSource(inner tools.Source, opts ...options.Option[Source]) (*Source, err
 	return s, nil
 }
 
-// WithPolicy sets the nested tool policy. A nil policy restores deny-all.
-func WithPolicy(policy Policy) options.Option[Source] {
-	return func(s *Source) {
-		if policy == nil {
-			s.policy = denyAllPolicy
-			return
-		}
-		s.policy = policy
+func (s *Source) permissions(spec tools.ToolSpec) tools.Exposure {
+	access := s.exposure(spec)
+	if spec.Name == code.ToolNameBash {
+		access.Call = s.foregroundBash && spec.AffectsWorkspace && spec.Access() == tools.WorkspaceAccesses.WRITE
+		access.Batch = false
 	}
+	return access
+}
+
+// WithPolicy preserves the original behavior of hiding admitted tools from the direct roster.
+func WithPolicy(policy Policy) options.Option[Source] {
+	if policy == nil {
+		return WithExposure(directOnly)
+	}
+	return WithExposure(func(spec tools.ToolSpec) tools.Exposure {
+		allowed := policy(spec)
+		return tools.Exposure{Direct: !allowed, Call: allowed, Batch: allowed}
+	})
+}
+
+// WithExposure separates direct advertisement from single and batch admission.
+// It never replaces the inner source's authority check.
+func WithExposure(exposure func(tools.ToolSpec) tools.Exposure) options.Option[Source] {
+	return func(s *Source) { s.exposure = exposure }
 }
 
 // OutputRetainer accepts validated serialized JSON and returns a recovery receipt.
@@ -147,8 +167,11 @@ func (s *Source) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 				hasProgram = true
 				continue
 			}
-			if s.policy(spec) {
+			exposure := s.permissions(spec)
+			if exposure.Call {
 				allowed = append(allowed, spec)
+			}
+			if !exposure.Direct {
 				continue
 			}
 			if !yield(tool) {
@@ -192,10 +215,18 @@ Grep data: Hits=[{file,line,text}], Truncated. Keep both; max_results defaults t
 No imports, I/O, shell, mutation, MCP, spawn or recursion.`
 
 func (t programTool) Definition() tools.ToolSpec {
+	description := nestedToolDescription(t.allowed)
+	if t.source.foregroundBash {
+		description = strings.Replace(description, "shell/mutation stay direct.", "bash(command, timeout_seconds=0) is guarded, single-call and foreground only. No background requests.", 1)
+		description = strings.Replace(description, "I/O, shell, mutation", "independent I/O, mutation", 1)
+	}
 	return tools.ToolSpec{
-		Name:        ToolName,
-		Description: nestedToolDescription(t.allowed),
-		Parameters:  tools.SchemaFor[Args]()}
+		Name:             ToolName,
+		Description:      description,
+		Parameters:       tools.SchemaFor[Args](),
+		AffectsWorkspace: t.source.foregroundBash,
+		DispatchBarrier:  t.source.foregroundBash,
+	}
 }
 
 func nestedToolDescription(specs []tools.ToolSpec) string {
@@ -274,10 +305,15 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 	metadata["tool_calls"] = stats.ToolCalls
 	metadata["parallel_batches"] = stats.ParallelBatches
 	metadata["execution_steps"] = stats.ExecutionSteps
+	if runner.recoveryRead {
+		metadata["recovery_read"] = true
+	}
 	metadata.SetExecutionTime(stats.Duration)
 	if runErr != nil {
 		metadata.SetError(runErr)
-		return failure(call.ID, runErr, metadata), nil
+		result := failure(call.ID, runErr, metadata)
+		result.Effects = runner.orderedEffects()
+		return result, nil
 	}
 	return &tools.ToolResult{
 		ToolCallID:          call.ID,
@@ -285,6 +321,7 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 		Data:                Result{Output: output, Stats: stats},
 		Metadata:            metadata,
 		ExecutedAt:          time.Now(),
+		Effects:             runner.orderedEffects(),
 		AdmissionReferences: append([]tools.AdmissionReference(nil), references...),
 	}, nil
 }
@@ -305,9 +342,10 @@ func failure(id tools.ToolCallID, errObj *tools.Error, metadata tools.ToolMetada
 	return &tools.ToolResult{ToolCallID: id, Success: false, Error: errObj.Error(), Err: errObj, Metadata: metadata, ExecutedAt: time.Now()}
 }
 
-func denyAllPolicy(tools.ToolSpec) bool { return false }
+func directOnly(tools.ToolSpec) tools.Exposure { return tools.Exposure{Direct: true} }
 
-func (s *Source) findAllowed(ctx context.Context, name tools.ToolName) *tools.Error {
+func (s *Source) findAllowed(ctx context.Context, nc nestedCall) *tools.Error {
+	name := nc.Name
 	if name == ToolName {
 		return tools.Permission(op, "program cannot call itself")
 	}
@@ -316,8 +354,18 @@ func (s *Source) findAllowed(ctx context.Context, name tools.ToolName) *tools.Er
 		if spec.Name != name {
 			continue
 		}
-		if !s.policy(spec) {
+		exposure := s.permissions(spec)
+		if !exposure.Call {
 			return tools.Permission(op, fmt.Sprintf("tool %q is not allowed from program", name))
+		}
+		if nc.Batch && (!exposure.Batch || spec.ChangesWorkspace() || spec.Access() == tools.WorkspaceAccesses.WRITE || spec.DispatchBarrier || name == "bash") {
+			return tools.Permission(op, fmt.Sprintf("tool %q is not allowed in call_many", name))
+		}
+		if name == code.ToolNameBash {
+			if taskscope.DepthFrom(ctx) != 0 || taskscope.WorkModeFrom(ctx).IsValid() {
+				return tools.Permission(op, "nested bash is unavailable to delegated tasks")
+			}
+			return code.CheckForegroundBash(nc.Args)
 		}
 		return nil
 	}

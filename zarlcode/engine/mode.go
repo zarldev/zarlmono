@@ -76,7 +76,7 @@ func PlanAllows(name tools.ToolName) bool {
 // even when their optional local implementation is disabled for this turn.
 func semanticHostToolNames() []tools.ToolName {
 	names := append([]tools.ToolName(nil), planAllowedToolNames[:]...)
-	return append(names, computertools.ToolNameComputerAct)
+	return append(names, computertools.ToolNameComputerAct, ToolNameResultGet)
 }
 
 // modeFilteredSource keeps the advertised tool surface stable while enforcing
@@ -130,7 +130,8 @@ func newReservedRemoteSource(inner tools.Source) tools.Source {
 func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	return func(yield func(tools.Tool) bool) {
 		for tool := range s.inner.Tools(ctx) {
-			if PlanAllows(tool.Definition().Name) || tool.Definition().Name == computertools.ToolNameComputerAct {
+			name := tool.Definition().Name
+			if PlanAllows(name) || name == computertools.ToolNameComputerAct || name == ToolNameResultGet {
 				continue
 			}
 			if !yield(tool) {
@@ -141,7 +142,7 @@ func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 }
 
 func (s *reservedRemoteSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	if PlanAllows(call.ToolName) || call.ToolName == computertools.ToolNameComputerAct {
+	if PlanAllows(call.ToolName) || call.ToolName == computertools.ToolNameComputerAct || call.ToolName == ToolNameResultGet {
 		return nil, tools.Permission(call.ToolName.String(), "tool name is reserved by the host")
 	}
 	return s.inner.Execute(ctx, call)

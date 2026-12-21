@@ -41,29 +41,25 @@ import (
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-// ProgrammaticReadPolicy returns the conservative v1 allowlist for nested
-// program tool calls. It intentionally combines exact names with the current
-// spec capability flags so dynamic or reclassified tools fail closed.
+// ProgrammaticReadPolicy is the compatibility predicate for read-only scripts.
 func ProgrammaticReadPolicy() program.Policy {
-	allowed := map[tools.ToolName]struct{}{
-		code.ToolNameRead:         {},
-		code.ToolNameGrep:         {},
-		code.ToolNameGlob:         {},
-		code.ToolNameLs:           {},
-		code.ToolNameFileMap:      {},
-		code.ToolNameRetrieveCode: {},
-		tools.ToolNameWebSearch:   {},
-		tools.ToolNameWebFetch:    {},
-		"list_skills":             {},
-		"list_agents":             {},
-		"list_instructions":       {},
+	return func(spec tools.ToolSpec) bool { return ProgramExposure(spec).Call }
+}
+
+// ProgramExposure classifies the live program surface. Unrecognized or
+// reclassified tools remain direct only, behind their existing dispatch guards.
+func ProgramExposure(spec tools.ToolSpec) tools.Exposure {
+	direct := tools.Exposure{Direct: true}
+	if spec.ChangesWorkspace() || spec.Access() == tools.WorkspaceAccesses.WRITE || spec.DispatchBarrier {
+		return direct
 	}
-	return func(spec tools.ToolSpec) bool {
-		if spec.Name == program.ToolName || spec.ChangesWorkspace() {
-			return false
-		}
-		_, ok := allowed[spec.Name]
-		return ok
+	switch spec.Name {
+	case code.ToolNameRead, code.ToolNameGrep, code.ToolNameGlob, code.ToolNameLs,
+		code.ToolNameFileMap, code.ToolNameRetrieveCode, tools.ToolNameWebSearch, tools.ToolNameWebFetch,
+		"list_skills", "list_agents", "list_instructions":
+		return tools.Exposure{Call: true, Batch: true}
+	default:
+		return direct
 	}
 }
 
@@ -474,8 +470,8 @@ func StandardCompactor(inner compact.Compactor, window, reserve int) *compact.Pr
 // chain enforces — the shared invariant both consumers run with. Returned
 // fresh (the map is mutable) so a caller can tune one entry without mutating
 // the canonical set. Read is intentionally not capped here: it is the
-// primary way an agent gets precise evidence into its own context, and repeated
-// identical reads are already memoized per task.
+// primary way an agent gets precise evidence into its own context. The
+// duplicate-read check below distinguishes unchanged results from fresh data.
 func StandardFanoutLimits() map[tools.ToolName]int {
 	return map[tools.ToolName]int{
 		code.ToolNameLs:          20,
@@ -506,32 +502,14 @@ func StandardGuardrailDeps(root string, testEdit guardrails.Guardrail) guardrail
 	}
 }
 
-// pureReadTools are the side-effect-free tools the MemoSource caches
-
-// pureReadTools are the side-effect-free tools the MemoSource caches
-// per task: identical args → identical answer within one task, so a
-// repeat call skips dispatch. Mirrors the TUI's pure set minus the
-// interactive-only list_skills/list_agents (passed as extraPure by the
-// TUI). The bucket dies with the task ID, so no cross-turn staleness.
-var pureReadTools = []tools.ToolName{
-	code.ToolNameRead, code.ToolNameLs, code.ToolNameGrep, code.ToolNameGlob,
-}
-
-// GuardedSource arms the production guardrail chain over base, exactly
-// as the TUI does: the supplied pipeline wrappers run first (diff
-// recorder → format switch → mode filter → depth filter, each optional),
-// then schema + the post-schema guardrails (shell, skill-hint,
-// decompose, fanout, test-edit, improvement) from deps, then a
-// per-task MemoSource over the pure read tools.
-//
-// extraPure adds consumer-specific pure tools to the memoized set (the
-// TUI passes its list_skills/list_agents). It returns the armed source
-// plus the guardrail names (for observability surfaces like /tools).
+// GuardedSource runs every call through the configured pipeline and guardrails.
+// extraReads extends the set tracked for repeated reads and read-before-write
+// evidence. Neither prior results nor prior permissions are reused.
 func GuardedSource(
 	base tools.Source,
 	deps guardrails.Deps,
 	pipeline sourcechain.Pipeline,
-	extraPure ...tools.ToolName,
+	extraReads ...tools.ToolName,
 ) (tools.Source, []string, error) {
 	var ledger runner.TaskCallLedger
 	if deps.ReadBeforeWriteMode != guardrails.ReadBeforeWriteOff {
@@ -542,11 +520,6 @@ func GuardedSource(
 	if err != nil {
 		return nil, nil, err
 	}
-	pure := append(append([]tools.ToolName{}, pureReadTools...), extraPure...)
-	if ledger != nil {
-		memo := runner.NewMemoSourceWithLedger(chain.Source, runner.PureTools(pure...), ledger)
-		return memo, chain.GuardrailNames, nil
-	}
-	memo := runner.NewMemoSource(chain.Source, runner.PureTools(pure...))
-	return memo, chain.GuardrailNames, nil
+	reads := append([]tools.ToolName{code.ToolNameRead, code.ToolNameLs, code.ToolNameGrep, code.ToolNameGlob}, extraReads...)
+	return newReadTracker(chain.Source, reads, ledger), chain.GuardrailNames, nil
 }

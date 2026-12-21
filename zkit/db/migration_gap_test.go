@@ -37,7 +37,8 @@ func TestMigrationGapFrom22ToLatestAndBack(t *testing.T) {
 	if _, err := provider.Up(ctx); err != nil {
 		t.Fatalf("migrate across gap to latest: %v", err)
 	}
-	assertMigrationVersion(t, provider, 44)
+	assertMigrationVersion(t, provider, 45)
+	assertTableExists(t, d, "tool_result_handles", true)
 	assertTableExists(t, d, "llm_route_cache_policies", true)
 	assertToolHistoryColumns(t, d)
 	assertTableExists(t, d, "tool_output_history", true)
@@ -49,8 +50,8 @@ func TestMigrationGapFrom22ToLatestAndBack(t *testing.T) {
 	assertSessionColumnExists(t, d, "history_json", false)
 	assertSessionColumnExists(t, d, "mcp_activations_json", true)
 
-	// Versions 23 and 24 were never shipped: 44 through 25.
-	for i := range 20 {
+	// Versions 23 and 24 were never shipped: 45 through 25.
+	for i := range 21 {
 		if _, err := provider.Down(ctx); err != nil {
 			t.Fatalf("down migration %d: %v", i+1, err)
 		}

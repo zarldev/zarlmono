@@ -33,6 +33,10 @@ type ToolOutputHistory struct {
 // CaptureToolOutput atomically appends raw history and updates the latest lookup.
 // Reusing a provider call ID never replaces an earlier history entry.
 func (s *Store) CaptureToolOutput(ctx context.Context, sessionID string, r ToolOutputHistory) error {
+	return s.captureToolOutput(ctx, sessionID, r, nil)
+}
+
+func (s *Store) captureToolOutput(ctx context.Context, sessionID string, r ToolOutputHistory, handle *gen.AttachToolResultHandleParams) error {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now()
 	}
@@ -55,6 +59,15 @@ func (s *Store) CaptureToolOutput(ctx context.Context, sessionID string, r ToolO
 		CreatedAt: r.CreatedAt.Unix(),
 	}); err != nil {
 		return fmt.Errorf("append tool history: %w", err)
+	}
+	if handle != nil {
+		count, err := q.AttachToolResultHandle(ctx, *handle)
+		if err != nil {
+			return fmt.Errorf("attach tool result: %w", err)
+		}
+		if count != 1 {
+			return ErrNotFound
+		}
 	}
 	if err := q.InsertToolOutput(ctx, gen.InsertToolOutputParams{
 		SessionID: sessionID, ToolCallID: r.ToolCallID, ToolName: r.ToolName,

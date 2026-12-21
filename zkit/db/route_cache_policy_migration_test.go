@@ -32,7 +32,7 @@ func TestRouteCachePolicyMigration44PreservesOldRows(t *testing.T) {
 		present bool
 	}{{true, 44, true}, {false, 43, false}, {true, 44, true}} {
 		if step.up {
-			_, err = p.Up(t.Context())
+			_, err = p.UpTo(t.Context(), step.version)
 		} else {
 			_, err = p.Down(t.Context())
 		}

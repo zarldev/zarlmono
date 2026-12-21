@@ -196,6 +196,12 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		_ = reg.Register(NewImageGenerationTool(l.ws, generator))
 	}
 
+	durable := enableProgrammatic && l.programResults != nil && l.toolOutputSink != nil && !execution.headless
+	if durable {
+		if err := reg.Register(NewResultGetTool(l.toolOutputSink.Store, l.resultScope)); err != nil {
+			return nil, nil, fmt.Errorf("register result reader: %w", err)
+		}
+	}
 	if enableProgrammatic && enableOutputRecovery {
 		_ = reg.Register(programtools.NewOutputReadTool(programOutputs))
 	}
@@ -325,11 +331,19 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 			}
 		}
 		programSource, err := programtools.NewSource(guarded,
-			programtools.WithPolicy(coderunner.ProgrammaticReadPolicy()),
+			programtools.WithExposure(func(spec tools.ToolSpec) tools.Exposure {
+				if durable && spec.Name == ToolNameResultGet {
+					return tools.Exposure{Direct: true, Call: true}
+				}
+				return coderunner.ProgramExposure(spec)
+			}),
 			programtools.WithLimits(programLimits),
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("program tool source: %w", err)
+		}
+		if l.programForegroundBash && !execution.headless {
+			programtools.WithForegroundBash()(programSource)
 		}
 		if enableOutputRecovery {
 			programtools.WithOutputRetainer(programOutputs)(programSource)
@@ -500,7 +514,11 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		opts = append(opts, runner.WithSink(l.sink))
 	}
 	if l.toolOutputSink != nil {
-		opts = append(opts, runner.WithToolOutputSink(l.toolOutputSink))
+		var sink runner.ToolOutputSink = l.toolOutputSink
+		if l.programResults != nil && !execution.headless && (l.settings == nil || l.settings.ProgrammaticTools(ctx)) {
+			sink = programResultSink{ToolOutputSink: l.toolOutputSink, live: l}
+		}
+		opts = append(opts, runner.WithToolOutputSink(sink))
 	}
 
 	src, reg, err := l.source(ctx, policy.target.WebSearch, execution, l.mcpExposure)

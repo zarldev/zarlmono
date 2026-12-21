@@ -54,13 +54,10 @@ func TestMigrationHeadlessChildAccountingPreservesVersion41(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != 44 {
+	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != 45 {
 		t.Fatalf("version %d: %v", version, err)
 	}
-	if _, err := provider.Down(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.Down(t.Context()); err != nil {
+	if _, err := provider.DownTo(t.Context(), 42); err != nil {
 		t.Fatal(err)
 	}
 	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != 42 {

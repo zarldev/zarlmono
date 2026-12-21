@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
+	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
 const (
@@ -26,6 +27,7 @@ type nestedCall struct {
 	Name     tools.ToolName
 	Args     tools.ToolParameters
 	Sequence int
+	Batch    bool
 }
 
 type nestedResult struct {
@@ -62,6 +64,8 @@ type runner struct {
 	output           any
 	outputReferences []tools.AdmissionReference
 	scriptErr        *tools.Error
+	effects          map[int][]tools.Effect
+	recoveryRead     bool
 }
 
 func newRunner(ctx context.Context, source *Source, callID tools.ToolCallID, started time.Time) *runner {
@@ -100,6 +104,10 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 	}
 	predeclared["true"] = starlark.True
 	predeclared["false"] = starlark.False
+	predeclared["result_get"] = newBuiltin("result_get", r.resultGetBuiltin)
+	if r.source.foregroundBash {
+		predeclared["bash"] = newBuiltin("bash", r.bashBuiltin)
+	}
 	_, err := starlark.ExecFileOptions(&syntax.FileOptions{TopLevelControl: true}, thread, "program.star", script, predeclared)
 	close(done)
 	<-exited
@@ -197,8 +205,25 @@ func (r *runner) callBuiltin(thread *starlark.Thread, args starlark.Tuple, kwarg
 		}
 		params = tools.ToolParameters(m)
 	}
-	nc := nestedCall{Name: tools.ToolName(name), Args: params, Sequence: r.reserveSequence()}
-	if errObj := r.source.findAllowed(r.ctx, nc.Name); errObj != nil {
+	return r.singleCall(tools.ToolName(name), params)
+}
+
+func (r *runner) bashBuiltin(_ *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var command string
+	var timeout int
+	if err := starlark.UnpackArgs("bash", args, kwargs, "command", &command, "timeout_seconds?", &timeout); err != nil {
+		return nil, err
+	}
+	params := tools.ToolParameters{"command": command}
+	if timeout != 0 {
+		params["timeout_seconds"] = timeout
+	}
+	return r.singleCall(code.ToolNameBash, params)
+}
+
+func (r *runner) singleCall(name tools.ToolName, params tools.ToolParameters) (starlark.Value, error) {
+	nc := nestedCall{Name: name, Args: params, Sequence: r.reserveSequence()}
+	if errObj := r.source.findAllowed(r.ctx, nc); errObj != nil {
 		r.executeNested(nc, errObj)
 		return nil, r.setScriptError(errObj)
 	}
@@ -206,8 +231,31 @@ func (r *runner) callBuiltin(thread *starlark.Thread, args starlark.Tuple, kwarg
 		r.executeNested(nc, errObj)
 		return nil, errObj
 	}
+	if name == "result_get" || name == ToolNameOutputRead {
+		r.recoveryRead = true
+	}
 	res := r.executeNested(nc, nil)
 	return r.nestedResultValue(res)
+}
+
+// resultGetBuiltin only translates arguments. The guarded source must expose
+// result_get and the host must explicitly admit it under the nested policy.
+func (r *runner) resultGetBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var handle string
+	var offset, limit int
+	if err := starlark.UnpackArgs("result_get", args, kwargs, "handle", &handle, "offset?", &offset, "limit?", &limit); err != nil {
+		return nil, err
+	}
+	params := starlark.NewDict(3)
+	for _, item := range []struct {
+		key   string
+		value starlark.Value
+	}{{"handle", starlark.String(handle)}, {"offset", starlark.MakeInt(offset)}, {"limit", starlark.MakeInt(limit)}} {
+		if err := params.SetKey(starlark.String(item.key), item.value); err != nil {
+			return nil, err
+		}
+	}
+	return r.callBuiltin(thread, starlark.Tuple{starlark.String("result_get"), params}, nil)
 }
 
 func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -240,14 +288,14 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 			}
 			params = tools.ToolParameters(am)
 		}
-		calls = append(calls, nestedCall{Name: tools.ToolName(name), Args: params})
+		calls = append(calls, nestedCall{Name: tools.ToolName(name), Args: params, Batch: true})
 	}
 	seqs := r.reserveSequences(len(calls))
 	for i := range calls {
 		calls[i].Sequence = seqs[i]
 	}
 	for _, call := range calls {
-		if errObj := r.source.findAllowed(r.ctx, call.Name); errObj != nil {
+		if errObj := r.source.findAllowed(r.ctx, call); errObj != nil {
 			for _, rejected := range calls {
 				r.executeNested(rejected, errObj)
 			}
@@ -354,7 +402,7 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 		out = nestedFailure(nc, errObj.Error())
 		return out
 	}
-	if errObj := r.source.findAllowed(r.ctx, nc.Name); errObj != nil {
+	if errObj := r.source.findAllowed(r.ctx, nc); errObj != nil {
 		execErr = errObj
 		kind = errObj.Kind
 		out = nestedFailure(nc, errObj.Error())
@@ -362,8 +410,21 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	}
 	callCtx := tools.ContextWithWorkspaceWaitCall(r.ctx, tools.WorkspaceWaitCall{ToolID: call.ID, ToolName: call.ToolName, ParentToolID: r.callID, Sequence: nc.Sequence})
 	dispatched = true
+	if nc.Name == code.ToolNameBash {
+		callCtx = code.ForegroundBashContext(callCtx)
+	}
 	res, err := r.source.inner.Execute(callCtx, call)
 	result, execErr = res, err
+	// Capture settled effects before checking cancellation or normalization.
+	// The outer observer must not depend on which batch worker returned first.
+	if res != nil && len(res.Effects) != 0 {
+		r.mu.Lock()
+		if r.effects == nil {
+			r.effects = make(map[int][]tools.Effect)
+		}
+		r.effects[nc.Sequence] = res.Effects
+		r.mu.Unlock()
+	}
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		errObj := contextError(ctxErr)
 		r.thread.Cancel(ctxErr.Error())
@@ -383,7 +444,7 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	if res.Err != nil {
 		kind = res.Err.Kind
 	}
-	if len(res.Effects) > 0 {
+	if len(res.Effects) > 0 && nc.Name != code.ToolNameBash {
 		out = nestedFailure(nc, "nested tool produced effects")
 		return out
 	}
@@ -407,6 +468,24 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	}
 	out.AdmissionReferences = append([]tools.AdmissionReference(nil), res.AdmissionReferences...)
 	return out
+}
+
+// orderedEffects runs after the interpreter and all batch workers have joined.
+// Detach the outer record from effects owned by nested observers.
+func (r *runner) orderedEffects() []tools.Effect {
+	var effects []tools.Effect
+	for sequence := range r.nextSeq {
+		for _, effect := range r.effects[sequence] {
+			if effect.File != nil {
+				effect.File = new(*effect.File)
+			}
+			if effect.Process != nil {
+				effect.Process = new(*effect.Process)
+			}
+			effects = append(effects, effect)
+		}
+	}
+	return effects
 }
 
 func nestedSuccess(call nestedCall, data any) nestedResult {
