@@ -118,6 +118,8 @@ type taskRun struct {
 	providerObservations []ProviderAttemptObservation
 	// compactionObservations owns auxiliary evidence in this Run's settlement order.
 	compactionObservations []compact.Inference
+	// preparedTools is scoped to one iteration, not shared across concurrent Runs.
+	preparedTools requestTools
 	// toolSurface is the accounting for the most recent provider request.
 	toolSurface ToolSurface
 	timing      TaskTiming

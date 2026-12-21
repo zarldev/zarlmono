@@ -40,7 +40,9 @@ type ToolStarted struct {
 	ExecutionID string
 	ToolID      string
 	ToolName    string
-	Parameters  map[string]any
+	// ReadSignature is the canonical name/argument digest for a catalogue-tracked read, not a result digest.
+	ReadSignature string
+	Parameters    map[string]any
 	// RawArguments is the original, unredacted argument JSON before repair.
 	RawArguments      string
 	ParentToolID      string

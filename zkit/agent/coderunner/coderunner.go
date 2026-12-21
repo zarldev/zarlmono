@@ -30,6 +30,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
+	"github.com/zarldev/zarlmono/zkit/agent/sandbox"
 	"github.com/zarldev/zarlmono/zkit/agent/sourcechain"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
@@ -37,7 +38,6 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm/templates"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
-	"github.com/zarldev/zarlmono/zkit/ai/tools/dynamic"
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
@@ -155,56 +155,39 @@ func RegisterSpawnTools(reg *tools.Registry, parent *runner.Runner, group *spawn
 	launch.Register(reg)
 }
 
-// SpawnModePolicy is the work-mode tool policy enforced by the spawn tool
-// on a sub-agent's Run. Exported so a consumer that builds its spawn tool
-// by hand — the TUI wires named-agent resolution and a grammar planner that
-// the minimal RegisterSpawnTool doesn't — arms the SAME enforcement via
-// spawn.WithModeToolPolicy. Without it explore/verify modes degrade to
-// advisory prompt text with no real tool gating. The policy:
-//   - explore: read-only — no file mutation and no shell (bash can mutate).
-//   - verify:  may run tests/builds via bash, but not edit files.
-//   - implement (and any unset/unknown mode): the full tool surface.
-//
-// Mutation is read from each tool's self-declared capability flags, so the
-// classification lives with the tool (no hardcoded name list to drift) and
-// a runtime-registered mutating tool that declares the flag is gated too.
-// explore blocks anything that can touch the workspace (ChangesWorkspace —
-// file edits AND bash); verify gates only on Mutates (a file edit), so bash
-// stays callable there to run the tests without any name special-case.
-//
-// External tools are conservative by default: MCP-discovered tools are
-// wrapped by tools.NewRemoteTool, which hardcodes Mutates:true (MCP's
-// ToolDef carries no read-only annotation we can trust), and the dynamic
-// new/build/unregister meta-tools declare Mutates:true because they
-// mutate the registry — so both are gated out of explore/verify rather
-// than slipping through on a zero-value spec. The one self-attested
-// surface is dynamic *binary* tools: a binary that mutates must set the
-// flag in its --describe spec to be honoured.
-//
-// Verify-mode bash is additionally policed by the shell guardrail's
-// verify profile (shellpolicy.DecideVerify): write-target detection plus
-// a mutating-command deny-list block sed -i / rm / git checkout / go mod
-// and friends, so verify means "run tests and report", not just "no
-// tool-mediated mutation". Static analysis can't see through eval or
-// interpreter one-liners, so the profile hardens the boundary rather
-// than sandboxing it.
+// SpawnModePolicy restricts Explore and Verify to non-mutating tools without
+// process execution authority. Verify shell execution requires an installed mode sandbox;
+// callers that provide one use SpawnModePolicyWithSandbox instead.
 func SpawnModePolicy() func(spawn.SpawnMode, tools.ToolSpec) bool {
+	return SpawnModePolicyWithSandbox(nil)
+}
+
+// SpawnModePolicyWithSandbox permits the local shell in Verify only when the
+// host installed a WorkModeSandbox on its shell tools. A normal workspace-write
+// sandbox or a preference requesting confinement does not grant this authority.
+// Dynamic process tools never inherit shell confinement or trust from Mutates.
+func SpawnModePolicyWithSandbox(sb code.Sandboxer) func(spawn.SpawnMode, tools.ToolSpec) bool {
+	_, verifyConfined := sb.(*sandbox.WorkModeSandbox)
 	return func(mode spawn.SpawnMode, spec tools.ToolSpec) bool {
-		// Connection management acquires or revokes external execution authority,
-		// even when it does not directly edit workspace files.
-		if mode == spawn.SpawnModeExplore || mode == spawn.SpawnModeVerify {
-			if spec.Name == dynamic.ToolNameMCPConnect || spec.Name == dynamic.ToolNameMCPDisconnect {
-				return false
-			}
-		}
-		switch mode {
-		case spawn.SpawnModeExplore:
-			return !spec.ChangesWorkspace()
-		case spawn.SpawnModeVerify:
-			return !spec.Mutates
-		default: // implement, "", or anything unexpected → no restriction
+		if mode != spawn.SpawnModeExplore && mode != spawn.SpawnModeVerify {
 			return true
 		}
+		manifest := spec.Manifest
+		if manifest.Has(tools.ToolKinds.DYNAMIC) &&
+			(manifest.Has(tools.ToolKinds.PROCESS) || manifest.Has(tools.ToolKinds.ORCHESTRATION)) {
+			return false
+		}
+		if spec.Mutates {
+			return false
+		}
+		if manifest.Has(tools.ToolKinds.SHELL) ||
+			(manifest.Has(tools.ToolKinds.PROCESS) && !manifest.Has(tools.ToolKinds.INSPECTION)) {
+			return mode == spawn.SpawnModeVerify && verifyConfined &&
+				spec.Name == code.ToolNameBash && manifest.Has(tools.ToolKinds.SHELL) &&
+				manifest.Has(tools.ToolKinds.PROCESS) && !manifest.Has(tools.ToolKinds.DYNAMIC) &&
+				!manifest.Has(tools.ToolKinds.REMOTE)
+		}
+		return !spec.ChangesWorkspace() && !manifest.Has(tools.ToolKinds.MUTATION)
 	}
 }
 
@@ -509,6 +492,5 @@ func GuardedSource(
 	if err != nil {
 		return nil, nil, err
 	}
-	reads := append([]tools.ToolName{code.ToolNameRead, code.ToolNameLs, code.ToolNameGrep, code.ToolNameGlob}, extraReads...)
-	return newReadTracker(chain.Source, reads, ledger), chain.GuardrailNames, nil
+	return newReadTracker(chain.Source, extraReads, ledger), chain.GuardrailNames, nil
 }

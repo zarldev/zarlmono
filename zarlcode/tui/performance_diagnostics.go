@@ -15,6 +15,8 @@ import (
 // Client-observed durations are not server decode speed; completed iteration phases
 // omit failed preparation, backoff and other unobserved work.
 type PerformanceDiagnostics struct {
+	// ToolEfficiency counts correlated root-turn events, excluding descendants.
+	ToolEfficiency                                   ToolEfficiencyDiagnostics
 	TaskID, Provider, Model, CurrentMode             string
 	Attempts, AttemptsWithUsage                      int
 	ProviderDuration, CallbackDuration               time.Duration
@@ -127,6 +129,7 @@ func (m *UI) performanceLines(width int) []string {
 		fmt.Sprintf("completed iterations %d (partial phases)", p.CompletedIterations),
 		fmt.Sprintf("prep %s · tools %s", p.RequestPreparationDuration.Round(time.Millisecond), p.ToolDispatchDuration.Round(time.Millisecond)),
 	}
+	lines = append(lines, toolEfficiencyLines(p.ToolEfficiency)...)
 	if p.BeforeSaveDuration > 0 {
 		lines = append(lines, fmt.Sprintf("capture %s · queue %s", p.BeforeCaptureDuration.Round(time.Microsecond), p.BeforeQueueDuration.Round(time.Microsecond)))
 		lines = append(lines, "before-turn save "+p.BeforeSaveDuration.Round(time.Microsecond).String())

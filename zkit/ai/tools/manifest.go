@@ -66,6 +66,16 @@ func (m ToolManifest) Has(kind ToolKind) bool {
 	return kind.IsValid() && slices.Contains(m.Kinds, kind)
 }
 
+// TracksRead selects local observations for duplicate detection after fresh
+// execution. It is neither permission to read nor permission to reuse a result.
+func (m ToolManifest) TracksRead() bool {
+	return m.Effect == "" && m.Matches(KindFilter{
+		All:     []ToolKind{ToolKinds.INSPECTION},
+		Any:     []ToolKind{ToolKinds.FILESYSTEM, ToolKinds.CATALOGUE},
+		Exclude: []ToolKind{ToolKinds.MUTATION, ToolKinds.NETWORK, ToolKinds.REMOTE, ToolKinds.DYNAMIC, ToolKinds.RECOVERY, ToolKinds.HISTORICAL},
+	})
+}
+
 // Matches applies every nonempty criterion to the same tool.
 func (m ToolManifest) Matches(f KindFilter) bool {
 	for _, use := range f.Uses {
@@ -121,7 +131,8 @@ func ExclusiveManifest(effect EffectKind, kinds ...ToolKind) ToolManifest {
 // ReceiptManifest declares a historical reader. Reading never reruns a tool.
 func ReceiptManifest(nested bool) ToolManifest {
 	m := DirectManifest(ToolKinds.RECOVERY, ToolKinds.HISTORICAL, ToolKinds.INSPECTION)
-	m.RootOnly = true
+	// Direct output receipts are conversation-scoped; durable reads are root-only.
+	m.RootOnly = nested
 	m.Cache.HistoricalOnly = true
 	m.Nested = nested
 	m.Call = nested

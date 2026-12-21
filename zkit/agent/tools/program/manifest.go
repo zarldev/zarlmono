@@ -80,12 +80,7 @@ func (m Manifest) Resolve(spec tools.ToolSpec) Capability {
 }
 
 func direct(spec tools.ToolSpec) Capability {
-	m := spec.Manifest
-	m.Kinds = slices.Clone(m.Kinds)
-	m.Exposure = tools.Exposure{Direct: true}
-	m.Nested = false
-	m.Serial = m.Serial || spec.DispatchBarrier || spec.Access() == tools.WorkspaceAccesses.WRITE
-	return Capability{m}
+	return Capability{spec.DirectOnly()}
 }
 
 func (c Capability) restrict(spec tools.ToolSpec) Capability {
@@ -149,11 +144,16 @@ func (m Manifest) acceptsEffects(name tools.ToolName, effects []tools.Effect) bo
 // WithManifest applies the host's registered tool policy to descriptions and dispatch.
 func WithManifest(m Manifest) options.Option[Source] { return func(s *Source) { s.manifest = m } }
 
-// ToolManifest reads the actual policy used by the synthetic program tool.
+// ToolManifest reads the effective policy captured when the synthetic program
+// tool was enumerated, including current visibility and task-scope restrictions.
 // Other tools have no authority to publish nested capabilities.
 func ToolManifest(tool tools.Tool) Manifest {
 	if t, ok := tool.(programTool); ok {
-		return t.source.manifest
+		m := Manifest{local: make(map[tools.ToolName]Capability, len(t.allowed))}
+		for _, spec := range t.allowed {
+			m.local[spec.Name] = Capability{spec.Manifest}
+		}
+		return m
 	}
 	return Manifest{}
 }

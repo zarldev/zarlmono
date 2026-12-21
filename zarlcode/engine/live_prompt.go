@@ -81,8 +81,8 @@ func selectLivePrompt(plan bool, profile PromptProfile) livePromptSelection {
 // promptFunc renders the build/plan-mode system prompt for a top-level turn.
 // Build mode may use an explicit full override; plan mode always uses the
 // embedded plan prompt. Literal preferences are reloaded each turn.
-func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source, automatic bool) runner.PromptFunc {
-	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
+func (l *LiveRunner) promptFunc(view discoveryView, automatic bool) runner.CataloguePrompt {
+	return func(ctx context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		l.mu.Lock()
 		plan := l.target.Plan || l.readOnly
 		profile := l.promptProfile
@@ -94,7 +94,7 @@ func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source, aut
 
 		selection := selectLivePrompt(plan, profile)
 		l.publishPromptDiagnostics(selection.Diagnostics)
-		roster := ToolInfoFromSource(ctx, src())
+		roster := promptTools(catalogue)
 		text, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, selection.Preferences)
 		if err == nil && taskscope.DepthFrom(ctx) == 0 {
 			l.mu.Lock()
@@ -105,10 +105,10 @@ func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source, aut
 	}
 }
 
-func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, src func() tools.Source, automatic bool) runner.PromptFunc {
-	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
+func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, automatic bool) runner.CataloguePrompt {
+	return func(_ context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		resolved := home.ResolveBuildPrompt(prompts.System)
-		roster := ToolInfoFromSource(ctx, src())
+		roster := promptTools(catalogue)
 		text, err := RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, resolved.Preferences)
 		return withDeliveryNotice(text, roster, automatic), err
 	}
@@ -233,11 +233,31 @@ func ToolInfoFromSource(ctx context.Context, src tools.Source) []promptTool {
 	if src == nil {
 		return nil
 	}
-	out := []promptTool{}
-	for t := range src.Tools(ctx) {
-		def := t.Definition()
-		manifest := program.ToolManifest(t)
-		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description, ForegroundBash: manifest.Enabled("bash"), AnchorEdit: manifest.Enabled("edit")})
+	catalogue, err := tools.ResolveCatalogue(ctx, src)
+	if err != nil {
+		return nil
+	}
+	return promptTools(catalogue)
+}
+
+func promptTools(catalogue tools.Catalogue) []promptTool {
+	out := make([]promptTool, 0, len(catalogue.Direct))
+	for _, spec := range catalogue.Direct {
+		info := promptTool{Name: spec.Name.String(), Description: spec.Description}
+		if spec.Name == program.ToolName {
+			for _, nested := range catalogue.Nested {
+				if !nested.Manifest.Allows(tools.ToolUsages.SINGLE) {
+					continue
+				}
+				switch nested.Manifest.Effect {
+				case tools.EffectProcess:
+					info.ForegroundBash = nested.Manifest.Has(tools.ToolKinds.SHELL)
+				case tools.EffectFile:
+					info.AnchorEdit = nested.Manifest.Has(tools.ToolKinds.ANCHORED)
+				}
+			}
+		}
+		out = append(out, info)
 	}
 	return out
 }

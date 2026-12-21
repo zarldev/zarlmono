@@ -22,7 +22,7 @@ import (
 )
 
 var mcpAliasNames = []tools.ToolName{
-	"web_fetch", "computer_observe", "bash_output",
+	"web_fetch", "computer_observe", "bash_output", "new_tool", "register_tool",
 	boardtools.PostName, boardtools.ListName, boardtools.ReadName,
 }
 

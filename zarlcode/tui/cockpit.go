@@ -48,15 +48,17 @@ type toolStat struct {
 // from a teasink message, never derived at the call site.
 type RunState struct {
 	// --- live run (reset each top-level turn) ---
-	Running        bool
-	activeTopLevel string
-	tasks          map[string]taskAccounting
-	performance    PerformanceDiagnostics
-	activity       runActivity
-	iterations     int
-	tools          int // completed tool calls this turn
-	toolsRunning   int
-	maxDepth       int // deepest active sub-agent this turn
+	Running         bool
+	activeTopLevel  string
+	tasks           map[string]taskAccounting
+	performance     PerformanceDiagnostics
+	efficiencyCalls map[string]efficiencyCall
+	readSignatures  map[string]struct{}
+	activity        runActivity
+	iterations      int
+	tools           int // completed tool calls this turn
+	toolsRunning    int
+	maxDepth        int // deepest active sub-agent this turn
 
 	providerObservations      []ProviderAttemptDiagnostic
 	providerObservationRootID string
@@ -304,6 +306,8 @@ func (s *RunState) reset() {
 	s.turnStartedAt = time.Now()
 	s.iterationStartedAt = s.turnStartedAt
 	s.performance = PerformanceDiagnostics{}
+	s.efficiencyCalls = nil
+	s.readSignatures = nil
 	s.resetProviderObservations()
 	s.auxiliaryObservations = engine.AuxiliarySnapshot{}
 	s.turnOutBytes = 0

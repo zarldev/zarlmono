@@ -17,6 +17,14 @@ reads := inspection.Surface.Filter(tools.KindFilter{
 
 In the interactive inspector (**Ctrl+O → tools**), press **m** for the manifest and **f** to cycle filters. Each entry shows kinds, usage, workspace access, schema and description byte counts. Plan-blocked entries remain visible because mode is enforced during dispatch. Run `go test -C zarlcode ./engine -run '^TestManifestInventory$' -count=1 -v` to reproduce the fixture report for the four opt-in combinations. Optional providers, background processes and MCP connections change actual rosters.
 
+## Resolving a request
+
+After workflow transitions settle, `tools.ResolveCatalogue` takes a task-scoped snapshot. The runner uses the direct definitions in provider order for both the request and its prompt, and the effective nested definitions for interpreter guidance. Inspection takes its own preview through the same resolver. The preview is not the previous request: deferred MCP activation, delegation gates, or updated settings can change it. Dispatch rechecks the current gate and workflow before inner hooks. A matching name, prompt or old snapshot is never authorization.
+
+Explore retains the read-only interpreter when borrowing a parent runner; it does not inherit root-only nested edits or shell. Verify gets direct Bash only with an installed mode-aware sandbox. A sandbox preference alone, or a static shell policy alone, is not sufficient. Dynamic binaries are excluded from both restricted modes. Plan separately limits execution even when the tool schema stays visible.
+
+The performance view counts outer calls, nested calls, typed program batches and singletons, explicit truncations and successful recovery reads. Repeated read requests compare the tool name and arguments within one root turn, **not** result contents. They are not cache hits or proof of wasted work. Program stats coverage excludes failures without typed stats. Local filesystem and catalogue reads participate in fresh-result loop detection; network, dynamic and historical tools do not opt in just by being called reads.
+
 ## Current roster
 
 `engine/live_tools.go` registers standard tools, optional clusters, catalogue and instructions, then combines local and remote sources. `source_composite.go` keeps primary order and first-name precedence. Mode filtering checks execution, not enumeration. The guarded source under `program` owns nested execution. The synthetic program boundary has its own guard. Spawn registration happens late, so inventory the final resolved snapshot, not only the initial registry.

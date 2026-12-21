@@ -44,6 +44,7 @@
 package runner
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -82,6 +83,8 @@ type Runner struct {
 	convLock        *ConversationLock
 	prompt          PromptSource
 	iterationPrompt bool
+	cataloguePrompt CataloguePrompt
+	beforeCatalogue func(context.Context) error
 	steerer         Steerer
 	inputs          InputSource
 	truncator       Truncator

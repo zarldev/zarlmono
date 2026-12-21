@@ -97,6 +97,7 @@ func (s *Session) applyThinking(e teasink.ThinkingMsg) {
 }
 
 func (s *Session) applyToolStarted(e teasink.ToolStartedMsg) {
+	s.Run.observeEfficiencyStart(e)
 	s.Run.startActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID), toolEventKey(e.ParentExecutionID, e.ParentToolID), e.ToolName)
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.startNestedTool(toolEventKey(e.ExecutionID, e.ToolID))
@@ -133,6 +134,7 @@ func (s *Session) applyWorkspaceWaitEnded(e teasink.WorkspaceWaitEndedMsg) {
 }
 
 func (s *Session) applyToolCompleted(e teasink.ToolCompletedMsg) toolCompletedEffect {
+	s.Run.observeEfficiencyFinish(e.TaskID, e.Depth, e.ExecutionID, e.ToolID, e.ToolName, e.Result, false)
 	s.Run.finishActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID))
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.finishNestedTool(toolEventKey(e.ExecutionID, e.ToolID), e.ToolName, e.Duration, false)
@@ -155,6 +157,7 @@ func (s *Session) applyToolCompleted(e teasink.ToolCompletedMsg) toolCompletedEf
 }
 
 func (s *Session) applyToolFailed(e teasink.ToolFailedMsg) {
+	s.Run.observeEfficiencyFinish(e.TaskID, e.Depth, e.ExecutionID, e.ToolID, e.ToolName, nil, true)
 	s.Run.finishActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID))
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.finishNestedTool(toolEventKey(e.ExecutionID, e.ToolID), e.ToolName, e.Duration, true)

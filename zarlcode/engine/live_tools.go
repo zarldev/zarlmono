@@ -309,10 +309,6 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		base = ComposeSources(base, newReservedRemoteSource(l.mcpHost))
 	}
 	base = newGuidanceSource(base, execution.view.nestedSnapshot())
-	// Enforce the live workflow and immutable authority ceiling on nested
-	// dispatch too, before program constructs its read-only inner surface.
-	base = NewModeFilteredSource(base, l.isPlan)
-
 	// User-defined command hooks ride the same chain as the production
 	// guardrails, appended last so they only see calls the production set
 	// already admitted. Compiled fresh per turn from the catalog snapshot, so
@@ -323,10 +319,13 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		deps.Extra = append(deps.Extra, hg)
 	}
 
-	guarded, _, err := coderunner.GuardedSource(base, deps, pipeline, ToolNameListSkills, ToolNameListAgents, ToolNameListInstructions, ToolNameLoadInstruction)
+	guarded, _, err := coderunner.GuardedSource(base, deps, pipeline)
 	if err != nil {
 		return nil, nil, fmt.Errorf("guarded tool source: %w", err)
 	}
+	// Check workflow admission before any inner pre/post hooks, just as for
+	// direct calls. The outer guard cannot authorize an inner operation.
+	guarded = NewModeFilteredSource(guarded, l.isPlan)
 	if enableProgrammatic {
 		programLimits := programtools.Limits{}
 		if programParallel > 0 {
@@ -504,7 +503,6 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		ContextWindow: policy.target.Window,
 		StreamIdle:    policy.streamIdle,
 	})
-	var visible tools.Source
 	automaticCompletion := receivesAutomaticCompletion(policy.target.Provider)
 	opts = append(opts,
 		runner.WithInferenceScope(scope),
@@ -560,9 +558,9 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	}
 	src = coderunner.CoordinateWorkspace(src, coordinator)
 	transition := &modeTransition{live: l, group: group}
-	visible = newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
-	iterationPrompt := transition.prompt(l.promptFunc(view, func() tools.Source { return visible }, automaticCompletion))
-	opts = append(opts, runner.WithIterationPrompt(iterationPrompt))
+	visible := newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
+	opts = append(opts, runner.WithBeforeCatalogue(transition.beforeCatalogue),
+		runner.WithCataloguePrompt(l.promptFunc(view, automaticCompletion)))
 	opts = append(opts, extraOpts...)
 	opts = append(opts, execution.bound.root...)
 	quality := newPlanAwareTurnQuality(l.planStore, l.isPlan, evidence)

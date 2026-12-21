@@ -1,6 +1,14 @@
 package runner
 
-import "context"
+import (
+	"context"
+
+	"github.com/zarldev/zarlmono/zkit/ai/tools"
+)
+
+// CataloguePrompt borrows the same read-only definitions used for the wire
+// request. It must not mutate or retain them.
+type CataloguePrompt func(context.Context, PromptVars, tools.Catalogue) (string, error)
 
 // PromptVars are template variables the runner threads through to a
 // PromptSource on each Run. Aliased so call sites read as data-for-

@@ -76,8 +76,16 @@ func PlanAllows(name tools.ToolName) bool {
 // even when their optional local implementation is disabled for this turn.
 func semanticHostToolNames() []tools.ToolName {
 	names := append([]tools.ToolName(nil), planAllowedToolNames[:]...)
-	return append(names, computertools.ToolNameComputerAct, ToolNameResultGet)
+	return append(names, computertools.ToolNameComputerAct, ToolNameResultGet, dynamic.ToolNameNewTool, "register_tool")
 }
+
+var reservedHostNames = func() map[tools.ToolName]struct{} {
+	names := make(map[tools.ToolName]struct{})
+	for _, name := range semanticHostToolNames() {
+		names[name] = struct{}{}
+	}
+	return names
+}()
 
 // modeFilteredSource keeps the advertised tool surface stable while enforcing
 // workflow authority at dispatch. The live closure applies mode changes to the
@@ -131,7 +139,7 @@ func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	return func(yield func(tools.Tool) bool) {
 		for tool := range s.inner.Tools(ctx) {
 			name := tool.Definition().Name
-			if PlanAllows(name) || name == computertools.ToolNameComputerAct || name == ToolNameResultGet {
+			if _, reserved := reservedHostNames[name]; reserved {
 				continue
 			}
 			if !yield(tool) {
@@ -142,7 +150,7 @@ func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 }
 
 func (s *reservedRemoteSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	if PlanAllows(call.ToolName) || call.ToolName == computertools.ToolNameComputerAct || call.ToolName == ToolNameResultGet {
+	if _, reserved := reservedHostNames[call.ToolName]; reserved {
 		return nil, tools.Permission(call.ToolName.String(), "tool name is reserved by the host")
 	}
 	return s.inner.Execute(ctx, call)

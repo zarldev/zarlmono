@@ -29,7 +29,7 @@ type readObservation struct {
 }
 
 func newReadTracker(source tools.Source, reads []tools.ToolName, ledger runner.TaskCallLedger) *readTracker {
-	return &readTracker{Source: source, reads: reads, ledger: ledger, seen: make(map[taskscope.ID]map[string]readObservation)}
+	return &readTracker{Source: source, reads: slices.Clone(reads), ledger: ledger, seen: make(map[taskscope.ID]map[string]readObservation)}
 }
 
 func (s *readTracker) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
@@ -45,7 +45,7 @@ func (s *readTracker) Execute(ctx context.Context, call tools.ToolCall) (*tools.
 		switch {
 		case spec.ChangesWorkspace():
 			s.clear(taskscope.IDFrom(ctx))
-		case slices.Contains(s.reads, spec.Name):
+		case spec.Manifest.TracksRead() || slices.Contains(s.reads, spec.Name):
 			if s.duplicate(ctx, call, result) {
 				return tools.Failure(call.ID, tools.Validation("read", fmt.Sprintf("duplicate call: %q returned the same result repeatedly; use the prior observation or narrow the request", call.ToolName))), nil
 			}

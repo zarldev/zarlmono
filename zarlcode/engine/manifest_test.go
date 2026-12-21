@@ -8,9 +8,49 @@ import (
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
+	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
+
+func TestCatalogueGateControlsInspectionAndLiveRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := runner.WithToolGate(t.Context(), func(spec tools.ToolSpec) bool {
+		return spec.Name != "agent_spawn" && spec.Name != "grep" && spec.Name != "bash"
+	})
+	settings := newMCPSettings(t)
+	setMCPSetting(t, settings, prefs.KeyProgramForegroundBash, "on")
+	var preview string
+	calls := 0
+	provider := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+		calls++
+		if requestHasTool(req, "agent_spawn") || requestHasTool(req, "bash") || !requestHasTool(req, "program") {
+			t.Error("wire tools did not respect gate")
+		}
+		if len(req.Messages) == 0 || req.Messages[0].Content != preview {
+			t.Error("system prompt differs from preview")
+		}
+		return modeCalls()
+	})
+	live := modeLive(t, t.TempDir(), provider, engine.WithSettings(settings))
+	live.SetLimits(0, 0, 0, 1)
+	live.SetPlanMode(false)
+	ins := live.Inspect(ctx)
+	assertNoInspectionErrors(t, ins)
+	preview = ins.PromptSystem
+	if strings.Contains(preview, "agent_spawn") || strings.Contains(preview, "bash(command)") {
+		t.Fatal("preview advertised denied capabilities")
+	}
+	for _, entry := range ins.Surface.Entries {
+		switch entry.Name {
+		case "bash", "agent_spawn", "grep":
+			t.Errorf("denied tool in surface: %s", entry.Name)
+		}
+	}
+	if err := live.RunTurn(ctx, "List capabilities."); err != nil || calls != 1 {
+		t.Fatalf("run: %v calls=%d", err, calls)
+	}
+}
 
 func TestManifestInventory(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

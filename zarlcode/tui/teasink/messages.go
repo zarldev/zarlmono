@@ -41,12 +41,13 @@ type ThinkingMsg struct {
 
 // ToolStartedMsg fires when the runner dispatches a tool call.
 type ToolStartedMsg struct {
-	TaskID      string
-	Depth       int
-	ExecutionID string
-	ToolID      string
-	ToolName    string
-	Parameters  map[string]any
+	TaskID        string
+	Depth         int
+	ExecutionID   string
+	ToolID        string
+	ToolName      string
+	ReadSignature string
+	Parameters    map[string]any
 	// RawArguments retains original argument JSON, including rejected or repaired input.
 	RawArguments      string
 	ParentToolID      string

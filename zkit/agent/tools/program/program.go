@@ -112,7 +112,7 @@ func NewSource(inner tools.Source, opts ...options.Option[Source]) (*Source, err
 	return s, nil
 }
 
-func (s *Source) permissions(spec tools.ToolSpec) Capability {
+func (s *Source) permissions(ctx context.Context, spec tools.ToolSpec) Capability {
 	c := s.manifest.Resolve(spec)
 	// Compatibility for hosts supplying their own read policy. Such policies
 	// cannot enable shell, file mutation or recursive execution.
@@ -120,6 +120,12 @@ func (s *Source) permissions(spec tools.ToolSpec) Capability {
 		c.Exposure = s.exposure(spec)
 		c.Nested = c.Call || c.Batch
 		c = c.restrict(spec)
+	}
+	if gate := tools.ToolGateFrom(ctx); c.Nested && gate != nil && !gate(spec) {
+		return Capability{}
+	}
+	if c.RootOnly && (taskscope.DepthFrom(ctx) != 0 || taskscope.WorkModeFrom(ctx).IsValid()) {
+		c.Nested, c.Call, c.Batch = false, false, false
 	}
 	return c
 }
@@ -173,7 +179,7 @@ func (s *Source) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 				hasProgram = true
 				continue
 			}
-			exposure := s.permissions(spec)
+			exposure := s.permissions(ctx, spec)
 			if exposure.Nested {
 				spec.Manifest = exposure.ToolManifest
 				allowed = append(allowed, spec)
@@ -211,6 +217,10 @@ type programTool struct {
 	source  *Source
 	allowed []tools.ToolSpec
 }
+
+// NestedDefinitions returns the effective, task-scoped declarations used for
+// this interpreter's description. Callers borrow the read-only slice.
+func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
 ONE program invocation per lookup group. call_many batches independent reads in order; call(name,args={}) -> {ok,data,error}. ? optional.
@@ -398,7 +408,7 @@ func (s *Source) findAllowed(ctx context.Context, nc nestedCall) *tools.Error {
 		if spec.Name != name {
 			continue
 		}
-		return s.permissions(spec).admit(ctx, nc)
+		return s.permissions(ctx, spec).admit(ctx, nc)
 	}
 	return tools.NotFound(op, fmt.Sprintf("tool %q is not visible", name))
 }

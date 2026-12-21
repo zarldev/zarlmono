@@ -109,7 +109,7 @@ func (l *LiveRunner) registerSpawnTargets(ctx context.Context, reg *tools.Regist
 		}),
 		spawn.WithSpawnPlannerCandidates(planner, candidates),
 		spawn.WithSpawnMaxIterations(spawnMaxIter),
-		spawn.WithModeToolPolicy(coderunner.SpawnModePolicy()),
+		spawn.WithModeToolPolicy(coderunner.SpawnModePolicyWithSandbox(l.sandbox)),
 		spawn.WithDefaultAgent(spawn.SpawnModeExplore, modes.Explore.DefaultAgent),
 		spawn.WithDefaultAgent(spawn.SpawnModeVerify, modes.Verify.DefaultAgent),
 		spawn.WithDefaultAgent(spawn.SpawnModeImplement, modes.Implement.DefaultAgent),
@@ -215,7 +215,6 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		streamIdle = settings.ResponseTimeout(ctx)
 	}
 
-	var visible tools.Source
 	opts := coderunner.StandardOptions(coderunner.Tuning{
 		Model:         model,
 		MaxIterations: maxIter,
@@ -224,7 +223,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	})
 	automaticCompletion := receivesAutomaticCompletion(prov)
 	opts = append(opts,
-		spawnRunnerPromptOption(l, execution.view, agent, func() tools.Source { return visible }, automaticCompletion),
+		spawnRunnerPromptOption(l, execution.view, agent, automaticCompletion),
 		runner.WithModelIdentity(prov.Name(), model),
 		runner.WithInferenceScope(scope),
 		runner.WithCompactor(coderunner.StandardCompactor(
@@ -260,20 +259,17 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		}
 	}
 	src = coderunner.CoordinateWorkspace(src, coordinator)
-	visible = NewModeFilteredSource(src, l.isPlan)
+	visible := NewModeFilteredSource(src, l.isPlan)
 	opts = append(opts, runner.WithTools(visible))
 	r := runner.New(runner.ClientFromProvider(prov), opts...)
 	return spawnTarget{runner: r, registry: reg}, nil
 }
 
-func spawnRunnerPromptOption(l *LiveRunner, view discoveryView, agent catalog.Agent, src func() tools.Source, automaticCompletion bool) options.Option[runner.Runner] {
-	var prompt runner.PromptFunc
+func spawnRunnerPromptOption(l *LiveRunner, view discoveryView, agent catalog.Agent, automaticCompletion bool) options.Option[runner.Runner] {
 	if agent.Name == "" {
-		prompt = l.promptFunc(view, src, automaticCompletion)
-	} else {
-		prompt = l.agentPromptFunc(view, agent, src, automaticCompletion)
+		return runner.WithCataloguePrompt(l.promptFunc(view, automaticCompletion))
 	}
-	return runner.WithPrompt(prompt)
+	return runner.WithCataloguePrompt(l.agentPromptFunc(view, agent, automaticCompletion))
 }
 
 func receivesAutomaticCompletion(provider llm.Provider) bool {

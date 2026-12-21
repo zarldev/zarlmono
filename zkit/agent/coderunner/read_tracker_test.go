@@ -147,3 +147,38 @@ func TestGuardedReadLoopAndEvidenceLifetime(t *testing.T) {
 		t.Fatal("evidence survived task cleanup")
 	}
 }
+
+func TestManifestReadTracking(t *testing.T) {
+	k := tools.ToolKinds
+	for _, tc := range []struct {
+		name     tools.ToolName
+		manifest tools.ToolManifest
+		track    bool
+	}{
+		{"file_map", tools.ReadManifest(k.FILESYSTEM, k.SEARCH), true},
+		{"retrieve_code", tools.ReadManifest(k.FILESYSTEM, k.SEARCH), true},
+		{"new_listing", tools.ReadManifest(k.CATALOGUE), true},
+		{"network", tools.ReadManifest(k.NETWORK, k.SEARCH), false},
+		{"receipt", tools.ReceiptManifest(false), false},
+		{"read", tools.DirectManifest(k.REMOTE, k.FILESYSTEM, k.INSPECTION), false},
+	} {
+		t.Run(tc.name.String(), func(t *testing.T) {
+			calls := 0
+			reg := tools.NewRegistry(tools.New(tools.ToolSpec{Name: tc.name, Manifest: tc.manifest}, func(context.Context, fixturePath) (string, error) {
+				calls++
+				return "same", nil
+			}))
+			src, _, err := coderunner.GuardedSource(reg, guardrails.Deps{WorkspaceRoot: t.TempDir()}, sourcechain.Pipeline{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := taskscope.WithID(t.Context(), "read-task")
+			for i := 1; i <= 3; i++ {
+				got := fixtureCall(t, ctx, src, tc.name)
+				if calls != i || got.Success != (i < 3 || !tc.track) {
+					t.Fatalf("iteration %d: handler calls=%d result=%+v", i, calls, got)
+				}
+			}
+		})
+	}
+}

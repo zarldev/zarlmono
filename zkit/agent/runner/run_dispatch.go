@@ -156,7 +156,7 @@ func (t *taskRun) dispatch(
 		Status: tools.ToolCallStatusExecuting, CreatedAt: time.Now(),
 	}
 	if err := decodeToolArguments(tc.Function.Arguments, &args); err != nil {
-		r.publishToolStarted(ctx, spec, call)
+		r.publishToolStarted(ctx, spec, call, "")
 		res := tools.Failure(call.ID, tools.Validation(string(name), fmt.Sprintf(
 			"tool arguments did not parse as JSON (after repair attempts): %v. Re-emit the call with valid JSON", err)))
 		r.publishToolFinished(ctx, spec, call, res, res, 0, nil)
@@ -164,11 +164,11 @@ func (t *taskRun) dispatch(
 	}
 	parameters := tools.CloneParameters(args)
 	call.Arguments = args
-	r.publishToolStarted(ctx, spec, call)
+	r.publishToolStarted(ctx, spec, call, readSignature(t.preparedTools.catalogue.Direct, call))
 	// Gate check: need the tool spec to evaluate capability-based policy.
 	// The tool should already be hidden from the LLM list by buildLLMTools;
 	// this is a backstop for calls from memory or tool name hallucinations.
-	if gate := toolGateFrom(ctx); gate != nil {
+	if gate := tools.ToolGateFrom(ctx); gate != nil {
 		// Resolve the authoritative spec from the same snapshot buildLLMTools
 		// ships to the LLM. FAIL CLOSED when it can't be resolved: a wrapper
 		// source (guarded / composite / sourcechain) or a hallucinated name
@@ -193,6 +193,7 @@ func (t *taskRun) dispatch(
 	}
 	nested := newNestedToolPublisher(r, spec, call.ExecutionID)
 	nested.attempt, nested.capture = t.attempt, t.recordExecution
+	nested.definitions = t.preparedTools.catalogue.Nested
 	outputPublisher := newToolOutputPublisher(r, spec, call, "", "", 0)
 	call.ReportOutput = outputPublisher.report
 	execCtx = tools.ContextWithNestedToolObserver(execCtx, nested)
@@ -252,7 +253,7 @@ func (t *taskRun) recordUndispatchedCalls(ctx context.Context, calls map[string]
 			Status: tools.ToolCallStatusExecuting, CreatedAt: time.Now(),
 		}
 		result := tools.Failure(call.ID, tools.Transient(tc.Function.Name, fmt.Errorf("completion interrupted before tool dispatch: %w", cause)))
-		r.publishToolStarted(ctx, spec, call)
+		r.publishToolStarted(ctx, spec, call, "")
 		r.publishToolFinished(ctx, spec, call, result, result, 0, cause)
 		success, terminalError, kind := classifyToolOutput(result)
 		output := ToolOutput{ExecutionID: call.ExecutionID, ToolCallID: tc.ID, ToolName: tc.Function.Name,
@@ -308,8 +309,9 @@ func (r *Runner) specForGate(ctx context.Context, name tools.ToolName) (tools.To
 }
 
 type requestTools struct {
-	tools   []llm.Tool
-	surface ToolSurface
+	tools     []llm.Tool
+	catalogue tools.Catalogue
+	surface   ToolSurface
 }
 
 type diagnosticTool struct {
@@ -322,23 +324,13 @@ type diagnosticTool struct {
 // payload and its accounting from it. Keeping those outputs under one owner
 // prevents observability from measuring a different surface than the request.
 func (r *Runner) buildRequestTools(ctx context.Context, previousFingerprint string) (requestTools, error) {
-	gate := toolGateFrom(ctx)
-	var out requestTools
+	catalogue, err := tools.ResolveCatalogue(ctx, r.tools)
+	if err != nil {
+		return requestTools{}, fmt.Errorf("build request tools: %w", err)
+	}
+	out := requestTools{catalogue: catalogue}
 	var diagnostic []diagnosticTool
-	seen := make(map[tools.ToolName]struct{})
-	for tool := range r.tools.Tools(ctx) {
-		spec := tool.Definition()
-		if gate != nil && !gate(spec) {
-			continue
-		}
-		if err := tools.ValidateToolSpec(spec); err != nil {
-			continue
-		}
-		if _, ok := seen[spec.Name]; ok {
-			return requestTools{}, fmt.Errorf("build request tools: duplicate tool name %q", spec.Name)
-		}
-		seen[spec.Name] = struct{}{}
-
+	for _, spec := range catalogue.Direct {
 		modelTool := llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{

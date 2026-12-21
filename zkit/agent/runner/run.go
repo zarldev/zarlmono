@@ -503,7 +503,10 @@ func stripSystem(msgs []llm.Message) []llm.Message {
 func (r *Runner) initialMessages(ctx context.Context, spec TaskSpec) ([]llm.Message, error) {
 	var msgs []llm.Message
 
-	if r.prompt != nil {
+	if r.cataloguePrompt != nil {
+		// Reserve a stable history slot. The first iteration renders it after admission.
+		msgs = append(msgs, llm.Message{Role: llm.RoleSystem})
+	} else if r.prompt != nil {
 		system, err := r.prompt.System(ctx, spec.PromptVars)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPromptRender, err)

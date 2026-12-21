@@ -406,6 +406,7 @@ func (s *Sink) OnToolStarted(ctx context.Context, e runner.ToolStarted) {
 		ExecutionID:       e.ExecutionID,
 		ToolID:            e.ToolID,
 		ToolName:          e.ToolName,
+		ReadSignature:     e.ReadSignature,
 		Parameters:        tools.CloneParameters(e.Parameters),
 		RawArguments:      e.RawArguments,
 		ParentToolID:      e.ParentToolID,
