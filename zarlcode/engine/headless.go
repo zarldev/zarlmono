@@ -258,43 +258,52 @@ type HeadlessReport struct {
 	// usage and earlier verified re-drive Runs are not included.
 	TotalUsage *HeadlessUsage    `json:"total_usage"`
 	Timing     runner.TaskTiming `json:"timing"`
+	// Observations belong to this Run only. Reported costs and configured
+	// estimates are independent evidence, never summed charges.
+	ProviderObservations   []HeadlessProviderObservation   `json:"provider_observations"`
+	CompactionObservations []HeadlessCompactionObservation `json:"compaction_observations"`
 	// UnattributedDuration retains setup, compaction, backoff and settlement
 	// rather than presenting those as provider or tool execution time.
 	UnattributedDuration time.Duration `json:"unattributed_duration"`
 }
 
-// HeadlessUsage is the reported whole-Run token total, distinct from latest
-// context occupancy. CachedTokens retains provider semantics: providers that
+// HeadlessUsage preserves reported token counts for an attempt or a whole Run,
+// distinct from context occupancy. CachedTokens retains provider semantics: providers that
 // omit cache accounting cannot be distinguished from reported zero here.
 type HeadlessUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CachedTokens     int `json:"cached_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens            int  `json:"prompt_tokens"`
+	CachedTokens            int  `json:"cached_tokens"`
+	CompletionTokens        int  `json:"completion_tokens"`
+	TotalTokens             int  `json:"total_tokens"`
+	CacheCreationTokens     int  `json:"cache_creation_tokens"`
+	CacheCreation5mTokens   int  `json:"cache_creation_5m_tokens"`
+	CacheCreation1hTokens   int  `json:"cache_creation_1h_tokens"`
+	ReasoningTokens         int  `json:"reasoning_tokens"`
+	ReasoningTokensReported bool `json:"reasoning_tokens_reported"`
 }
 
-// Report returns cold-start accounting for res.
+// Report returns cold-start accounting and owned snapshots of the run's inferences.
 func Report(res runner.TaskResult) HeadlessReport {
 	report := HeadlessReport{
-		PromptBytes:          len(res.SystemPrompt),
-		PromptWords:          len(strings.Fields(res.SystemPrompt)),
-		ToolCount:            res.ToolSurface.Count,
-		ToolJSONBytes:        res.ToolSurface.JSONBytes,
-		ToolFingerprint:      res.ToolSurface.Fingerprint,
-		TerminalReason:       res.Reason,
-		TerminalCause:        res.Cause,
-		Iterations:           res.Iterations,
-		Duration:             res.Duration,
-		Timing:               res.Timing,
-		UnattributedDuration: res.Duration - res.Timing.ProviderDuration - res.Timing.RequestPreparationDuration - res.Timing.ToolDispatchDuration,
+		PromptBytes:            len(res.SystemPrompt),
+		PromptWords:            len(strings.Fields(res.SystemPrompt)),
+		ToolCount:              res.ToolSurface.Count,
+		ToolJSONBytes:          res.ToolSurface.JSONBytes,
+		ToolFingerprint:        res.ToolSurface.Fingerprint,
+		TerminalReason:         res.Reason,
+		TerminalCause:          res.Cause,
+		Iterations:             res.Iterations,
+		Duration:               res.Duration,
+		Timing:                 res.Timing,
+		TotalUsage:             projectLegacyUsage(res.TotalUsage),
+		ProviderObservations:   projectProviderObservations(res.ProviderObservations),
+		CompactionObservations: projectCompactionObservations(res.CompactionObservations),
+		UnattributedDuration:   res.Duration - res.Timing.ProviderDuration - res.Timing.RequestPreparationDuration - res.Timing.ToolDispatchDuration,
 	}
 	if res.LastUsage != nil {
 		report.PromptTokens = res.LastUsage.PromptTokens
 		report.CachedTokens = res.LastUsage.CachedTokens
 		report.CompletionTokens = res.LastUsage.CompletionTokens
-	}
-	if u := res.TotalUsage; u != nil {
-		report.TotalUsage = &HeadlessUsage{PromptTokens: u.PromptTokens, CachedTokens: u.CachedTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}
 	}
 	return report
 }

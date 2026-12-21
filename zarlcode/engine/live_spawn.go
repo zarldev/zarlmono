@@ -154,55 +154,61 @@ func (l *LiveRunner) resolveAgentRunner(ctx context.Context, group *spawn.Group,
 	return spawn.ResolvedProfile{Runner: target.runner, Mode: mode}, nil
 }
 
-func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, agent catalog.Agent, execution turnExecution, boardAccess ...boardtools.Board) (spawnTarget, error) {
-	scope := execution.scope
-	l.mu.Lock()
-	parentProv, parentModel, parentSpec := l.target.Provider, l.target.Model, l.target.Spec
-	window, webSearch := l.target.Window, l.target.WebSearch
-	reserve, maxIter, spawnMaxIter := l.target.Reserve, l.target.MaxIter, l.target.SpawnMaxIter
-	settings := l.settings
-	l.mu.Unlock()
+// PrepareChildTarget borrows the current provider with owned facts when the
+// agent inherits its model. Overrides resolve their own budget and pricing.
+func (l *LiveRunner) PrepareChildTarget(ctx context.Context, agent catalog.Agent) (RunTarget, error) {
+	return l.prepareChildTarget(ctx, agent, l.RunTarget())
+}
 
-	model := parentModel
-	providerName := parentSpec.Name
+func (l *LiveRunner) prepareChildTarget(ctx context.Context, agent catalog.Agent, target RunTarget) (RunTarget, error) {
+	model := target.Model
 	if agent.Model != "" {
 		model = agent.Model
 	}
-	prov := parentProv
-	if agent.Provider != "" || (agent.Model != "" && parentSpec.Name != "") {
-		if settings == nil {
-			return spawnTarget{}, fmt.Errorf("agent %q needs provider rebuild but settings are unavailable", agent.Name)
+	if agent.Provider != "" || (agent.Model != "" && target.Spec.Name != "") {
+		if l.settings == nil {
+			return RunTarget{}, fmt.Errorf("agent %q needs provider rebuild but settings are unavailable", agent.Name)
 		}
-		spec := parentSpec
+		spec := target.Spec
 		if agent.Provider != "" {
 			spec = ProviderSpec{Name: agent.Provider}
 		}
 		spec.Model = model
-		built, err := BuildProvider(ctx, settings.Registry, settings.Svc, spec)
+		prepared, err := l.settings.PrepareTarget(ctx, spec)
 		if err != nil {
-			return spawnTarget{}, fmt.Errorf("agent %q provider: %w", agent.Name, err)
+			return RunTarget{}, fmt.Errorf("agent %q provider: %w", agent.Name, err)
 		}
-		prov = built
-		providerName = spec.Name
-		// A child's provider/model can have a much smaller context than its
-		// parent. Use the same resolved budget as foreground target selection.
-		window = settings.ContextWindow(ctx, spec)
-		if window <= 0 {
-			// Unknown target limits must not inherit a potentially much larger
-			// parent's budget or disable the standard pressure guard.
-			window = LiveContextWindow
-		}
+		target.Provider, target.Model, target.Window = prepared.Provider, prepared.Spec.Model, prepared.Window
+		target.Spec, target.Facts, target.RateCard = prepared.Spec, prepared.Facts, prepared.RateCard
+	} else if model != target.Model {
+		// An unnamed legacy provider cannot attest another model's limits or basis.
+		target.Model, target.Spec.Model = model, model
+		target.Facts, target.RateCard, target.Window = nil, nil, LiveContextWindow
 	}
-	if prov == nil {
-		return spawnTarget{}, fmt.Errorf("agent %q has no provider", agent.Name)
+	if target.Provider == nil {
+		return RunTarget{}, fmt.Errorf("agent %q has no provider", agent.Name)
 	}
+	return target, nil
+}
+
+func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, coordinator *tools.WorkspaceCoordinator, agent catalog.Agent, execution turnExecution, boardAccess ...boardtools.Board) (spawnTarget, error) {
+	scope := execution.scope
+	parent := l.RunTarget()
+	target, err := l.prepareChildTarget(ctx, agent, parent)
+	if err != nil {
+		return spawnTarget{}, err
+	}
+	prov, model, window := target.Provider, target.Model, target.Window
+	webSearch := target.WebSearch
+	reserve, maxIter, spawnMaxIter := target.Reserve, target.MaxIter, target.SpawnMaxIter
+	settings := l.settings
 	maxIter = resolveSpawnMaxIterations(spawnMaxIter, agent.MaxIterations, maxIter)
 	if reserve <= 0 {
 		reserve = liveReserveTokens
 	}
 
 	engine := agentcompact.EngineTiered
-	compactTarget := helperTarget(parentProv, parentSpec.Name, parentModel)
+	compactTarget := helperTarget(parent.Provider, parent.Spec.Name, parent.Model)
 	var streamIdle time.Duration
 	if settings != nil {
 		engine = settings.CompactEngine(ctx)
@@ -236,8 +242,11 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	} else {
 		opts = append(opts, runner.WithTurnQuality(NewAgentAwareTurnQuality(nil, group)))
 	}
+	if target.RateCard != nil {
+		opts = append(opts, runner.WithRateCard(*target.RateCard))
+	}
 	if execution.bound.child != nil {
-		opts = append(opts, runner.WithSink(execution.bound.child(RunTarget{Provider: prov, Spec: ProviderSpec{Name: providerName}, Model: model})))
+		opts = append(opts, runner.WithSink(execution.bound.child(target)))
 	} else if l.sink != nil {
 		opts = append(opts, runner.WithSink(l.sink))
 	}
