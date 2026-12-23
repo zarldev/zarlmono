@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zarldev/zarlmono/zarlcode/engine"
+	"github.com/zarldev/zarlmono/zkit/agent/hitl"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/db"
 )
@@ -113,5 +114,29 @@ func TestLiveGuardedForegroundProgram(t *testing.T) {
 				t.Fatal("unexpected managed process")
 			}
 		})
+	}
+}
+
+func TestProgramOuterApprovalDenialPrecedesInterpretation(t *testing.T) {
+	var requests int
+	provider := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+		requests++
+		if requests == 1 {
+			return modeCalls(namedModeCall("program", "program", `{"script":"emit('must not run')"}`))
+		}
+		if result := modeResult(req.Messages, "program"); !strings.Contains(result, "permission") {
+			t.Errorf("program result=%q, want approval denial", result)
+		}
+		return modeCalls()
+	})
+	approve := hitl.PolicyFunc(func(_ context.Context, req hitl.Request) (hitl.Review, bool, error) {
+		return hitl.Review{RequestID: req.ID, Decision: hitl.DecisionDeny}, true, nil
+	})
+	live := modeLive(t, t.TempDir(), provider, engine.WithApprovalPolicy(approve))
+	if err := live.RunTurn(t.Context(), "run the program"); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 {
+		t.Fatalf("provider requests=%d, want initial call plus denial result", requests)
 	}
 }

@@ -372,7 +372,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		if err != nil {
 			return nil, nil, fmt.Errorf("program boundary guardrails: %w", err)
 		}
-		guarded = RouteToolBoundary(programSource, programBoundary.Source, programtools.ToolName)
+		approvedProgramBoundary := newApprovalBoundarySource(programBoundary.Source, requestPolicy, l.approval, programtools.ToolName)
+		guarded = RouteToolBoundary(programSource, approvedProgramBoundary, programtools.ToolName)
 	}
 	return guarded, reg, nil
 }

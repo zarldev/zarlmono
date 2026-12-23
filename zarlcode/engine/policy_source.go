@@ -231,3 +231,51 @@ func planArtifactAllowed(spec tools.ToolSpec, request policy.RequestPolicy) bool
 	}
 	return spec.Manifest.Has(tools.ToolKinds.PLANNING) && spec.Manifest.Has(tools.ToolKinds.MUTATION)
 }
+
+type approvalBoundarySource struct {
+	inner   tools.Source
+	policy  func() policy.RequestPolicy
+	approve hitl.Policy
+	name    tools.ToolName
+}
+
+func newApprovalBoundarySource(inner tools.Source, resolve func() policy.RequestPolicy, approve hitl.Policy, name tools.ToolName) tools.Source {
+	return &approvalBoundarySource{inner: inner, policy: resolve, approve: approve, name: name}
+}
+
+func (s *approvalBoundarySource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
+	return s.inner.Tools(ctx)
+}
+
+func (s *approvalBoundarySource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+	if call.ToolName != s.name || s.approve == nil {
+		return s.inner.Execute(ctx, call)
+	}
+	tool, boundCall, registrationID, hasRegistrationID, err := admitRequestTool(ctx, s.inner, call, s.policy)
+	if err != nil {
+		return nil, err
+	}
+	use := tools.ToolUsageFromContext(ctx)
+	request := s.policy()
+	requires := requestRequiresConfirmation(tool.Definition(), s.policy, use)
+	// The interpreter is a composite capability: its script can select a
+	// mutating nested tool after this boundary. In guarded mode, require one
+	// outer review before interpretation; nested calls still receive their own
+	// leaf admission. Explicit unattended mode resolves ConfirmationNone and
+	// never reaches this source with an approval requirement.
+	if request.MutationAuthorization == policy.MutationConfirm || request.Confirmation == policy.ConfirmationAlways {
+		requires = true
+	}
+	if requires {
+		if err := approveExactTool(ctx, s.inner, tool, boundCall, use, registrationID, hasRegistrationID, s.approve); err != nil {
+			return nil, err
+		}
+	}
+	return s.inner.Execute(ctx, boundCall)
+}
+
+func (s *approvalBoundarySource) ForgetTask(id taskscope.ID) {
+	if forgetter, ok := s.inner.(interface{ ForgetTask(taskscope.ID) }); ok {
+		forgetter.ForgetTask(id)
+	}
+}
