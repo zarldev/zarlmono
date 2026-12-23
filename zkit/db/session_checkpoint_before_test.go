@@ -124,6 +124,8 @@ func TestBeforeUnchangedTranscriptStillChecksDurableContent(t *testing.T) {
 		{"history", `DROP TRIGGER session_history_values_immutable; UPDATE session_history_values SET payload = X'00' WHERE id IN (SELECT value_id FROM session_history_nodes)`, db.ErrCheckpointCorrupt},
 		{"large value", `DROP TRIGGER session_history_values_immutable; UPDATE session_history_values SET payload = zeroblob(length(payload)) WHERE length(payload) > 8192`, db.ErrCheckpointCorrupt},
 		{"broken prefix", `DELETE FROM session_history_nodes WHERE parent_id = ''`, db.ErrCheckpointUnavailable},
+		{"gap before corrupt link", `DELETE FROM session_history_nodes WHERE parent_id = '';
+			DROP TRIGGER session_history_nodes_immutable; UPDATE session_history_nodes SET parent_id = id`, db.ErrCheckpointCorrupt},
 		{"cycle", `DROP TRIGGER session_history_nodes_immutable; UPDATE session_history_nodes SET parent_id = id WHERE parent_id = ''`, db.ErrCheckpointCorrupt},
 		{"wrong head", `UPDATE session_history_heads SET head = (SELECT id FROM session_history_nodes WHERE parent_id = '') WHERE kind = 'transcript'`, db.ErrCheckpointCorrupt},
 	} {

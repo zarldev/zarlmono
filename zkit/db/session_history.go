@@ -112,37 +112,99 @@ func (s *Store) readHistory(ctx context.Context, head string) ([][]byte, error) 
 }
 
 func (s *Store) transcriptHistory(ctx context.Context, entries []TranscriptEntry) (string, error) {
-	// Each link hashes its parent and payload, so an edit changes the entire
-	// suffix. Skip redundant inserts only for complete, already stored pages.
-	// This is not an integrity check: publication still verifies every digest.
+	return s.checkTranscriptHistory(ctx, entries, true)
+}
+
+func (s *Store) verifyTranscriptHistory(ctx context.Context, head string, entries []TranscriptEntry) error {
+	got, err := s.checkTranscriptHistory(ctx, entries, false)
+	if err != nil {
+		return err
+	}
+	if got != head {
+		return ErrCheckpointCorrupt
+	}
+	return nil
+}
+
+// Derive every expected link from the canonical entries, not the stored chain:
+// a gap must not hide damage farther along. Only writers may fill gaps, in the
+// same transaction as the head update. Checkpoint verification is read-only.
+func (s *Store) checkTranscriptHistory(ctx context.Context, entries []TranscriptEntry, fillMissing bool) (string, error) {
+	capacity := min(len(entries), historyPageSize)
+	ids := make([]string, 0, capacity)
+	links := make([]gen.InsertHistoryNodeParams, 0, capacity)
+	stored := make(map[string]gen.ListTranscriptHistoryLinksRow, capacity)
 	var head string
 	for page := range slices.Chunk(entries, historyPageSize) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		parent := head
-		ids := make([]string, len(page))
-		values := make([][]byte, len(page))
-		for i, entry := range page {
+		ids, links = ids[:0], links[:0]
+		for _, entry := range page {
 			data, err := json.Marshal(entry)
 			if err != nil {
 				return "", fmt.Errorf("encode history entry: %w", err)
 			}
-			values[i] = data
-			head = historyDigest([]byte(head + ":" + historyDigest(data)))
-			ids[i] = head
+			value := historyDigest(data)
+			id := historyDigest([]byte(head + ":" + value))
+			links = append(links, gen.InsertHistoryNodeParams{ID: id, ParentID: head, ValueID: value})
+			ids = append(ids, id)
+			head = id
 		}
-		stored, err := s.q.CountStoredHistoryLinks(ctx, ids)
+		clear(stored)
+		rows, err := s.q.ListTranscriptHistoryLinks(ctx, ids)
 		if err != nil {
-			return "", fmt.Errorf("check transcript history links: %w", err)
+			return "", fmt.Errorf("read transcript history links: %w", err)
 		}
-		if stored != int64(len(page)) {
-			if _, err := s.appendHistory(ctx, parent, values); err != nil {
+		for _, row := range rows {
+			stored[row.ID] = row
+		}
+		for i, link := range links {
+			row, found := stored[link.ID]
+			if !found && !fillMissing {
+				continue // Check the rest of the page for corruption before reporting gaps.
+			}
+			if found && (row.ParentID != link.ParentID || row.ValueID != link.ValueID) {
+				return "", ErrCheckpointCorrupt
+			}
+			if err := s.checkTranscriptValue(ctx, link.ValueID, row.Payload, page[i], fillMissing); err != nil {
 				return "", err
 			}
+			if !found {
+				if err := s.q.InsertHistoryNode(ctx, link); err != nil {
+					return "", fmt.Errorf("append transcript history: %w", err)
+				}
+			}
+		}
+		if !fillMissing && len(stored) != len(links) {
+			return "", ErrCheckpointUnavailable
 		}
 	}
 	return head, nil
+}
+
+func (s *Store) checkTranscriptValue(ctx context.Context, id string, inline []byte, entry TranscriptEntry, fillMissing bool) error {
+	if inline != nil {
+		if historyDigest(inline) != id {
+			return ErrCheckpointCorrupt
+		}
+		return nil
+	}
+	// Large values and values whose node is missing must both be checked by
+	// digest. A conflicting insert would silently keep a corrupt orphan.
+	_, err := s.historyValue(ctx, id)
+	if !fillMissing || !errors.Is(err, ErrCheckpointUnavailable) {
+		return err
+	}
+	// Encode only missing values again rather than retaining a page of large blobs.
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("encode missing history entry: %w", err)
+	}
+	if err := s.q.InsertHistoryValue(ctx, gen.InsertHistoryValueParams{ID: id, Payload: data}); err != nil {
+		return fmt.Errorf("save transcript history value: %w", err)
+	}
+	return nil
 }
 
 // CaptureSessionHistory stores immutable transcript versions and boundary
@@ -365,60 +427,6 @@ func (s *Store) GetSessionModelContext(ctx context.Context, sessionID string) (M
 		return ModelContext{}, ErrCheckpointCorrupt
 	}
 	return ModelContext{HistoryHead: row.HistoryHead, Generation: uint64(row.Generation), RequestJSON: row.RequestJson}, nil
-}
-
-// verifyTranscriptHistory derives every expected link from the validated BEFORE
-// boundary. Fetch each page by primary key, in any order, rather than finding
-// the same links again by walking parents backwards. Nothing survives this call.
-func (s *Store) verifyTranscriptHistory(ctx context.Context, head string, entries []TranscriptEntry) error {
-	type link struct{ parent, value string }
-	capacity := min(len(entries), historyPageSize)
-	expected := make(map[string]link, capacity)
-	ids := make([]string, 0, capacity)
-	var parent string
-	for page := range slices.Chunk(entries, historyPageSize) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		ids = ids[:0]
-		for _, entry := range page {
-			data, err := json.Marshal(entry)
-			if err != nil {
-				return fmt.Errorf("encode history entry: %w", err)
-			}
-			value := historyDigest(data)
-			id := historyDigest([]byte(parent + ":" + value))
-			expected[id] = link{parent: parent, value: value}
-			ids = append(ids, id)
-			parent = id
-		}
-		rows, err := s.q.ListTranscriptHistoryLinks(ctx, ids)
-		if err != nil {
-			return fmt.Errorf("read transcript history links: %w", err)
-		}
-		for _, row := range rows {
-			want, ok := expected[row.ID]
-			if !ok || row.ParentID != want.parent || row.ValueID != want.value {
-				return ErrCheckpointCorrupt
-			}
-			if row.Payload == nil {
-				// Large values are fetched and digest-checked one at a time.
-				if _, err := s.historyValue(ctx, row.ValueID); err != nil {
-					return err
-				}
-			} else if historyDigest(row.Payload) != want.value {
-				return ErrCheckpointCorrupt
-			}
-			delete(expected, row.ID)
-		}
-		if len(expected) != 0 {
-			return ErrCheckpointUnavailable
-		}
-	}
-	if parent != head {
-		return ErrCheckpointCorrupt
-	}
-	return nil
 }
 
 func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionCheckpoint, entries []TranscriptEntry) error {
