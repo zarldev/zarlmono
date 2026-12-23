@@ -146,6 +146,18 @@ func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	}
 }
 
+func (s *reservedRemoteSource) ToolRegistration(name tools.ToolName) (tools.Tool, uint64, bool) {
+	if _, reserved := reservedHostNames[name]; reserved {
+		return nil, 0, false
+	}
+	if registry, ok := s.inner.(interface {
+		ToolRegistration(tools.ToolName) (tools.Tool, uint64, bool)
+	}); ok {
+		return registry.ToolRegistration(name)
+	}
+	return nil, 0, false
+}
+
 func (s *reservedRemoteSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	if _, reserved := reservedHostNames[call.ToolName]; reserved {
 		return nil, tools.Permission(call.ToolName.String(), "tool name is reserved by the host")

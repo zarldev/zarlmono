@@ -213,3 +213,17 @@ func TestRequestPolicyIsInheritedByChildren(t *testing.T) {
 		})
 	}
 }
+
+func TestUnattendedExecutionProjectsNoConfirmationRequirement(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	provider := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+		if len(req.Messages) == 0 || strings.Contains(req.Messages[0].Content, "Obtain confirmation for workspace mutations") {
+			t.Error("unattended execution advertised a confirmation requirement")
+		}
+		return modeCalls()
+	})
+	live := modeLive(t, t.TempDir(), provider, engine.WithUnattendedExecution())
+	if err := live.RunTurn(t.Context(), "perform the authorized power-user task"); err != nil {
+		t.Fatal(err)
+	}
+}

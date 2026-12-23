@@ -199,6 +199,17 @@ func (s mcpExposureSource) Tools(context.Context) iter.Seq[tools.Tool] {
 	}
 }
 
+func (s mcpExposureSource) ToolRegistration(name tools.ToolName) (tools.Tool, uint64, bool) {
+	for _, tool := range s.exposure.visibleTools() {
+		if tool.Definition().Name != name {
+			continue
+		}
+		visible := tool.(exposedMCPTool)
+		return tool, visible.registrationID(), true
+	}
+	return nil, 0, false
+}
+
 func (s mcpExposureSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	for _, tool := range s.exposure.visibleTools() {
 		if tool.Definition().Name == call.ToolName {
@@ -209,6 +220,15 @@ func (s mcpExposureSource) Execute(ctx context.Context, call tools.ToolCall) (*t
 }
 
 func (t exposedMCPTool) Definition() tools.ToolSpec { return t.spec }
+
+func (t exposedMCPTool) registrationID() uint64 {
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%d", t.ref.Connection, t.ref.Name, t.ref.DefinitionHash, t.generation)))
+	var id uint64
+	for _, b := range hash[:8] {
+		id = id<<8 | uint64(b)
+	}
+	return id
+}
 
 func (t exposedMCPTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	return t.exposure.registry.executeRemoteWhen(
