@@ -34,13 +34,64 @@ func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
 	return src, root
 }
 
+func TestProgramShellExampleFollowsCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"enabled", true},
+		{"disabled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, _ := shellBatchSource(t, tc.enabled)
+			var description string
+			for tool := range src.Tools(t.Context()) {
+				if spec := tool.Definition(); spec.Name == program.ToolName {
+					description = spec.Description
+				}
+			}
+			if !strings.Contains(description, "results stay in input order") || !strings.Contains(description, "check ok") {
+				t.Fatal("missing result ordering or dependency guidance")
+			}
+			for _, phrase := range []string{"- bash(", "call_many runs the entire list in order", "[exit 0]", "no timeout", "'name':'bash'"} {
+				if strings.Contains(description, phrase) != tc.enabled {
+					t.Fatalf("unexpected shell guidance for %s: %s", tc.name, description)
+				}
+			}
+			if !tc.enabled {
+				return
+			}
+			_, shell, _ := strings.Cut(description, "- bash(")
+			line, _, _ := strings.Cut(shell, "\n")
+			_, script, found := strings.Cut(line, "Example: ")
+			if !found {
+				t.Fatal("missing foreground shell example")
+			}
+			res, err := src.Execute(t.Context(), tools.ToolCall{ID: "example", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+			if err != nil || !res.Success {
+				t.Fatalf("shell example: %v, %v", res, err)
+			}
+			output := res.Data.(program.Result).Output.([]any)
+			if len(output) != 1 || output[0].(map[string]any)["ok"] != true {
+				t.Fatalf("example command did not succeed: %v", output)
+			}
+		})
+	}
+}
+
+func TestCallManyShellExitIsSeparateFromToolSuccess(t *testing.T) {
+	src, _ := shellBatchSource(t, true)
+	const script = `
+rs = call_many([{'name':'bash','args':{'command':cmd}} for cmd in ['exit 7', 'pwd']])
+emit(rs[0]['ok'] and rs[0]['data'].strip().endswith('[exit 7]') and rs[1]['ok'] and rs[1]['data'].strip().endswith('[exit 0]'))`
+	res, err := src.Execute(t.Context(), tools.ToolCall{ID: "status", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+	if err != nil || !res.Success || res.Data.(program.Result).Output != true {
+		t.Fatalf("expected both command statuses in order: %v, %v", res, err)
+	}
+}
+
 func TestCallManyForegroundBashOrdersReadsAndCommands(t *testing.T) {
 	src, _ := shellBatchSource(t, true)
-	for tool := range src.Tools(t.Context()) {
-		if spec := tool.Definition(); spec.Name == program.ToolName && !strings.Contains(spec.Description, "call_many runs the entire list in order") {
-			t.Error("program description omitted ordered shell batches")
-		}
-	}
 	const script = `
 rs = call_many([
   {'name':'bash','args':{'command':'printf first > marker'}},

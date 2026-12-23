@@ -263,6 +263,45 @@ func TestRender_LazyContextGuidance(t *testing.T) {
 	}
 }
 
+func TestProgramGuidanceFollowsWorkflowAndRoster(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body       string
+		bash, edit, plan bool
+	}{
+		{name: "build", body: prompts.System, bash: true, edit: true},
+		{name: "compact", body: prompts.SystemCompact, bash: true},
+		{name: "edit only", body: prompts.System, edit: true},
+		{name: "direct shell only", body: prompts.SystemCompact},
+		{name: "plan with stable roster", body: prompts.Plan, bash: true, edit: true, plan: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := prompts.Render(tc.name, tc.body, prompts.Data{
+				ProgrammaticTools: true,
+				Tools:             []prompts.ToolInfo{{Name: "bash"}, {Name: "program", ForegroundBash: tc.bash, AnchorEdit: tc.edit}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, phrase := range []string{"independent reads", "results stay in input order", "check `ok`", "Never batch edits"} {
+				if !strings.Contains(out, phrase) {
+					t.Errorf("missing guidance %q", phrase)
+				}
+			}
+			if strings.Contains(out, "[exit 0]") != (tc.bash && !tc.plan) {
+				t.Error("shell status guidance disagrees with the active workflow or roster")
+			}
+			if strings.Contains(out, "runs the entire list in order") != (tc.bash && !tc.plan) {
+				t.Error("ordered shell guidance disagrees with the active workflow or roster")
+			}
+			if strings.Contains(out, `call("edit", args)`) != (tc.edit && !tc.plan) {
+				t.Error("nested edit guidance disagrees with the active workflow or roster")
+			}
+		})
+	}
+}
+
 func TestRender_ProgrammaticToolsGuidance(t *testing.T) {
 	base := prompts.Data{WorkspaceRoot: "/repo"}
 	without, err := prompts.Render("system", prompts.System, base)

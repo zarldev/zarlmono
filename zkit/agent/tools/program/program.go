@@ -86,7 +86,7 @@ type Source struct {
 	manifest       Manifest
 }
 
-// WithForegroundBash permits sequential single calls to the host's
+// WithForegroundBash permits ordered call_many entries and single calls to the host's
 // guarded bash tool. The host must supply the local tool, not a remote alias.
 func WithForegroundBash() options.Option[Source] {
 	return func(s *Source) {
@@ -232,7 +232,7 @@ type programTool struct {
 func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
-ONE program invocation per lookup group. call_many batches independent reads in order; call(name,args={}) -> {ok,data,error}. ? optional.
+ONE program invocation per group. call_many: parallel reads; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
 `
 
 const lookupExample = `Mixed batch example:
@@ -294,7 +294,7 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 		case m.Effect == tools.EffectProcess:
 			b.WriteString(" [sequential; call_many runs the entire list in order]")
 		case m.Serial:
-			b.WriteString(" [sequential]")
+			b.WriteString(" [sequential; use call, not call_many]")
 		case !m.Batch:
 			b.WriteString(" [call only]")
 		case !m.Call:

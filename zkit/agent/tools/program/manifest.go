@@ -112,7 +112,7 @@ func (c Capability) admit(ctx context.Context, nc nestedCall) *tools.Error {
 	}
 	if nc.Batch && !c.Allows(tools.ToolUsages.BATCH) {
 		if c.Serial {
-			return tools.Permission(op, fmt.Sprintf("%q requires sequential calls; use multiple calls in one program, not call_many", nc.Name))
+			return tools.Permission(op, fmt.Sprintf("%q cannot run in call_many; use call(%q, args) and check ok before continuing", nc.Name, nc.Name))
 		}
 		return tools.Permission(op, fmt.Sprintf("tool %q is not allowed in call_many", nc.Name))
 	}

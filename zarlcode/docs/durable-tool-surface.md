@@ -2,7 +2,7 @@
 
 ## Self-describing declarations
 
-Each local definition owns `ToolSpec.Manifest` (`zkit/ai/tools`), rather than requiring another name in a central switch. It declares multiple typed kinds, direct and nested visibility, `call` and `call_many` independently, serial/root-only constraints, accepted effects, historical/reuse/replay policy, and any narrower Starlark signature or example. This is host data, **not** input from a provider. Plain JSON, an unknown tool, or a matching name cannot grant nested execution.
+Each local definition owns `ToolSpec.Manifest` (`zkit/ai/tools`). It declares typed kinds, direct and nested visibility, single-call and parallel-batch eligibility, serial/root-only constraints, accepted effects, history/reuse/replay policy, and any narrower Starlark signature or example. `call_many` can also schedule permitted foreground bash as guarded single calls, never as parallel work. These permissions come from the host, not a provider, a matching name or plain JSON.
 
 `program.NewManifest` binds declarations to registered local tools and intersects them with the host features and `KindFilter`. `All` is intersection, `Any` is union, `Exclude` vetoes and `Uses` requires every requested usage. Filter the resolved surface, not the direct roster, to include hidden reads. For example:
 
@@ -59,7 +59,7 @@ An embedding host must separately register `engine.NewResultGetTool` behind its 
 
 ## Live runner options (off by default)
 
-- `engine.WithProgramForegroundBash()` allows `bash(command, timeout_seconds=0)` and `call("bash", ...)` through the same guarded local bash tool. Program declares exclusive workspace access and a dispatch barrier. Plan, delegated tasks, batches, managed background flags, auto-background patterns and asynchronous shell syntax cannot start nested bash. This is not OS containment: a foreground executable can itself start subprocesses. Keep sandbox, approval and command policies enabled.
+- `engine.WithProgramForegroundBash()` permits `bash(command, timeout_seconds=0)`, `call("bash", ...)`, and ordered `call_many` entries through the same guarded local bash tool in interactive root Build. Program declares exclusive workspace access and a dispatch barrier. Plan, delegated tasks, managed background flags, auto-background patterns and asynchronous shell syntax cannot start nested bash. This is not OS containment: a foreground executable can itself start subprocesses. Keep sandbox, approval and command policies enabled.
 - `engine.WithDurableProgramResults(authorize)` requires `WithToolOutputSink`, a session pinned with `WithToolOutputSession`, and the same authorized root task. The host callback receives the operation context and returns a nonempty policy/source revision or an error. Change that revision when access, schema or source semantics change. The guarded `result_get` tool checks authority on every page. New tasks, delegated calls and Plan mode cannot inherit a handle. A database reopen does not extend a handle's 15-minute lifetime or restore a task identity.
 - Successful program emissions over 1 KiB may be shortened only when the original audit envelope is at most 1 MiB and its emitted projection exactly matches the model text. Raw stats, truncated/redacted data, attachments, effects, completion admissions and recovery pages are not substituted. `LiveRunner.ProgramResultSavings()` reports committed handle count and saved model text bytes. A missing reference never triggers a replay.
 
@@ -71,7 +71,7 @@ emit(call_many([{'name': 'bash', 'args': {'command': 'pwd'}},
                 {'name': 'bash', 'args': {'command': 'git status --short'}}]))
 ```
 
-Read-only batches can run in parallel. With foreground bash enabled, a `bash` entry makes the entire `call_many` list run in input order, including reads. Batch admission and call budgets are checked before dispatch. Each command still has its own guards and result. Use separate calls and check `ok` when later work depends on success. Edits, background jobs and delegated shells are not eligible.
+Read-only batches can run in parallel. With foreground bash enabled, a `bash` entry makes the entire `call_many` list run in input order, including reads. Batch admission and call budgets are checked before dispatch. Each command still has its own guards and result. A nonzero exit does not stop the list. For dependent work, use separate calls and check `ok`, a final `[exit 0]` and no timeout in `data`. Edits, background jobs and delegated shells are not eligible.
 
 ## Cache boundaries
 

@@ -160,7 +160,7 @@ func (t *BashTool) Definition() tools.ToolSpec {
 		Name:             ToolNameBash,
 		WorkspaceAccess:  tools.WorkspaceAccesses.WRITE,
 		AffectsWorkspace: true,
-		Description:      "Run a workspace shell command. Foreground returns output and exit code; background returns a process_id managed by bash_output/stop_process/list_processes. Never use pkill -f; use pgrep -x then kill.",
+		Description:      "Workspace shell. Check final [exit 0] and no timeout. Direct background: process_id for bash_output/stop_process/list_processes. Never use pkill -f; use pgrep -x then kill.",
 		Parameters:       tools.SchemaFor[BashArgs](),
 	}
 }
@@ -169,7 +169,7 @@ func (t *BashTool) Definition() tools.ToolSpec {
 func BashManifest() tools.ToolManifest {
 	m := tools.ExclusiveManifest(tools.EffectProcess, tools.ToolKinds.SHELL, tools.ToolKinds.PROCESS, tools.ToolKinds.MUTATION)
 	m.Signature = "command, timeout_seconds=0"
-	m.Example = "Group related foreground commands in one script: emit([bash('pwd'), bash('git status --short')]). Each call is guarded. No background requests."
+	m.Example = "Guarded foreground only; no delegation. Require ok, final [exit 0] and no timeout in data. emit([bash('pwd'),bash('git status --short')]) or ordered batch. Example: emit(call_many([{'name':'bash','args':{'command':'pwd'}}]))"
 	return m
 }
 

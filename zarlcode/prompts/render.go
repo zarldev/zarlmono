@@ -34,9 +34,8 @@ type Data struct {
 	// it; the eval harness does not).
 	Planning bool
 
-	// ProgrammaticTools is true when the portable program tool is present. In
-	// that roster, read/search/catalogue tools are intentionally hidden behind
-	// program while mutating and shell tools remain direct.
+	// ProgrammaticTools places read/search/catalogue tools behind program.
+	// The actual roster determines nested foreground bash and edit eligibility.
 	ProgrammaticTools bool
 
 	// Subagents means agent_spawn is offered on this turn, not just configured.

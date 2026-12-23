@@ -33,11 +33,13 @@ Preferences when the matching tools are present:
   Keep `bash` for real shell work such as git, builds, tests, generators, package
   managers, and benchmarks. Keep `edit`/`write` for actual file changes.
 {{- if .ProgramForegroundBash }}
-  Group related foreground commands in one `program`: `emit([bash('pwd'), bash('git status --short')])`.
-  `call_many` also accepts foreground `bash` entries and runs the whole list in order. No background jobs.
+  In root Build, `call_many` accepts guarded foreground `bash` calls. A `bash` entry
+  runs the entire list in order, including reads. No background or delegated shell calls.
+  A failed command need not stop the list. When work depends on success, use separate
+  `bash(command)` calls. Require `ok`, a final `[exit 0]` and no timeout in `data`.
 {{- end }}
 {{- if .ProgramEdit }}
-  Use `call("edit", args)` sequentially with fresh read anchors. Check `ok` before continuing. Never batch edits.
+  Use `call("edit", args)` sequentially with fresh read anchors. Check `ok` before continuing.
 {{- end }}
 {{- end }}
 

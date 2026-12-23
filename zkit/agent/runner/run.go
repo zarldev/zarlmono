@@ -385,7 +385,7 @@ iterations:
 // of reasoning with nothing to show. It forces the model out of the
 // reasoning loop and onto a concrete next action.
 const thinkingBudgetRecoveryMessage = "Your previous turn spent its entire thinking budget without producing any answer or tool call. " +
-	"Stop reasoning now and take a concrete action: either make your next tool call (read/edit/bash/…) or, if you have enough to conclude, write your final answer in plain text. " +
+	"Take a concrete action permitted by the current workflow, or give your final answer if you have enough evidence. " +
 	"Do not open another long chain of thought — commit to a step with what you already know."
 
 const upstreamToolCallJSONRecoveryMessage = "Your previous response was rejected by the LLM server because the tool-call arguments JSON was malformed " +

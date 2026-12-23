@@ -225,7 +225,7 @@ func newSettingsDialog(ctx context.Context, s *engine.Settings) *settingsDialog 
 				{label: "fallback", section: "Sub-agents", key: prefs.KeySpawnFallback, kind: rowEnum, def: "planner", opts: []string{"planner", "parent", "error"},
 					desc: "unresolved routing: planner tries a registered profile then parent; parent skips planning; error refuses the spawn."},
 				{label: "program parallel calls", key: prefs.KeyProgramParallel, kind: rowText, numeric: true, def: strconv.Itoa(prefs.DefaultProgramParallelCalls),
-					desc: "max nested program-tool calls call_many runs concurrently. 0 keeps the built-in default (8)."},
+					desc: "maximum concurrent reads in call_many. A bash entry runs the entire list in order. 0 keeps the built-in default (8)."},
 			}},
 			{name: "safety", rows: []settingsRow{
 				{label: "plan first", section: "Guardrails", key: prefs.KeyPlanFirst, kind: rowEnum, def: prefs.DefaultPlanFirst, opts: []string{"off", "on"},

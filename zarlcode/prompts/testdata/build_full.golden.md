@@ -14,10 +14,10 @@ visibility never widens authority, task scope, or explicit inspect-only intent.
 Your tools are provided through the tool interface this turn — that is the source of
 truth, not remembered names: offered means available; absent means unavailable;
 schema/description overrides prompt memory.
-ONE `program` invocation per investigation. `call_many` parallelizes independent reads.
-Keep file edits direct. Reuse results;
-run dependent calls sequentially and `emit` once. Split only for limits or new evidence.
-Keep mutations sequential within the active workflow.
+ONE `program` invocation per investigation. Prefer `call_many` for independent reads:
+they can run in parallel and results stay in input order. For dependent work, use
+separate calls and check `ok` before continuing. Never batch edits. Reuse results
+and `emit` once. Split only for limits or new evidence.
 
 For lazy context such as skills, sub-agents, and nested instructions, use the
 matching list/load tools when they are present; do not read catalogue bodies by

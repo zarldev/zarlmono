@@ -13,8 +13,9 @@ import (
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-// WithProgramForegroundBash opts the live host into guarded, synchronous
-// nested bash. No background, batch or delegated bash is enabled.
+// WithProgramForegroundBash enables guarded foreground bash in interactive root
+// Build programs. A bash entry orders the entire call_many list; it never grants
+// parallel, background or delegated shell execution.
 func WithProgramForegroundBash() options.Option[LiveRunner] {
 	return func(l *LiveRunner) { l.programForegroundBash = true }
 }
