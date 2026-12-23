@@ -117,6 +117,7 @@ func TestSavePlan_CreatesPlansDirOnDemand(t *testing.T) {
 func TestSavePlan_RejectsSymlinkedPlanDirectoryAndFile(t *testing.T) {
 	t.Parallel()
 	t.Run("directory", func(t *testing.T) {
+		t.Parallel()
 		ws := newTestWorkspace(t)
 		outside := t.TempDir()
 		if err := os.Mkdir(filepath.Join(ws.Root(), ".zarlcode"), 0o700); err != nil {
@@ -134,6 +135,7 @@ func TestSavePlan_RejectsSymlinkedPlanDirectoryAndFile(t *testing.T) {
 		}
 	})
 	t.Run("file", func(t *testing.T) {
+		t.Parallel()
 		ws := newTestWorkspace(t)
 		plans := filepath.Join(ws.Root(), code.PlansDir)
 		if err := os.MkdirAll(plans, 0o700); err != nil {
