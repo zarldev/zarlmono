@@ -135,7 +135,7 @@ func approveExactTool(ctx context.Context, source tools.Iterable, admitted tools
 		RunID:   string(taskscope.IDFrom(ctx)),
 		Action:  spec.Name.String(),
 		Summary: fmt.Sprintf("execute %s (%s)", spec.Name, use),
-		Payload: map[string]any{"operation": requestID},
+		Payload: map[string]any{"operation": requestID, "tool": spec.Name.String(), "use": use.String(), "arguments": tools.CloneParameters(call.Arguments)},
 		Risk:    risk,
 	})
 	if err != nil {

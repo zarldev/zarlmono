@@ -99,7 +99,7 @@ func TestPolicyToolSourceLateAndReplacedRegistration(t *testing.T) {
 	// Confirmation remains descriptive in this slice, not a new execution gate.
 	authority.MutationAuthorization = policy.MutationConfirm
 	authority.Confirmation = policy.ConfirmationAlways
-	if result, err := source.Execute(t.Context(), call); err != nil || !result.Success || executions != 2 {
+	if result, err := source.Execute(t.Context(), call); err != nil || result == nil || !result.Success || executions != 2 {
 		t.Fatalf("confirmation result=%+v err=%v executions=%d", result, err, executions)
 	}
 	reg.Unregister("late")
