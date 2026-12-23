@@ -110,6 +110,10 @@ type LiveRunner struct {
 	settings *Settings
 	// approval is an optional host-owned exact-operation approval policy.
 	approval hitl.Policy
+	// unattended explicitly selects the power-user profile: mutations are
+	// authorized without per-operation confirmation, subject to all other
+	// manifest, scope, guardrail, and workflow restrictions.
+	unattended bool
 
 	// toolOutputSink persists full, untruncated tool results for the history
 	// viewer. nil disables capture.
@@ -193,6 +197,13 @@ func WithSettings(s *Settings) options.Option[LiveRunner] {
 // confirmation for compatibility.
 func WithApprovalPolicy(approval hitl.Policy) options.Option[LiveRunner] {
 	return func(l *LiveRunner) { l.approval = approval }
+}
+
+// WithUnattendedExecution selects the explicit power-user execution profile.
+// It removes confirmation for otherwise-authorized mutations; it cannot widen
+// read-only tasks, PLAN mode, tool manifests, workspace scope, or guardrails.
+func WithUnattendedExecution() options.Option[LiveRunner] {
+	return func(l *LiveRunner) { l.unattended = true }
 }
 
 // WithToolOutputSink configures full tool-result capture to the session's

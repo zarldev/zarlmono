@@ -19,7 +19,7 @@ import (
 )
 
 func inspectionRequestPolicy(plan bool) policy.RequestPolicy {
-	return policy.ResolveRequest(requestDefaults(plan, false), policy.RequestProposal{})
+	return policy.ResolveRequest(requestDefaults(plan, false, false), policy.RequestProposal{})
 }
 
 // measureSurface runs only on explicit inspection, after late registration.

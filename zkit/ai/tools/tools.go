@@ -787,6 +787,18 @@ func (r *Registry) RegistrationID(name ToolName) (uint64, bool) {
 	return id, ok
 }
 
+// ToolRegistration returns the current implementation and its registration
+// identity from one registry snapshot.
+func (r *Registry) ToolRegistration(name ToolName) (Tool, uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	tool, ok := r.tools[name]
+	if !ok {
+		return nil, 0, false
+	}
+	return tool, r.identities[name], true
+}
+
 // Unregister removes a tool by name.
 func (r *Registry) Unregister(name ToolName) {
 	r.mu.Lock()

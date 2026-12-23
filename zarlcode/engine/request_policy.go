@@ -7,7 +7,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/policy"
 )
 
-func requestDefaults(readOnly, planFirst bool) policy.RequestDefaults {
+func requestDefaults(readOnly, planFirst, unattended bool) policy.RequestDefaults {
 	defaults := policy.RequestDefaults{
 		MutationAuthorization: policy.MutationConfirm,
 		Risk:                  policy.RiskWorkspaceChange,
@@ -16,6 +16,10 @@ func requestDefaults(readOnly, planFirst bool) policy.RequestDefaults {
 	}
 	if planFirst {
 		defaults.Planning = policy.PlanningRequired
+	}
+	if unattended && !readOnly {
+		defaults.MutationAuthorization = policy.MutationAllowed
+		defaults.Confirmation = policy.ConfirmationNone
 	}
 	if readOnly {
 		defaults.Planning = policy.PlanningRequired
@@ -37,7 +41,7 @@ func (l *LiveRunner) resolveRequestPolicy(ctx context.Context, text string) (pol
 	planFirst := l.settings != nil && l.settings.PlanFirst(ctx)
 	// There is no request-interpreter dependency in the engine. Nil deliberately
 	// chooses deterministic host defaults, not a local free-text classifier.
-	return policy.ResolveRequestText(ctx, requestDefaults(readOnly, planFirst), text, nil)
+	return policy.ResolveRequestText(ctx, requestDefaults(readOnly, planFirst, l.unattended), text, nil)
 }
 
 func requestPolicyForMode(request policy.RequestPolicy, plan bool) policy.RequestPolicy {

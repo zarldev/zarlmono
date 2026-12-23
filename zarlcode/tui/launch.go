@@ -370,6 +370,7 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 		engine.WithSandbox(sb),
 		engine.WithToolEnvironment(toolEnv),
 		engine.WithComputerHeadless(p.Headless),
+		engine.WithUnattendedExecution(),
 	)
 	_ = app.AddContextCloser("live", zapp.ContextCloseFunc(live.Close))
 

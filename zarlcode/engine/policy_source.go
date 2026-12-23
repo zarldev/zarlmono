@@ -29,10 +29,11 @@ func (s *requestPolicySource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 }
 
 func (s *requestPolicySource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	if _, err := admitRequestTool(ctx, s.inner, call, s.policy); err != nil {
+	_, boundCall, _, _, err := admitRequestTool(ctx, s.inner, call, s.policy)
+	if err != nil {
 		return nil, err
 	}
-	return s.inner.Execute(ctx, call)
+	return s.inner.Execute(ctx, boundCall)
 }
 
 func (s *requestPolicySource) ForgetTask(id taskscope.ID) {
@@ -66,17 +67,17 @@ func (s *policyToolSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 }
 
 func (s *policyToolSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	tool, err := admitRequestTool(ctx, s.inner, call, s.policy)
+	tool, boundCall, registrationID, hasRegistrationID, err := admitRequestTool(ctx, s.inner, call, s.policy)
 	if err != nil {
 		return nil, err
 	}
 	use := tools.ToolUsageFromContext(ctx)
 	if s.approve != nil && requestRequiresConfirmation(tool.Definition(), s.policy, use) {
-		if err := approveExactTool(ctx, s.inner, tool, call, use, s.approve); err != nil {
+		if err := approveExactTool(ctx, s.inner, tool, boundCall, use, registrationID, hasRegistrationID, s.approve); err != nil {
 			return nil, err
 		}
 	}
-	return tool.Execute(ctx, call)
+	return tool.Execute(ctx, boundCall)
 }
 
 // ForgetTask forwards cleanup to the owner of the underlying registry view.
@@ -86,29 +87,48 @@ func (s *policyToolSource) ForgetTask(id taskscope.ID) {
 	}
 }
 
-func admitRequestTool(ctx context.Context, source tools.Iterable, call tools.ToolCall, request func() policy.RequestPolicy) (tools.Tool, error) {
+func admitRequestTool(ctx context.Context, source tools.Iterable, call tools.ToolCall, request func() policy.RequestPolicy) (tools.Tool, tools.ToolCall, uint64, bool, error) {
+	boundCall := call
+	boundCall.Arguments = tools.CloneParameters(call.Arguments)
+	if registry, ok := source.(interface {
+		ToolRegistration(tools.ToolName) (tools.Tool, uint64, bool)
+	}); ok {
+		tool, registrationID, found := registry.ToolRegistration(call.ToolName)
+		if !found {
+			return nil, tools.ToolCall{}, 0, false, tools.NotFound(call.ToolName.String(), "tool not found")
+		}
+		if err := admitConcreteTool(ctx, tool, call, request); err != nil {
+			return nil, tools.ToolCall{}, 0, false, err
+		}
+		return tool, boundCall, registrationID, true, nil
+	}
 	for tool := range source.Tools(ctx) {
-		spec := tool.Definition()
-		if spec.Name != call.ToolName {
+		if tool.Definition().Name != call.ToolName {
 			continue
 		}
-		if gate := tools.ToolGateFrom(ctx); gate != nil && !gate(spec) {
-			return nil, tools.NotFound(call.ToolName.String(), "tool is not available to this task")
+		if err := admitConcreteTool(ctx, tool, call, request); err != nil {
+			return nil, tools.ToolCall{}, 0, false, err
 		}
-		manifest := spec.Manifest
-		use := tools.ToolUsageFromContext(ctx)
-		if use == tools.ToolUsages.DIRECT {
-			// Direct exposure is effective when program is disabled too. The
-			// interpreter owns hiding reads and enforcing its nested grants.
-			manifest = spec.DirectOnly()
-		}
-		resolved := policy.ResolveToolForUse(manifest, spec, request(), policy.ToolNarrowing{}, use)
-		if !resolved.Allowed && !planArtifactAllowed(spec, request()) {
-			return nil, tools.Permission(call.ToolName.String(), "tool is denied by the current request policy")
-		}
-		return tool, nil
+		return tool, boundCall, 0, false, nil
 	}
-	return nil, tools.NotFound(call.ToolName.String(), "tool not found")
+	return nil, tools.ToolCall{}, 0, false, tools.NotFound(call.ToolName.String(), "tool not found")
+}
+
+func admitConcreteTool(ctx context.Context, tool tools.Tool, call tools.ToolCall, request func() policy.RequestPolicy) error {
+	spec := tool.Definition()
+	if gate := tools.ToolGateFrom(ctx); gate != nil && !gate(spec) {
+		return tools.NotFound(call.ToolName.String(), "tool is not available to this task")
+	}
+	manifest := spec.Manifest
+	use := tools.ToolUsageFromContext(ctx)
+	if use == tools.ToolUsages.DIRECT {
+		manifest = spec.DirectOnly()
+	}
+	resolved := policy.ResolveToolForUse(manifest, spec, request(), policy.ToolNarrowing{}, use)
+	if !resolved.Allowed && !planArtifactAllowed(spec, request()) {
+		return tools.Permission(call.ToolName.String(), "tool is denied by the current request policy")
+	}
+	return nil
 }
 
 func requestRequiresConfirmation(spec tools.ToolSpec, resolve func() policy.RequestPolicy, use tools.ToolUsage) bool {
@@ -119,13 +139,15 @@ func requestRequiresConfirmation(spec tools.ToolSpec, resolve func() policy.Requ
 	return policy.ResolveToolForUse(manifest, spec, resolve(), policy.ToolNarrowing{}, use).RequiresConfirmation
 }
 
-func approveExactTool(ctx context.Context, source tools.Iterable, admitted tools.Tool, call tools.ToolCall, use tools.ToolUsage, approve hitl.Policy) error {
+func approveExactTool(ctx context.Context, source tools.Iterable, admitted tools.Tool, call tools.ToolCall, use tools.ToolUsage, registrationID uint64, hasRegistrationID bool, approve hitl.Policy) error {
 	if approve == nil {
 		return tools.Permission(call.ToolName.String(), "tool requires approval and no approval policy is configured")
 	}
 	spec := admitted.Definition()
-	registrationID, hasRegistrationID := currentRegistrationID(source, spec.Name)
-	requestID := exactApprovalID(ctx, admitted, spec, call, use)
+	if !hasRegistrationID {
+		registrationID, hasRegistrationID = currentRegistrationID(source, spec.Name)
+	}
+	requestID := exactApprovalID(ctx, admitted, spec, call, use, registrationID, hasRegistrationID)
 	risk := hitl.RiskMedium
 	if spec.Manifest.Effect != "" || spec.AffectsWorkspace {
 		risk = hitl.RiskHigh
@@ -170,11 +192,14 @@ func currentRegistrationID(source tools.Iterable, name tools.ToolName) (uint64, 
 	return 0, false
 }
 
-func exactApprovalID(ctx context.Context, tool tools.Tool, spec tools.ToolSpec, call tools.ToolCall, use tools.ToolUsage) string {
+func exactApprovalID(ctx context.Context, tool tools.Tool, spec tools.ToolSpec, call tools.ToolCall, use tools.ToolUsage, registrationID uint64, hasRegistrationID bool) string {
 	arguments, _ := json.Marshal(tools.CloneParameters(call.Arguments))
 	identity := reflect.TypeOf(tool).String()
+	if hasRegistrationID {
+		identity = fmt.Sprintf("registration:%d", registrationID)
+	}
 	value := reflect.ValueOf(tool)
-	if value.IsValid() && value.Kind() == reflect.Pointer {
+	if !hasRegistrationID && value.IsValid() && value.Kind() == reflect.Pointer {
 		identity = fmt.Sprintf("%s:%x", identity, value.Pointer())
 	}
 	payload := fmt.Sprintf("%s|%s|%s|%s|%s|%s", taskscope.IDFrom(ctx), use, identity, spec.Name, arguments, call.ID)
