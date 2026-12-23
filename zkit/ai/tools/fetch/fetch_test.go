@@ -16,6 +16,9 @@ func TestDefinition_Shape(t *testing.T) {
 	if spec.Name != tools.ToolNameWebFetch {
 		t.Errorf("name: got %q, want %q", spec.Name, tools.ToolNameWebFetch)
 	}
+	if !spec.Manifest.Guardrails.Ignores(tools.GuardrailNameDecompose) {
+		t.Error("manifest must exclude web_fetch from decompose failure accounting")
+	}
 	if spec.Description == "" {
 		t.Error("description must not be empty")
 	}

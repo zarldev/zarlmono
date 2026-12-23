@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"iter"
 
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
@@ -111,9 +110,7 @@ func (s *modeFilteredSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 // silently retrying.
 func (s *modeFilteredSource) Execute(ctx context.Context, c tools.ToolCall) (*tools.ToolResult, error) {
 	if s.plan() && !PlanAllows(c.ToolName) {
-		return nil, fmt.Errorf(
-			"%q is not callable in PLAN mode — use set_mode to enter Build only for an authorized implementation task",
-			c.ToolName)
+		return nil, tools.Permission(c.ToolName.String(), "tool is not callable in PLAN mode — use set_mode to enter Build only for an authorized implementation task")
 	}
 	return s.inner.Execute(ctx, c)
 }

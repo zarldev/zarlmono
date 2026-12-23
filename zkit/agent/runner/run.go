@@ -179,7 +179,7 @@ iterations:
 		iterCtx, cancelIter := iterationContext(ctx, r.timeouts.iteration)
 		streamCtx, cancelStream := context.WithCancelCause(iterCtx)
 		var sr streamResult
-		call := inference.Call{Operation: "runner", Provider: r.providerName, Model: r.modelName}
+		call := inference.Call{Operation: inference.OperationRunner, Provider: r.providerName, Model: r.modelName}
 		if r.rateCard != nil {
 			call.RateCard = new(r.rateCard.Clone())
 		}

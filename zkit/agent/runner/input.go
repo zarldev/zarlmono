@@ -25,6 +25,27 @@ type ReadyInputs struct {
 	Changed     <-chan struct{}
 }
 
+// DeliveryMode describes how a consumer receives host observations. Automatic
+// delivery is the zero value to preserve the established InputSource contract;
+// explicit consumers use tools such as await to admit observations themselves.
+type DeliveryMode uint8
+
+const (
+	// DeliveryAutomatic admits ready observations at runner boundaries.
+	DeliveryAutomatic DeliveryMode = iota
+	// DeliveryExplicit leaves admission to an explicit consumer action.
+	DeliveryExplicit
+)
+
+// DeliveryCapability is a typed, consumer-owned delivery decision. It affects
+// delivery only; it never grants tool authority or changes admission scope.
+type DeliveryCapability struct {
+	Mode DeliveryMode
+}
+
+// Automatic reports whether the capability permits automatic observation delivery.
+func (c DeliveryCapability) Automatic() bool { return c.Mode == DeliveryAutomatic }
+
 // InputSource supplies parent-scoped observations without I/O. Ready does not
 // consume results. Admit is idempotent and scope checked; it records successful
 // history admission, not durable delivery or model consumption. Admit returns

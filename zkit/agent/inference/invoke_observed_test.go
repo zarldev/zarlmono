@@ -45,11 +45,11 @@ func TestInvokeObservedPresenceAndAccountingEquivalence(t *testing.T) {
 			var zero, accounted inference.Observation
 			for _, enabled := range []bool{false, true} {
 				account := inference.New()
-				scope := inference.Scope{}
+				scope := inference.Scope{Member: "reviewer"}
 				if enabled {
 					scope.Account = account
 				}
-				ctx := taskscope.WithDepth(taskscope.WithID(t.Context(), "child"), 2)
+				ctx := taskscope.WithRootID(taskscope.WithParentID(taskscope.WithDepth(taskscope.WithID(t.Context(), "child"), 2), "parent"), "root")
 				count := 0
 				err := scope.InvokeObserved(ctx, inference.Call{Operation: "custom", Provider: "provider", Model: "model"}, source, llm.CompletionRequest{}, drainObserved, func(_ context.Context, o inference.Observation) {
 					count++
@@ -73,13 +73,28 @@ func TestInvokeObservedPresenceAndAccountingEquivalence(t *testing.T) {
 				}
 			}
 			zero.Duration, accounted.Duration = 0, 0
-			if !reflect.DeepEqual(zero, accounted) || zero.TaskID != "child" || zero.Depth != 2 || zero.Operation != "custom" || zero.Provider != "provider" || zero.Model != "model" || zero.Outcome != inference.StreamOutcomes.COMPLETED {
+			if !reflect.DeepEqual(zero, accounted) || zero.TaskID != "child" || zero.Depth != 2 || zero.ParentID != "parent" || zero.RootID != "root" || zero.Operation != "custom" || zero.Provider != "provider" || zero.Model != "model" || zero.Member != "reviewer" || zero.Outcome != inference.StreamOutcomes.COMPLETED {
 				t.Fatalf("zero = %+v, accounted = %+v", zero, accounted)
 			}
 			if (zero.Usage != nil) != tc.chunk.UsageReported || !reflect.DeepEqual(zero.PricingUsage, tc.chunk.PricingUsage) || !reflect.DeepEqual(zero.Execution, tc.chunk.Execution) {
 				t.Fatalf("presence lost: %+v", zero)
 			}
 		})
+	}
+}
+func TestInvokeObservedDefaultsRootToCurrentTask(t *testing.T) {
+	var event inference.Observation
+	source := observedClient(func(context.Context, llm.CompletionRequest) llm.CompletionStream {
+		return func(yield func(llm.CompletionChunk, error) bool) { yield(llm.CompletionChunk{}, nil) }
+	})
+	ctx := taskscope.WithID(t.Context(), "root-task")
+	if err := (inference.Scope{}).InvokeObserved(ctx, inference.Call{}, source, llm.CompletionRequest{}, drainObserved, func(_ context.Context, o inference.Observation) {
+		event = o
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if event.TaskID != "root-task" || event.RootID != "root-task" || event.ParentID != "" {
+		t.Fatalf("lineage = %+v", event)
 	}
 }
 

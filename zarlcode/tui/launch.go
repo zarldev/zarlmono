@@ -338,7 +338,7 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 	m.SetContextWindow(ctxWindow)
 	m.SetSettings(settings) // ctrl+s settings overlay
 	if appearanceErr != nil {
-		m.session.SetErrorToast("appearance: " + appearanceErr.Error())
+		m.session.SetErrorToast(appearanceErr.Error())
 	}
 	m.SetProviderContext(fallback, spec)
 	m.appliedReasoning, m.appliedWindow = activeProviderPolicy(settings, spec.Name) // baseline for maybeRepoint

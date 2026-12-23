@@ -30,7 +30,11 @@ type Limits struct {
 // Reference-backed fields are borrowed until invocation returns. Admission
 // clones RateCard before provider construction or iteration; settlement owns it.
 type Call struct {
-	Operation, Provider, Model string
+	Operation Operation
+	Provider  string
+	Model     string
+	ParentID  taskscope.ID
+	RootID    taskscope.ID
 	// RateCard is an optional host-selected frozen basis, not a price estimate.
 	// It does not contribute to Snapshot usage or admission thresholds.
 	RateCard *llm.RateCard
@@ -152,6 +156,15 @@ func (s Scope) invoke(ctx context.Context, call Call, consume func(func(llm.Comp
 	if call.RateCard != nil {
 		card := call.RateCard.Clone()
 		call.RateCard = &card
+	}
+	if call.ParentID == "" {
+		call.ParentID = taskscope.ParentIDFrom(ctx)
+	}
+	if call.RootID == "" {
+		call.RootID = taskscope.RootIDFrom(ctx)
+		if call.RootID == "" {
+			call.RootID = taskscope.IDFrom(ctx)
+		}
 	}
 	record := Settlement{ID: id, Call: call, Member: s.Member, TaskID: taskscope.IDFrom(ctx), Depth: taskscope.DepthFrom(ctx), Started: time.Now(), Interrupted: true}
 	settled := false

@@ -72,6 +72,9 @@ func TestManifestInventory(t *testing.T) {
 			ins := live.Inspect(ctx)
 			assertNoInspectionErrors(t, ins)
 			surface := ins.Surface
+			if len(ins.ToolMetadata) == 0 {
+				t.Fatal("missing trusted tool metadata snapshot")
+			}
 			if len(surface.Entries) == 0 || surface.Identity != live.Inspect(ctx).Surface.Identity {
 				t.Fatal("missing or unstable inventory")
 			}

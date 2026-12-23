@@ -201,7 +201,16 @@ func (s *Source) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 // Execute runs program calls and delegates all other calls to the inner source.
 func (s *Source) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	if call.ToolName != ToolName {
-		return s.inner.Execute(ctx, call)
+		for tool := range s.inner.Tools(ctx) {
+			if tool.Definition().Name != call.ToolName {
+				continue
+			}
+			if !s.permissions(ctx, tool.Definition()).Direct {
+				return nil, tools.Permission(call.ToolName.String(), "tool is available only through program")
+			}
+			return s.inner.Execute(ctx, call)
+		}
+		return nil, tools.NotFound(call.ToolName.String(), "tool not found")
 	}
 	return programTool{source: s}.Execute(ctx, call)
 }

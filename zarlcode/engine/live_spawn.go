@@ -9,6 +9,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	boardtools "github.com/zarldev/zarlmono/zkit/agent/tools/board"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
@@ -221,9 +222,9 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		ContextWindow: window,
 		StreamIdle:    streamIdle,
 	})
-	automaticCompletion := receivesAutomaticCompletion(prov)
+	delivery := completionDeliveryFor(prov)
 	opts = append(opts,
-		spawnRunnerPromptOption(l, execution.view, agent, automaticCompletion),
+		spawnRunnerPromptOption(l, execution.view, agent, delivery, execution.request),
 		runner.WithModelIdentity(prov.Name(), model),
 		runner.WithInferenceScope(scope),
 		runner.WithCompactor(coderunner.StandardCompactor(
@@ -235,7 +236,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		// Sub-agent iterations feed the same cockpit context graph.
 		runner.WithContextBreakdown(),
 	)
-	if automaticCompletion {
+	if delivery.Automatic() {
 		opts = append(opts, runner.WithInputSource(group))
 	} else {
 		opts = append(opts, runner.WithTurnQuality(NewAgentAwareTurnQuality(nil, group)))
@@ -265,11 +266,19 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	return spawnTarget{runner: r, registry: reg}, nil
 }
 
-func spawnRunnerPromptOption(l *LiveRunner, view discoveryView, agent catalog.Agent, automaticCompletion bool) options.Option[runner.Runner] {
+func spawnRunnerPromptOption(l *LiveRunner, view discoveryView, agent catalog.Agent, delivery runner.DeliveryCapability, request policy.RequestPolicy) options.Option[runner.Runner] {
 	if agent.Name == "" {
-		return runner.WithCataloguePrompt(l.promptFunc(view, automaticCompletion))
+		return runner.WithCataloguePrompt(l.promptFunc(view, delivery, request))
 	}
-	return runner.WithCataloguePrompt(l.agentPromptFunc(view, agent, automaticCompletion))
+	return runner.WithCataloguePrompt(l.agentPromptFunc(view, agent, delivery, request))
+}
+
+func completionDeliveryFor(provider llm.Provider) runner.DeliveryCapability {
+	mode := runner.DeliveryExplicit
+	if receivesAutomaticCompletion(provider) {
+		mode = runner.DeliveryAutomatic
+	}
+	return runner.DeliveryCapability{Mode: mode}
 }
 
 func receivesAutomaticCompletion(provider llm.Provider) bool {

@@ -94,10 +94,10 @@ func auxiliarySnapshotFromResponses(responses []inference.ResponseObservation) A
 	for _, response := range responses {
 		observation := AuxiliaryObservation{Inference: response.Inference.Clone(), ResponseValid: response.Valid}
 		switch response.Inference.Operation {
-		case AuxiliaryKinds.JUDGE.String():
+		case inference.OperationJudge:
 			observation.Kind = AuxiliaryKinds.JUDGE
 			snapshot.Judge = &observation
-		case "planner":
+		case inference.OperationPlanner:
 			observation.Kind = AuxiliaryKinds.SPAWNPLANNER
 			snapshot.SpawnPlanner = &observation
 		}

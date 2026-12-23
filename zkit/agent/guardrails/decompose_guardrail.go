@@ -218,7 +218,7 @@ var (
 )
 
 // Name returns the guardrail's identifier.
-func (g *DecomposeGuardrail) Name() string { return "decompose" }
+func (g *DecomposeGuardrail) Name() string { return NameDecompose.String() }
 
 // Before hard-blocks a call before dispatch once its signature or its
 // tool has already crossed the fatal threshold in this task. This is

@@ -380,6 +380,15 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 			startedEvent.Call.Arguments = tools.CloneParameters(call.Arguments)
 		}
 	}
+
+	// Nested shell output is deliberately not streamed into the TUI. A program
+	// can batch several foreground shells, and each shell publishes cumulative
+	// previews; rendering those full snapshots competes with input handling.
+	// The completed nested result remains available to the program and parent
+	// transcript, while direct bash calls retain their live preview.
+	if nc.Name == code.ToolNameBash {
+		call.ReportOutput = nil
+	}
 	var out nestedResult
 	var result *tools.ToolResult
 	var execErr error
@@ -410,6 +419,11 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 		return out
 	}
 	callCtx := tools.ContextWithWorkspaceWaitCall(r.ctx, tools.WorkspaceWaitCall{ToolID: call.ID, ToolName: call.ToolName, ParentToolID: r.callID, Sequence: nc.Sequence})
+	usage := tools.ToolUsages.SINGLE
+	if nc.Batch {
+		usage = tools.ToolUsages.BATCH
+	}
+	callCtx = tools.ContextWithToolUsage(callCtx, usage)
 	dispatched = true
 	if r.source.manifest.local[nc.Name].Effect == tools.EffectProcess {
 		callCtx = code.ForegroundBashContext(callCtx)

@@ -12,6 +12,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/sandbox"
 	"github.com/zarldev/zarlmono/zkit/agent/sourcechain"
@@ -160,6 +161,9 @@ func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, 
 // (the registry enumerates lazily, so it's visible to the turn's schema).
 func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution turnExecution, exposure *dynamic.MCPExposure) (tools.Source, *tools.Registry, error) {
 	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary, execution.auxiliary)
+	// The admitted request owns planning requirements for the whole turn.
+	deps.PlanFirst = execution.request.Planning == policy.PlanningRequired
+	deps.PlanTool = code.ToolNameUpdatePlan
 	reg := tools.NewRegistry()
 	l.mu.Lock()
 	toolEnv := cloneStringMap(l.toolEnv)
@@ -291,7 +295,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 			return nil, nil, err
 		}
 	}
-	base := tools.Source(reg)
+	requestPolicy := func() policy.RequestPolicy { return requestPolicyForMode(execution.request, l.isPlan()) }
+	base := tools.Source(NewApprovedPolicyToolSource(reg, requestPolicy, l.approval))
 	if enableMCP && deferred && exposure != nil {
 		reserved := append([]tools.ToolName(nil), semanticHostToolNames()...)
 		for tool := range reg.Tools(ctx) {
@@ -303,16 +308,24 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 				return nil, nil, fmt.Errorf("register MCP selection tool: %w", err)
 			}
 		}
-		remote := newReservedRemoteSource(exposure.Source())
+		remote := NewApprovedPolicyToolSource(newReservedRemoteSource(exposure.Source()), requestPolicy, l.approval)
 		base = &mcpSelectionScope{Source: ComposeSources(base, remote)}
 	} else if enableMCP && l.mcpHost != nil {
-		base = ComposeSources(base, newReservedRemoteSource(l.mcpHost))
+		base = ComposeSources(base, NewApprovedPolicyToolSource(newReservedRemoteSource(l.mcpHost), requestPolicy, l.approval))
 	}
 	base = newGuidanceSource(base, execution.view.nestedSnapshot())
 	// User-defined command hooks ride the same chain as the production
 	// guardrails, appended last so they only see calls the production set
 	// already admitted. Compiled fresh per turn from the catalog snapshot, so
 	// editing a hook file takes effect on the next turn like skills do.
+	// Tool-specific retry policy comes from the trusted local manifest. Remote
+	// descriptions cannot opt themselves out of guardrail accounting.
+	for _, spec := range tools.SnapshotToolSpecs(ctx, reg) {
+		if spec.Manifest.Guardrails.Ignores(guardrails.NameDecompose) {
+			deps.DecomposeIgnoredTools = append(deps.DecomposeIgnoredTools, spec.Name)
+		}
+	}
+
 	if hg, err := hooks.NewGuardrail(l.ws.Root(), execution.view.hooks); err != nil {
 		return nil, nil, fmt.Errorf("compile hooks: %w", err)
 	} else if !hg.Empty() {
@@ -325,6 +338,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 	}
 	// Check workflow admission before any inner pre/post hooks, just as for
 	// direct calls. The outer guard cannot authorize an inner operation.
+	guarded = newRequestPolicySource(guarded, requestPolicy)
 	guarded = NewModeFilteredSource(guarded, l.isPlan)
 	if enableProgrammatic {
 		programLimits := programtools.Limits{}
@@ -458,6 +472,7 @@ func (t *turn) close(ctx context.Context) {
 // Every runner in a turn inherits the same authority and accounting scope,
 // but constructs fresh, stateful guardrails for its own tools.
 type turnExecution struct {
+	request   policy.RequestPolicy
 	recording turnOptionsFactory
 	bound     turnRecordingOptions
 	headless  bool
@@ -468,13 +483,18 @@ type turnExecution struct {
 	auxiliary *auxiliaryCollector
 }
 
-func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
+func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
+	request, err := l.resolveRequestPolicy(ctx, spec.Prompt)
+	if err != nil {
+		return nil, fmt.Errorf("resolve request policy: %w", err)
+	}
+	execution.request = request
 	if collaboration != nil {
 		execution.scope = collaboration.activation.InferenceScope()
 	}
 	scope := execution.scope
 	if execution.auxiliary == nil {
-		execution.auxiliary = &auxiliaryCollector{forward: l.auxiliaryObserved}
+		execution.auxiliary = &auxiliaryCollector{forward: l.forwardAuxiliaryObservation}
 	}
 	policy := l.resolveTurnPolicy(ctx)
 	if execution.recording != nil {
@@ -503,7 +523,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		ContextWindow: policy.target.Window,
 		StreamIdle:    policy.streamIdle,
 	})
-	automaticCompletion := receivesAutomaticCompletion(policy.target.Provider)
+	delivery := completionDeliveryFor(policy.target.Provider)
 	opts = append(opts,
 		runner.WithInferenceScope(scope),
 		runner.WithSteerer(l.queue),
@@ -560,11 +580,11 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	transition := &modeTransition{live: l, group: group}
 	visible := newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
 	opts = append(opts, runner.WithBeforeCatalogue(transition.beforeCatalogue),
-		runner.WithCataloguePrompt(l.promptFunc(view, automaticCompletion)))
+		runner.WithCataloguePrompt(l.promptFunc(view, delivery, execution.request)))
 	opts = append(opts, extraOpts...)
 	opts = append(opts, execution.bound.root...)
-	quality := newPlanAwareTurnQuality(l.planStore, l.isPlan, evidence)
-	if automaticCompletion {
+	quality := newRequestTurnQuality(l.planStore, l.isPlan, evidence, execution.request)
+	if delivery.Automatic() {
 		opts = append(opts, runner.WithInputSource(group), runner.WithTurnQuality(quality))
 	} else {
 		opts = append(opts, runner.WithTurnQuality(NewAgentAwareTurnQuality(quality, group)))

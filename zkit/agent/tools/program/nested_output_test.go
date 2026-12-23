@@ -6,6 +6,7 @@ import (
 
 	program "github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
+	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
 type bindingNestedObserver struct {
@@ -66,5 +67,31 @@ func TestProgramBindsNestedInvocationAfterStartBeforeExecute(t *testing.T) {
 	}
 	if observer.finished.Call.ExecutionID != "child-execution" || observer.finished.Call.Arguments.String("value", "") != "kept" {
 		t.Fatalf("finished event = %#v", observer.finished)
+	}
+}
+
+func TestProgramSuppressesNestedBashPreview(t *testing.T) {
+	observer := &bindingNestedObserver{}
+	inner := &fakeSource{tools: map[tools.ToolName]fakeTool{
+		code.ToolNameBash: {spec: tools.ToolSpec{Name: code.ToolNameBash, AffectsWorkspace: true, Manifest: code.BashManifest()}, fn: func(_ context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+			if call.ReportOutput != nil {
+				t.Fatalf("nested bash retained live preview callback: %#v", call)
+			}
+			return tools.Success(call.ID, "completed"), nil
+		}},
+	}}
+	source, err := program.NewSource(inner, program.WithPolicy(func(tools.ToolSpec) bool { return true }), program.WithForegroundBash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := tools.ContextWithNestedToolObserver(t.Context(), observer)
+	result, err := source.Execute(ctx, tools.ToolCall{ID: "outer", ToolName: program.ToolName, Arguments: tools.ToolParameters{
+		"script": `emit(call("bash", {"command":"printf nested"}))`,
+	}})
+	if err != nil || !result.Success {
+		t.Fatalf("program result = %#v, %v", result, err)
+	}
+	if len(observer.updates) != 0 {
+		t.Fatalf("nested bash updates = %#v, want none", observer.updates)
 	}
 }

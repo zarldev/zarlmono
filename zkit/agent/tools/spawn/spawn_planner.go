@@ -146,7 +146,7 @@ func (p *LLMSpawnPlanner) Plan(ctx context.Context, in SpawnPlanInput) (SpawnPla
 	}()
 	var body strings.Builder
 	var streamErr error
-	err := p.inference.InvokeObserved(ctx, inference.Call{Operation: "planner", Provider: p.provider.Name(), Model: p.model}, p.provider, req, func(chunks llm.CompletionStream) {
+	err := p.inference.InvokeObserved(ctx, inference.Call{Operation: inference.OperationPlanner, Provider: p.provider.Name(), Model: p.model}, p.provider, req, func(chunks llm.CompletionStream) {
 		for chunk, cerr := range chunks {
 			if cerr != nil {
 				streamErr = cerr

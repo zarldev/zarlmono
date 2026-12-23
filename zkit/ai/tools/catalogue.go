@@ -71,8 +71,7 @@ func ResolveCatalogue(ctx context.Context, source Iterable) (Catalogue, error) {
 // DirectOnly preserves classification and coordination while withdrawing all
 // nested exposure. The returned manifest owns its kinds.
 func (s ToolSpec) DirectOnly() ToolManifest {
-	m := s.Manifest
-	m.Kinds = slices.Clone(m.Kinds)
+	m := s.Manifest.Clone()
 	m.Exposure = Exposure{Direct: true}
 	m.Nested = false
 	m.Serial = m.Serial || s.DispatchBarrier || s.Access() == WorkspaceAccesses.WRITE

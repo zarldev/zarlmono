@@ -2,7 +2,7 @@
 name: reviewer
 description: Independently review zarlmono changes for correctness, regressions, ownership, lifecycle, compatibility, security boundaries, and missing consumer-visible tests.
 provider: openai-codex
-model: gpt-6.1-sol-high
+model: gpt-6.3-astra-high
 mode: verify
 ---
 

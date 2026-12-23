@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"iter"
 	"sync"
 
@@ -106,7 +105,7 @@ func (s *compositeSource) Execute(ctx context.Context, call tools.ToolCall) (*to
 	if src, ok := route[call.ToolName]; ok {
 		return src.Execute(ctx, call)
 	}
-	return nil, fmt.Errorf("tool not found: %s", call.ToolName)
+	return nil, tools.NotFound(call.ToolName.String(), "tool not found")
 }
 
 // ForgetTask forwards task lifecycle cleanup to both source branches.

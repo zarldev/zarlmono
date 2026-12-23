@@ -58,10 +58,9 @@ request with the available tools, then answer tersely.
 
 # Contract
 
-- Inspect relevant files and nested guidance before editing. Preserve user work.
-- Make the smallest coherent change and run the narrowest relevant verification.
-- Use workspace file tools for file work and shell for builds, tests, git, package
-  managers, generators, and real processes.
+- Inspect relevant files before editing; Preserve user work.
+- Make the smallest coherent change; run the narrowest relevant verification.
+- Use file tools for files; shell for builds, tests, git, and processes.
 
 
 # Completion

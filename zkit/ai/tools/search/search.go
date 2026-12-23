@@ -105,8 +105,10 @@ type page struct {
 // specFor builds the shared LLM-facing spec; backends differ only in the
 // description fragment naming their transport.
 func specFor(description string) tools.ToolSpec {
+	manifest := tools.ReadManifest(tools.ToolKinds.NETWORK, tools.ToolKinds.SEARCH)
+	manifest.Guardrails.Ignore = []tools.GuardrailName{tools.GuardrailNameDecompose}
 	return tools.ToolSpec{
-		Manifest:        tools.ReadManifest(tools.ToolKinds.NETWORK, tools.ToolKinds.SEARCH),
+		Manifest:        manifest,
 		Name:            ToolName,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description:     description,

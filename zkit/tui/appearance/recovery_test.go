@@ -49,6 +49,17 @@ func TestUnknownOverrideFallsThroughAndPickerCanRepair(t *testing.T) {
 	}
 }
 
+func TestNightInstrumentPersistsAndResolves(t *testing.T) {
+	s, _ := store(t)
+	if err := s.Set(t.Context(), appearance.Workspace("player", "workspace"), "night-instrument"); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := s.Resolve(t.Context(), "player", "workspace")
+	if err != nil || resolved.Name != "night-instrument" || resolved.Scope != "workspace" {
+		t.Fatalf("night-instrument did not resolve from persisted workspace state: %+v / %v", resolved, err)
+	}
+}
+
 func TestInterruptedEmptyStoreDoesNotPoisonResolution(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "appearance.db")
 	if err := os.WriteFile(path, nil, 0600); err != nil {

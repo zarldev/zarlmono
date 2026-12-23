@@ -9,6 +9,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/instructions"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
@@ -81,7 +82,7 @@ func selectLivePrompt(plan bool, profile PromptProfile) livePromptSelection {
 // promptFunc renders the build/plan-mode system prompt for a top-level turn.
 // Build mode may use an explicit full override; plan mode always uses the
 // embedded plan prompt. Literal preferences are reloaded each turn.
-func (l *LiveRunner) promptFunc(view discoveryView, automatic bool) runner.CataloguePrompt {
+func (l *LiveRunner) promptFunc(view discoveryView, delivery runner.DeliveryCapability, request policy.RequestPolicy) runner.CataloguePrompt {
 	return func(ctx context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		l.mu.Lock()
 		plan := l.target.Plan || l.readOnly
@@ -101,16 +102,16 @@ func (l *LiveRunner) promptFunc(view discoveryView, automatic bool) runner.Catal
 			l.renderedControl = observation
 			l.mu.Unlock()
 		}
-		return withDeliveryNotice(text, roster, automatic), err
+		return withDeliveryNotice(withRequestPolicyNotice(text, requestPolicyForMode(request, plan)), roster, delivery.Automatic()), err
 	}
 }
 
-func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, automatic bool) runner.CataloguePrompt {
+func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, delivery runner.DeliveryCapability, request policy.RequestPolicy) runner.CataloguePrompt {
 	return func(_ context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		resolved := home.ResolveBuildPrompt(prompts.System)
 		roster := promptTools(catalogue)
 		text, err := RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, resolved.Preferences)
-		return withDeliveryNotice(text, roster, automatic), err
+		return withDeliveryNotice(withRequestPolicyNotice(text, requestPolicyForMode(request, l.isPlan())), roster, delivery.Automatic()), err
 	}
 }
 

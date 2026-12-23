@@ -12,6 +12,8 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
+	"github.com/zarldev/zarlmono/zkit/agent/hitl"
+	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	programtools "github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -71,6 +73,9 @@ type LiveRunner struct {
 	// target, plan and operational state. Lock order: context.mu (when needed),
 	// publication, then component locks. Never hold it while waiting for a turn.
 	publication sync.Mutex
+	// inferenceMu guards bounded, redacted auxiliary metadata retained for inspection.
+	inferenceMu       sync.Mutex
+	inferenceMetadata []inference.InferenceMetadataSnapshot
 
 	// mu guards the hot-swappable run target. A turn snapshots target under the
 	// lock at start, so an update takes effect on the next turn.
@@ -103,6 +108,8 @@ type LiveRunner struct {
 	// its optional LLM provider/model) live at turn start. nil keeps the
 	// default tiered compactor.
 	settings *Settings
+	// approval is an optional host-owned exact-operation approval policy.
+	approval hitl.Policy
 
 	// toolOutputSink persists full, untruncated tool results for the history
 	// viewer. nil disables capture.
@@ -179,6 +186,13 @@ type LiveRunner struct {
 // WithSettings configures live preference resolution.
 func WithSettings(s *Settings) options.Option[LiveRunner] {
 	return func(l *LiveRunner) { l.settings = s }
+}
+
+// WithApprovalPolicy configures host approval for operations whose resolved
+// request policy requires confirmation. A nil policy preserves descriptive-only
+// confirmation for compatibility.
+func WithApprovalPolicy(approval hitl.Policy) options.Option[LiveRunner] {
+	return func(l *LiveRunner) { l.approval = approval }
 }
 
 // WithToolOutputSink configures full tool-result capture to the session's
@@ -459,12 +473,21 @@ func (l *LiveRunner) SetPlanMode(on bool) {
 	l.mu.Unlock()
 }
 
-// isPlan reports the current PLAN-mode flag (read by the mode-filtered
-// source on each dispatch).
-func (l *LiveRunner) isPlan() bool {
+// workflowPhase reports the current host-owned workflow phase. It is kept
+// separate from tool manifests and delegated profile modes.
+func (l *LiveRunner) workflowPhase() WorkflowPhase {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.target.Plan || l.readOnly
+	if l.target.Plan || l.readOnly {
+		return WorkflowPlan
+	}
+	return WorkflowExecute
+}
+
+// isPlan reports whether the current workflow phase is PLAN (read by the
+// mode-filtered source on each dispatch).
+func (l *LiveRunner) isPlan() bool {
+	return l.workflowPhase().IsPlan()
 }
 
 // SetContextWindow overrides the compactor's context window (tokens) — set

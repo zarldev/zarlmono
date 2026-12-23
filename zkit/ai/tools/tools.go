@@ -32,6 +32,17 @@ func (id ToolCallID) String() string { return string(id) }
 // String returns the string representation.
 func (n ToolName) String() string { return string(n) }
 
+// GuardrailName is a typed identifier for a guardrail's host policy.
+type GuardrailName string
+
+// String returns the value of the guardrail name.
+func (n GuardrailName) String() string { return string(n) }
+
+// Canonical guardrail names shared by manifests and guardrail implementations.
+const (
+	GuardrailNameDecompose GuardrailName = "decompose"
+)
+
 // Iterable is the read side of a tool source: a cheap, read-only snapshot of
 // the tools currently visible to a single runner iteration. Implementations
 // must not perform I/O, block on work, mutate state, or hold a lock that an
@@ -704,12 +715,14 @@ type Tool interface {
 // Provider grouping lets profile systems whitelist all tools from a
 // source without enumerating tool names individually.
 type Registry struct {
-	mu        sync.RWMutex
-	tools     map[ToolName]Tool
-	providers map[ToolName]string // tool name → provider tag
-	version   int
-	specs     []ToolSpec // memoized ToolSpecs output; nil = stale
-	descStore DescriptionStore
+	mu         sync.RWMutex
+	tools      map[ToolName]Tool
+	providers  map[ToolName]string // tool name → provider tag
+	identities map[ToolName]uint64 // opaque identity of the current registration
+	nextID     uint64
+	version    int
+	specs      []ToolSpec // memoized ToolSpecs output; nil = stale
+	descStore  DescriptionStore
 }
 
 // NewRegistry creates a registry. Pass tools to register them inline:
@@ -717,8 +730,9 @@ type Registry struct {
 //	reg := tools.NewRegistry(&myTool{}, &otherTool{})
 func NewRegistry(tools ...Tool) *Registry {
 	r := &Registry{
-		tools:     make(map[ToolName]Tool),
-		providers: make(map[ToolName]string),
+		tools:      make(map[ToolName]Tool),
+		providers:  make(map[ToolName]string),
+		identities: make(map[ToolName]uint64),
 	}
 	for _, t := range tools {
 		if err := r.register(t, ""); err != nil {
@@ -751,6 +765,8 @@ func (r *Registry) register(tool Tool, provider string) error {
 	name := tool.Definition().Name
 	r.mu.Lock()
 	r.tools[name] = tool
+	r.nextID++
+	r.identities[name] = r.nextID
 	if provider != "" {
 		r.providers[name] = provider
 	} else {
@@ -762,11 +778,21 @@ func (r *Registry) register(tool Tool, provider string) error {
 	return nil
 }
 
+// RegistrationID returns the opaque identity of the current registration.
+// A new identity is assigned on every registration, including replacement.
+func (r *Registry) RegistrationID(name ToolName) (uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.identities[name]
+	return id, ok
+}
+
 // Unregister removes a tool by name.
 func (r *Registry) Unregister(name ToolName) {
 	r.mu.Lock()
 	delete(r.tools, name)
 	delete(r.providers, name)
+	delete(r.identities, name)
 	r.version++
 	r.invalidateSpecsLocked()
 	r.mu.Unlock()
@@ -780,6 +806,7 @@ func (r *Registry) UnregisterProvider(provider string) {
 	for name, p := range r.providers {
 		if p == provider {
 			delete(r.tools, name)
+			delete(r.identities, name)
 			delete(r.providers, name)
 			removed = true
 		}

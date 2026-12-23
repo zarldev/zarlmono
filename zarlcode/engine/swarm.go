@@ -146,7 +146,7 @@ func (r *RuntimeReservation) runSwarmActivation(ctx context.Context, activation 
 			return nil, setupErr
 		}
 		finish = end
-		turn, setupErr := r.owner.buildTurn(runCtx, turnExecution{recording: recording}, &swarmTurn{activation: activation, coordinator: coordinator}, runner.WithContextBreakdown())
+		turn, setupErr := r.owner.buildTurn(runCtx, spec, turnExecution{recording: recording}, &swarmTurn{activation: activation, coordinator: coordinator}, runner.WithContextBreakdown())
 		if setupErr != nil {
 			return nil, setupErr
 		}

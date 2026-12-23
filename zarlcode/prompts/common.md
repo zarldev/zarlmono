@@ -15,10 +15,12 @@ Your tools are provided through the tool interface this turn — that is the sou
 truth, not remembered names: offered means available; absent means unavailable;
 schema/description overrides prompt memory.
 {{- if .ProgrammaticTools }}
-One investigation = ONE `program` invocation. Gather known reads, ranges and searches
-in one `call_many`, not separate calls per file or range. Reuse results in the script;
-run dependent steps sequentially and `emit` once. Split only for limits, new evidence
-or a decision. Keep mutations sequential and within the active workflow.
+ONE `program` invocation per investigation. Use `call_many` for independent
+read-only calls; never put mutations in it. Use sequential `call("bash", args)`
+for ordered shell work;
+{{- if .ProgramEdit }}use sequential `call("edit", args)` calls with fresh anchors.{{- else }}keep file edits direct.{{- end }} Reuse results;
+run dependent calls sequentially and `emit` once. Split only for limits or new evidence.
+Keep mutations sequential within the active workflow.
 {{- else }} Keep calls narrow and literal, with
 one clear action per call. When supported, batch independent reads, searches, and
 status checks. Run dependent calls and mutations sequentially, and only when the

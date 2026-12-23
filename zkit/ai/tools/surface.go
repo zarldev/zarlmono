@@ -53,7 +53,7 @@ func DescribeSurface(specs []ToolSpec, exposure func(ToolSpec) Exposure, authori
 			return Surface{}, fmt.Errorf("encode schema for %q: %w", spec.Name, err)
 		}
 		entry := SurfaceEntry{Name: spec.Name, Exposure: exposure(spec), SchemaBytes: len(schema), DescriptionBytes: len(spec.Description)}
-		entry.Manifest = spec.Manifest
+		entry.Manifest = spec.Manifest.Clone()
 		entry.Manifest.Kinds = DirectManifest(spec.Manifest.Kinds...).Kinds
 		entry.Manifest.Exposure = entry.Exposure
 		entry.Access, entry.Mutates, entry.AffectsWorkspace, entry.DispatchBarrier = spec.Access(), spec.Mutates, spec.AffectsWorkspace, spec.DispatchBarrier

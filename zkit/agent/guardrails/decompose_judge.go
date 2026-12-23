@@ -129,7 +129,7 @@ func (j *LLMVerdictJudge) Judge(ctx context.Context, in VerdictInput) (Verdict, 
 	}()
 	var body strings.Builder
 	var streamErr error
-	err := j.inference.InvokeObserved(ctx, inference.Call{Operation: "judge", Provider: j.provider.Name(), Model: j.model}, j.provider, req, func(chunks llm.CompletionStream) {
+	err := j.inference.InvokeObserved(ctx, inference.Call{Operation: inference.OperationJudge, Provider: j.provider.Name(), Model: j.model}, j.provider, req, func(chunks llm.CompletionStream) {
 		for chunk, cerr := range chunks {
 			if cerr != nil {
 				streamErr = cerr

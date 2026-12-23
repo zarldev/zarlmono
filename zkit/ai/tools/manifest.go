@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"slices"
 	"strings"
 )
@@ -14,7 +15,10 @@ type ToolManifest struct {
 	Serial   bool
 	RootOnly bool
 	Effect   EffectKind
-	Cache    CachePolicy
+	// Guardrails declares tool-specific guardrail participation. It is host
+	// policy, not model authority; remote descriptions cannot supply it.
+	Guardrails GuardrailPolicy
+	Cache      CachePolicy
 	// Signature narrows the nested argument surface (for example, no background).
 	Signature string
 	// Example is model guidance, not part of semantic result identity.
@@ -27,6 +31,36 @@ type CachePolicy struct {
 	HistoricalOnly bool
 	AllowReuse     bool
 	AllowReplay    bool
+}
+
+// GuardrailPolicy describes typed tool-specific guardrail participation.
+type GuardrailPolicy struct {
+	Ignore []GuardrailName
+}
+
+// Ignores reports whether this policy excludes a named guardrail.
+func (p GuardrailPolicy) Ignores(name GuardrailName) bool {
+	return name != "" && slices.Contains(p.Ignore, name)
+}
+
+// Clone returns an owned copy of manifest metadata.
+func (m ToolManifest) Clone() ToolManifest {
+	m.Kinds = slices.Clone(m.Kinds)
+	m.Guardrails.Ignore = slices.Clone(m.Guardrails.Ignore)
+	return m
+}
+
+// SnapshotToolSpecs resolves the current tool definitions into an owned snapshot.
+// The caller controls the source trust boundary; this function does not promote
+// remote descriptions into host policy.
+func SnapshotToolSpecs(ctx context.Context, source Iterable) []ToolSpec {
+	var specs []ToolSpec
+	for tool := range source.Tools(ctx) {
+		spec := tool.Definition()
+		spec.Manifest = spec.Manifest.Clone()
+		specs = append(specs, spec)
+	}
+	return specs
 }
 
 // KindFilter combines required, alternative and excluded facets. Empty
@@ -145,6 +179,7 @@ func (s Surface) Filter(f KindFilter) []SurfaceEntry {
 	for _, entry := range s.Entries {
 		if entry.Manifest.Matches(f) {
 			entry.Manifest.Kinds = slices.Clone(entry.Manifest.Kinds)
+			entry.Manifest.Guardrails.Ignore = slices.Clone(entry.Manifest.Guardrails.Ignore)
 			out = append(out, entry)
 		}
 	}

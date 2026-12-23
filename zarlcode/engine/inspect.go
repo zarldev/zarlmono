@@ -9,12 +9,18 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
+	"github.com/zarldev/zarlmono/zkit/agent/inference"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
+
+func inspectionRequestPolicy(plan bool) policy.RequestPolicy {
+	return policy.ResolveRequest(requestDefaults(plan, false), policy.RequestProposal{})
+}
 
 // measureSurface runs only on explicit inspection, after late registration.
 // Local read tools can be hidden by program; remote and control definitions
@@ -50,6 +56,14 @@ type Inspection struct {
 	Guardrails    guardrails.Deps
 	MCPActive     bool
 	Tools         []tools.ToolSpec
+	// ToolMetadata is the owned trusted manifest snapshot used by diagnostics.
+	ToolMetadata []tools.ToolSpec
+	// InferenceMetadata is a bounded, redacted snapshot of recent auxiliary calls.
+	// It contains no prompts, arguments, credentials, or host policy internals.
+	InferenceMetadata []inference.InferenceMetadataSnapshot
+	// RequestPolicy is the host-resolved request projection used for diagnostics;
+	// it is not an execution grant and cannot widen the live tool gate.
+	RequestPolicy policy.RequestPolicy
 	// Surface also measures nested definitions omitted from the direct roster.
 	// It describes exposure, not runtime authorization or cache freshness.
 	Surface tools.Surface
@@ -85,6 +99,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	defer l.admission.leave()
 	l.mu.Lock()
 	ins.PlanMode = l.target.Plan || l.readOnly
+	ins.RequestPolicy = inspectionRequestPolicy(ins.PlanMode)
 	provider := l.target.Provider
 	webSearch := l.target.WebSearch
 	ins.SpawnDepth = l.target.SpawnDepth
@@ -103,12 +118,16 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	ins.Errors = view.diagnostics()
 
 	ins.Guardrails = l.guardrailDeps(ctx)
+	if ins.Guardrails.PlanFirst {
+		ins.RequestPolicy.Planning = policy.PlanningRequired
+	}
 	ins.MCPActive = mcp != nil
 	ins.Skills = slices.Clone(view.skills)
+	ins.InferenceMetadata = l.inspectionInferenceMetadata()
 	ins.Agents = slices.Clone(view.agents)
 	ins.Hooks = slices.Clone(view.hooks)
 
-	execution := turnExecution{view: view, profiles: newProfileLimits(view)}
+	execution := turnExecution{request: ins.RequestPolicy, view: view, profiles: newProfileLimits(view)}
 	src, reg, err := l.source(ctx, webSearch, execution, l.mcpExposure)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "source: "+err.Error())
@@ -123,6 +142,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	dummy := runner.New(inspectorClient{}, runner.WithTools(visible), runner.WithPrompt(runner.StaticPrompt("")), runner.WithSink(runner.NopSink{}))
 	l.registerSpawnTools(ctx, reg, dummy, group, nil, ins.SpawnDepth, ins.SpawnMaxIter, execution)
 
+	ins.ToolMetadata = tools.SnapshotToolSpecs(ctx, visible)
 	catalogue, err := tools.ResolveCatalogue(ctx, visible)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "cannot resolve tool catalogue")
@@ -140,7 +160,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	if err != nil {
 		ins.Errors = append(ins.Errors, "prompt: "+err.Error())
 	} else {
-		prompt = withDeliveryNotice(prompt, roster, receivesAutomaticCompletion(provider))
+		prompt = withDeliveryNotice(withRequestPolicyNotice(prompt, ins.RequestPolicy), roster, completionDeliveryFor(provider).Automatic())
 		ins.PromptSystem = prompt
 		ins.PromptStack = buildPromptStackWithSources(selection.Name, selection.Body, prompt, promptStackSources{
 			BodySource:            selection.BodySource,

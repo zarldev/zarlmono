@@ -288,3 +288,48 @@ func TestSmallTaskStaysInBuild(t *testing.T) {
 }
 
 var _ tools.ToolName = engine.ToolNameSetMode
+
+func TestPlanModeAllowsOnlyPlanArtifactWrites(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		t.Run(strconv.FormatBool(readOnly), func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			root := t.TempDir()
+			requests := 0
+			provider := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+				requests++
+				if requests == 1 {
+					if !requestHasTool(req, "save_plan") || !requestHasTool(req, "save_plan_append") {
+						t.Error("PLAN artifact tools were not exposed")
+					}
+					return modeCalls(
+						namedModeCall("plan", "save_plan", `{"name":"proposal","content":"plan"}`),
+						namedModeCall("append", "save_plan_append", `{"name":"proposal","content":" appended"}`),
+						namedModeCall("write", "write", `{"path":"ordinary.txt","content":"denied"}`),
+					)
+				}
+				if !strings.Contains(modeResult(req.Messages, "write"), "permission") {
+					t.Errorf("ordinary write error lost permission kind: %s", modeResult(req.Messages, "write"))
+				}
+				return modeCalls()
+			})
+			var opts []options.Option[engine.LiveRunner]
+			if readOnly {
+				opts = append(opts, engine.WithReadOnlyTasks())
+			}
+			live := modeLive(t, root, provider, opts...)
+			if !readOnly {
+				live.SetPlanMode(true)
+			}
+			if err := live.RunTurn(t.Context(), "plan this"); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(root, ".zarlcode/plans/proposal.md"))
+			if err != nil || string(data) != "plan appended" {
+				t.Fatalf("plan artifact=%q err=%v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "ordinary.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("ordinary write escaped PLAN mode: %v", err)
+			}
+		})
+	}
+}
