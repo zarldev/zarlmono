@@ -5,6 +5,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -285,6 +286,9 @@ func TestApprovedPolicyToolSourceBindsDecisionToOperationAndRegistration(t *test
 	})
 	if err != nil || result == nil || !result.Success || executions != 1 || review.ID == "" {
 		t.Fatalf("result=%+v err=%v executions=%d review=%+v", result, err, executions, review)
+	}
+	if got := review.Payload["arguments"]; !reflect.DeepEqual(got, tools.ToolParameters{"path": "fixture.go"}) {
+		t.Fatalf("approval arguments=%#v, want cloned call arguments", got)
 	}
 
 	if err := reg.Register(policyMarkerTool(tools.ToolSpec{Name: "replace", Mutates: true}, &executions)); err != nil {
