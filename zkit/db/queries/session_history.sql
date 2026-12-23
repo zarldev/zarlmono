@@ -32,7 +32,7 @@ WITH RECURSIVE chain(id, parent_id, value_id, depth) AS (
     UNION ALL
     SELECT n.id, n.parent_id, n.value_id, c.depth + 1
     FROM chain c JOIN session_history_nodes n ON n.id = c.parent_id
-    WHERE c.parent_id <> '' AND c.depth < 128
+    WHERE c.parent_id <> '' AND n.id <> sqlc.arg(verified_head) AND c.depth < 128
 )
 SELECT c.id, c.parent_id, c.value_id,
        CAST(CASE WHEN typeof(v.payload) = 'blob' AND length(v.payload) <= 8192 THEN v.payload END AS BLOB) AS payload,

@@ -17,6 +17,10 @@ type HistoryCheckpoint struct {
 	Checkpoint SessionCheckpoint
 	Entries    []TranscriptEntry
 	State      []byte
+	// WriterWaitLimit bounds contention only. Zero keeps the caller's deadline.
+	WriterWaitLimit time.Duration
+	// Progress is optional and must be fresh for each attempt.
+	Progress *CheckpointProgress
 }
 
 // CommitBeforeTurn atomically publishes a guarded recovery row, transcript,
@@ -49,7 +53,24 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		return SessionContentVersion{}, ErrCheckpointCorrupt
 	}
 	checkpoint.CreatedAt = time.Now().Truncate(time.Millisecond)
-	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
+	var proof *verifiedReplay
+	waitCtx := ctx
+	if boundary.WriterWaitLimit > 0 {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, boundary.WriterWaitLimit)
+		defer cancel()
+	}
+	started := time.Now()
+	progress := boundary.Progress
+	if progress != nil {
+		progress.waiting.Store(true)
+		defer progress.finishWait(started)
+	}
+	version, err := s.writeWithWriterDeadline(ctx, waitCtx, record.ID, expected, func(tx *Store) error {
+		if progress != nil {
+			progress.finishWait(started)
+			tx.progress = progress
+		}
 		metadata, err := tx.q.GetSessionTranscript(ctx, record.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = ErrNotFound
@@ -123,6 +144,10 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		if err != nil {
 			return err
 		}
+		proof, err = tx.replayBoundary(ctx, checkpoint.History.ReplayHead)
+		if err != nil {
+			return err
+		}
 		checkpoint.Checksum = checkpointChecksum(checkpoint)
 		if err := tx.publishCheckedCheckpoint(ctx, checkpoint, boundary.Entries); err != nil {
 			return err
@@ -136,6 +161,18 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		if err := tx.saveSessionAuxiliaryProviderAccounting(ctx, record.ID, accounting.Auxiliaries); err != nil {
 			return err
 		}
-		return tx.saveSessionManualProviderAccounting(ctx, record.ID, accounting.Manual)
+		if err := tx.saveSessionManualProviderAccounting(ctx, record.ID, accounting.Manual); err != nil {
+			return err
+		}
+		// A trigger may change immutable rows during publication. Do not
+		// commit a checkpoint whose verification was invalidated mid-write.
+		if proof != nil && proof.epoch != tx.writer.epoch.Load() {
+			return ErrCheckpointCorrupt
+		}
+		return nil
 	})
+	if err == nil && proof != nil {
+		s.writer.last.Store(proof)
+	}
+	return version, err
 }

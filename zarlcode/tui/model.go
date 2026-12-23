@@ -159,7 +159,7 @@ type UI struct {
 	sessionPersistQueue          []sessionPersistOp
 	sessionPersistRunning        bool
 	sessionPersistCurrent        *sessionPersistOp
-	lastBeforeSave               time.Duration
+	beforeProcessing             time.Duration // exponentially weighted, session-local, excluding writer wait
 	persistenceClosed            bool
 }
 

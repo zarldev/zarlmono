@@ -18,6 +18,8 @@ type TurnWrite struct {
 	Exact      bool
 	History    []db.SessionHistoryBatch
 	Accounting db.SessionAccountingBatch
+	// BeforeProgress, when supplied, belongs to this attempt only.
+	BeforeProgress *db.CheckpointProgress
 }
 
 // MaxTurnSaveTime bounds a single durable save, leaving time for dependent
@@ -47,15 +49,19 @@ func (w TurnWrite) SaveBudget() time.Duration {
 	return min(MaxTurnSaveTime, 2*time.Second+time.Duration(min(bytes, maxBytes))*time.Second/(64<<20)+time.Duration(entries)*time.Second/4096)
 }
 
-// BeforeBudget also covers verification of replay no longer visible in the
-// current transcript. Use the last successful save for this session, not queue
-// wait or model time. A cold exact save must tolerate a compacted long thread.
+// Limit SQLite contention independently of verification. A larger history
+// should never make the UI wait longer for an unrelated writer.
+const beforeWriterWait = 4 * time.Second
+
+// BeforeBudget allows for the session's recent processing time (excluding
+// waiting for the writer) plus admission, within the overall shutdown bound.
 func (w TurnWrite) BeforeBudget(previous time.Duration) time.Duration {
-	budget := w.SaveBudget()
+	budget := max(w.SaveBudget(), 3*min(max(previous, 0), MaxTurnSaveTime))
 	if w.Exact {
-		budget = max(budget, 5*time.Second)
+		// A compact transcript may still need a full replay scan on restart.
+		budget = max(budget, 5*time.Second) + beforeWriterWait
 	}
-	return min(MaxTurnSaveTime, max(budget, 3*min(max(previous, 0), MaxTurnSaveTime)))
+	return min(MaxTurnSaveTime, budget)
 }
 
 // Before commits the pending prompt, recovery row and immutable checkpoint
@@ -77,6 +83,8 @@ func (w TurnWrite) Before(ctx context.Context, store *db.Store, input rewind.Cap
 	if err != nil {
 		return db.SessionContentVersion{}, err
 	}
+	checkpoint.WriterWaitLimit = beforeWriterWait
+	checkpoint.Progress = w.BeforeProgress
 	w.Record.ContextJSON, err = rewind.ClaimResume(w.Record.ContextJSON, input.ID)
 	if err != nil {
 		return db.SessionContentVersion{}, err

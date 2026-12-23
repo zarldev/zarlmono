@@ -19,7 +19,15 @@ func (m *UI) drawInputActivity(scr uv.Screen, area uv.Rectangle) {
 			label := "Pending…"
 			if row := m.sessionPersistCurrent; row != nil && row.before != nil && row.beforeGeneration == op.generation && row.before.saveNanos.Load() == 0 {
 				if elapsed := time.Since(row.before.enqueued) - row.before.queueWait; elapsed >= time.Second {
-					label = "Saving checkpoint… " + elapsed.Round(time.Second).String()
+					stats := row.before.progress.Snapshot()
+					switch {
+					case stats.WaitingForWriter:
+						label = "Waiting for database writer… " + elapsed.Round(time.Second).String()
+					case stats.ReplayLinks > 0:
+						label = "Saving checkpoint… " + itoa(int(stats.ReplayLinks)) + " links verified"
+					default:
+						label = "Saving checkpoint… " + elapsed.Round(time.Second).String()
+					}
 				}
 			}
 			label = ansi.Truncate(label, area.Dx()-4, "…")

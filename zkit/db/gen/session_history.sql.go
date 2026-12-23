@@ -205,7 +205,7 @@ WITH RECURSIVE chain(id, parent_id, value_id, depth) AS (
     UNION ALL
     SELECT n.id, n.parent_id, n.value_id, c.depth + 1
     FROM chain c JOIN session_history_nodes n ON n.id = c.parent_id
-    WHERE c.parent_id <> '' AND c.depth < 128
+    WHERE c.parent_id <> '' AND n.id <> ?2 AND c.depth < 128
 )
 SELECT c.id, c.parent_id, c.value_id,
        CAST(CASE WHEN typeof(v.payload) = 'blob' AND length(v.payload) <= 8192 THEN v.payload END AS BLOB) AS payload,
@@ -213,6 +213,11 @@ SELECT c.id, c.parent_id, c.value_id,
 FROM chain c LEFT JOIN session_history_values v ON v.id = c.value_id
 ORDER BY c.depth
 `
+
+type ListHistoryChainPageParams struct {
+	Head         string
+	VerifiedHead string
+}
 
 type ListHistoryChainPageRow struct {
 	ID       string
@@ -224,8 +229,8 @@ type ListHistoryChainPageRow struct {
 
 // Walk IDs only: carrying large replay payloads through recursion and sorting
 // copies them repeatedly. Bound inline data to 128 x 8 KiB, as for transcripts.
-func (q *Queries) ListHistoryChainPage(ctx context.Context, head string) ([]ListHistoryChainPageRow, error) {
-	rows, err := q.db.QueryContext(ctx, listHistoryChainPage, head)
+func (q *Queries) ListHistoryChainPage(ctx context.Context, arg ListHistoryChainPageParams) ([]ListHistoryChainPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, listHistoryChainPage, arg.Head, arg.VerifiedHead)
 	if err != nil {
 		return nil, err
 	}

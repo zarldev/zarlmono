@@ -52,8 +52,8 @@ func TestBeforeSaveBudgetAndRecovery(t *testing.T) {
 				if calls.Load() != 0 {
 					t.Error("provider started without a commit")
 				}
-				if !tc.expired && !strings.Contains(f.ui.View().Content, "Saving checkpoint") {
-					t.Error("missing checkpoint progress")
+				if !tc.expired && !strings.Contains(f.ui.View().Content, "Waiting for database writer") {
+					t.Error("missing writer wait progress")
 				}
 				if err := conn.Close(); err != nil {
 					t.Fatal(err)
@@ -63,6 +63,9 @@ func TestBeforeSaveBudgetAndRecovery(t *testing.T) {
 				p := f.ui.PerformanceDiagnostics()
 				if p.BeforeSaveFailed != tc.expired || p.BeforeSaveDuration <= 0 || p.BeforeSaveBudget <= 2*time.Second || p.BeforeSaveBudget > engine.MaxTurnSaveTime {
 					t.Fatalf("save=%s budget=%s failed=%t", p.BeforeSaveDuration, p.BeforeSaveBudget, p.BeforeSaveFailed)
+				}
+				if wait := p.BeforeCheckpoint.WriterWait; wait <= 0 || wait >= p.BeforeSaveBudget {
+					t.Fatalf("wait %s not isolated from total budget %s", wait, p.BeforeSaveBudget)
 				}
 				if tc.expired {
 					if p.TaskID != "" || p.Settled || p.Attempts != 0 {
@@ -103,6 +106,9 @@ func TestBeforeLongReplayRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	settleRewindTurn(t, f, "second")
+	if stats := f.ui.PerformanceDiagnostics().BeforeCheckpoint; stats.ReplayLinks < 257 || stats.ReplayBytes < 257*8192 {
+		t.Fatalf("missing replay verification statistics: %+v", stats)
+	}
 	if err := f.ui.CloseSessionPersistence(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -177,8 +177,13 @@ func (s *Store) SaveCheckpointSourceVersioned(ctx context.Context, record Sessio
 // writeSessionVersioned owns the writer lock, check, mutation and resulting
 // observation. mutate must use transaction-bound methods, never start a new tx.
 func (s *Store) writeSessionVersioned(ctx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
+	return s.writeWithWriterDeadline(ctx, ctx, id, expected, mutate)
+}
+
+// waitCtx bounds only admission. The transaction and commit use the parent.
+func (s *Store) writeWithWriterDeadline(ctx, waitCtx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
 	var version SessionContentVersion
-	err := s.withSettlementWriter(ctx, func(tx *Store) error {
+	err := s.withSettlementWriter(ctx, waitCtx, func(tx *Store) error {
 		if err := tx.compareSessionVersion(ctx, id, expected); err != nil {
 			return err
 		}

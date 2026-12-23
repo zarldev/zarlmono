@@ -32,8 +32,9 @@ type beforeTurn struct {
 	captureStarted time.Time
 	enqueued       time.Time
 	queueWait      time.Duration // set by the UI when this row reaches the FIFO head
-	previousSave   time.Duration // last successful BEFORE for this session
-	saveNanos      atomic.Int64  // published before dispatch or failure delivery
+	previousSave   time.Duration // recent processing time for this session
+	progress       db.CheckpointProgress
+	saveNanos      atomic.Int64 // published before dispatch or failure delivery
 	budgetNanos    atomic.Int64
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
@@ -167,16 +168,6 @@ type beforeTurnFailedMsg struct {
 	checkpointSaved bool
 }
 
-// saveBeforeTurn publishes the guarded recovery row, immutable history and BEFORE
-// checkpoint in one transaction. Retained batches are acknowledged only afterward.
-func saveBeforeTurn(ctx context.Context, store *db.Store, snapshot *sessionSnapshot, input rewind.CaptureInput, expectedActive string, expectedSource db.SessionContentVersion) (db.SessionContentVersion, error) {
-	version, err := snapshot.turnWrite().Before(ctx, store, input, expectedActive, expectedSource)
-	if err == nil {
-		snapshot.acknowledgeHistory()
-	}
-	return version, err
-}
-
 func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot *sessionSnapshot) (tea.Msg, error) {
 	reservation := b.runtimeReservation()
 	if b.swarm == nil {
@@ -253,15 +244,19 @@ func (b *beforeTurn) save(ctx context.Context, store *db.Store, snapshot *sessio
 		return err
 	}
 	snapshot.record.Provider, snapshot.record.Model = input.Target.Provider, input.Target.Model
-	budget := snapshot.turnWrite().BeforeBudget(b.previousSave)
+	write := snapshot.turnWrite()
+	write.BeforeProgress = &b.progress
+	budget := write.BeforeBudget(b.previousSave)
 	b.budgetNanos.Store(budget.Nanoseconds())
 	saveCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	expected := b.expectedSource.expected()
-	version, err := saveBeforeTurn(saveCtx, store, snapshot, input, b.expectedActive, expected)
+	version, err := write.Before(saveCtx, store, input, b.expectedActive, expected)
 	if err != nil {
 		return fmt.Errorf("save BEFORE checkpoint: %w", err)
 	}
+	// Never acknowledge retained batches until the checkpoint commits.
+	snapshot.acknowledgeHistory()
 	b.sourceWritten.Store(&sourceWrite{before: expected, after: version})
 	return nil
 }

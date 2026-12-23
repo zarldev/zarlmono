@@ -9,6 +9,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/tui/teasink"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
+	"github.com/zarldev/zarlmono/zkit/db"
 )
 
 // PerformanceDiagnostics describes the current or last root task, excluding descendants.
@@ -42,6 +43,8 @@ type PerformanceDiagnostics struct {
 	BeforeSaveDuration time.Duration
 	// BeforeSaveBudget is the workload allowance, excluding capture and queue time.
 	BeforeSaveBudget time.Duration
+	// BeforeCheckpoint separates contention from actual replay verification.
+	BeforeCheckpoint db.CheckpointStats
 	// BeforeSaveFailed distinguishes failed recovery writes from previous model activity.
 	BeforeSaveFailed bool
 	// LastInputFrame is the latest UI key/paste to frame construction time, not terminal paint.
@@ -60,6 +63,7 @@ func (m *UI) observeBeforeSaveTiming() {
 	m.session.Run.performance.BeforeQueueDuration = current.before.queueWait
 	m.session.Run.performance.BeforeSaveDuration = time.Duration(current.before.saveNanos.Load())
 	m.session.Run.performance.BeforeSaveBudget = time.Duration(current.before.budgetNanos.Load())
+	m.session.Run.performance.BeforeCheckpoint = current.before.progress.Snapshot()
 }
 
 // PerformanceDiagnostics returns an owned transient snapshot for the current or last root task.
@@ -117,10 +121,18 @@ func (s *Session) observeIterationTiming(e teasink.IterationCompletedMsg) {
 	p.ToolSurface = e.ToolSurface
 }
 
+func checkpointWork(stats db.CheckpointStats) string {
+	work := fmt.Sprintf("writer wait %s · replay %d links · %d KiB", stats.WriterWait.Round(time.Millisecond), stats.ReplayLinks, stats.ReplayBytes/1024)
+	if stats.ReusedPrefix {
+		work += " · verified prefix reused"
+	}
+	return work
+}
+
 func (m *UI) performanceLines(width int) []string {
 	p := m.PerformanceDiagnostics()
 	if p.BeforeSaveFailed {
-		return []string{fmt.Sprintf("before-turn save failed · %s · budget %s", p.BeforeSaveDuration.Round(time.Millisecond), p.BeforeSaveBudget.Round(time.Millisecond))}
+		return []string{fmt.Sprintf("before-turn save failed · %s · budget %s", p.BeforeSaveDuration.Round(time.Millisecond), p.BeforeSaveBudget.Round(time.Millisecond)), checkpointWork(p.BeforeCheckpoint)}
 	}
 	if p.TaskID == "" {
 		return nil
@@ -140,7 +152,7 @@ func (m *UI) performanceLines(width int) []string {
 	lines = append(lines, toolEfficiencyLines(p.ToolEfficiency)...)
 	if p.BeforeSaveDuration > 0 {
 		lines = append(lines, fmt.Sprintf("capture %s · queue %s", p.BeforeCaptureDuration.Round(time.Microsecond), p.BeforeQueueDuration.Round(time.Microsecond)))
-		lines = append(lines, "before-turn save "+p.BeforeSaveDuration.Round(time.Microsecond).String())
+		lines = append(lines, "before-turn save "+p.BeforeSaveDuration.Round(time.Microsecond).String(), checkpointWork(p.BeforeCheckpoint))
 	}
 	if p.LastInputFrame > 0 {
 		lines = append(lines, "last input → frame "+p.LastInputFrame.Round(time.Microsecond).String())

@@ -41,16 +41,46 @@ func BenchmarkBeforeReplay(b *testing.B) {
 				}
 				start += n
 			}
-			b.ReportAllocs()
-			b.SetBytes(int64(tc.links * tc.size))
-			for i := 0; b.Loop(); i++ {
-				boundary.Checkpoint.ID = strconv.Itoa(i)
-				saveCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				version, err = store.CommitBeforeTurnVersioned(saveCtx, record, update, boundary, record.ID, version)
-				cancel()
-				if err != nil {
-					b.Fatal(err)
-				}
+			// Warm the verified head outside the timer. Full is deliberately
+			// last: exposing the raw writer disables reuse for this Store.
+			boundary.Checkpoint.ID = "prime"
+			version, err = store.CommitBeforeTurnVersioned(ctx, record, update, boundary, record.ID, version)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, mode := range []string{"unchanged", "append", "full"} {
+				b.Run(mode, func(b *testing.B) {
+					if mode == "full" {
+						_ = store.DB()
+					}
+					var pages int64
+					if err := store.ReadDB().QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err != nil {
+						b.Fatal(err)
+					}
+					b.ReportAllocs()
+					var checked int64
+					for i := 0; b.Loop(); i++ {
+						boundary.Checkpoint.ID = mode + strconv.Itoa(i)
+						boundary.Progress = new(db.CheckpointProgress)
+						var history []db.SessionHistoryBatch
+						if mode == "append" {
+							history = []db.SessionHistoryBatch{{ID: boundary.Checkpoint.ID, Messages: [][]byte{fmt.Appendf(nil, `{"turn":%d}`, i)}}}
+						}
+						saveCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+						version, err = store.CommitBeforeTurnVersioned(saveCtx, record, update, boundary, record.ID, version, history...)
+						cancel()
+						if err != nil {
+							b.Fatal(err)
+						}
+						checked += boundary.Progress.Snapshot().ReplayLinks
+					}
+					var final int64
+					if err := store.ReadDB().QueryRowContext(ctx, "PRAGMA page_count").Scan(&final); err != nil {
+						b.Fatal(err)
+					}
+					b.ReportMetric(float64(final-pages)/float64(b.N), "pages-added/op")
+					b.ReportMetric(float64(checked)/float64(b.N), "verified-links/op")
+				})
 			}
 		})
 	}

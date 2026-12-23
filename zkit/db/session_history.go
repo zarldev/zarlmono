@@ -439,6 +439,13 @@ func (s *Store) saveCheckpointHistory(ctx context.Context, checkpoint SessionChe
 	} else if err := mark.chain(ctx, s, ref.TranscriptHead); err != nil {
 		return err
 	}
+	if s.verifiedPrefix != "" {
+		if s.prefixEpoch != s.writer.epoch.Load() {
+			return ErrCheckpointCorrupt
+		}
+		mark.nodes[s.verifiedPrefix] = true
+	}
+	mark.progress = s.progress
 	if err := mark.chain(ctx, s, ref.ReplayHead); err != nil {
 		return err
 	}

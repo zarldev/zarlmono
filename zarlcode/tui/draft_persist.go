@@ -133,7 +133,12 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 				m.session.Run.performance = PerformanceDiagnostics{BeforeSaveFailed: true}
 				m.observeBeforeSaveTiming()
 			} else {
-				m.lastBeforeSave = time.Duration(current.before.saveNanos.Load())
+				work := time.Duration(current.before.saveNanos.Load()) - current.before.progress.Snapshot().WriterWait
+				if m.beforeProcessing == 0 {
+					m.beforeProcessing = work
+				} else {
+					m.beforeProcessing += (work - m.beforeProcessing) / 4
+				}
 			}
 		}
 		m.sessionPersistRunning = false
@@ -211,7 +216,7 @@ func (m *UI) resetTranscriptPersistence() {
 	m.transcriptPersisted = 0
 	m.transcriptPersistedSessionID = ""
 	m.lastSessionPersistError = ""
-	m.lastBeforeSave = 0
+	m.beforeProcessing = 0
 	m.settledTurnID = ""
 	m.settledWatermark = 0
 	m.initialContinuation = rewind.InitialContinuation{}
@@ -482,7 +487,7 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 	m.sessionPersistRunning = true
 	settings := m.settings
 	if op.before != nil {
-		op.before.previousSave = m.lastBeforeSave
+		op.before.previousSave = m.beforeProcessing
 		return m.beforeTurnCommand(op)
 	}
 	baseCtx := context.WithoutCancel(m.appContext())
