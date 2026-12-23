@@ -46,8 +46,21 @@ func (r *RuntimeReservation) applyTarget(update TargetUpdate, persist func() err
 	if err := rewind.ValidateLegacyContext(r.owner.context.context, update.Spec.Name); err != nil {
 		return fmt.Errorf("%w: retained conversation is incompatible with the selected route", rewind.ErrTarget)
 	}
+	if err := validateResponsesReplay(r.owner.context.context, next); err != nil {
+		return err
+	}
+	if err := persist(); err != nil {
+		return fmt.Errorf("model selection persistence: %w", err)
+	}
+	r.owner.mu.Lock()
+	r.owner.target = next
+	r.owner.mu.Unlock()
+	return nil
+}
+
+func validateResponsesReplay(messages []llm.Message, next RunTarget) error {
 	if next.Spec.Name == llm.LLMProviders.OPENAI.String() && !openai.SupportsResponsesReplay(next.Model) {
-		for _, message := range r.owner.context.context {
+		for _, message := range messages {
 			if len(message.ContinuationItems) != 0 || message.ContentOutputIndex != nil {
 				return fmt.Errorf("%w: retained native context requires an OpenAI Responses model", rewind.ErrTarget)
 			}
@@ -58,11 +71,5 @@ func (r *RuntimeReservation) applyTarget(update TargetUpdate, persist func() err
 			}
 		}
 	}
-	if err := persist(); err != nil {
-		return fmt.Errorf("model selection persistence: %w", err)
-	}
-	r.owner.mu.Lock()
-	r.owner.target = next
-	r.owner.mu.Unlock()
 	return nil
 }

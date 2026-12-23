@@ -223,11 +223,6 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 		return nil
 	}))
 
-	// Kernel sandbox for shell commands: Landlock filesystem allow-list
-	// rooted at the workspace (zkit/agent/sandbox). One instance shared
-	// by foreground bash and the process manager so both run under the
-	// same policy. Requested confinement must be established before model work.
-	sbPolicy := sandbox.DefaultPolicy(ws.Root())
 	var askpassSrv *AskpassServer
 	var toolEnv map[string]string
 	if !p.Headless && settings.SudoAskpass(ctx) {
@@ -237,12 +232,11 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 		} else {
 			_ = app.AddCloser("askpass", askpassSrv)
 			toolEnv = askpassSrv.Env()
-			sbPolicy = grantSandboxExecPath(sbPolicy, askpassSrv.script)
 		}
 	}
-	if cp := settings.ChromeBinPath(ctx); cp != "" {
-		sbPolicy = grantSandboxExecPath(sbPolicy, cp)
-	}
+
+	// Resolve once for both foreground and background shells. An unconfined
+	// launch does not need to discover or validate sandbox grants.
 	sandboxEnabled, err := settings.ResolveShellSandbox(ctx, runtime.GOOS, p.confirmUnconfinedShell)
 	if errors.Is(err, context.Canceled) {
 		return &Zarlcode{startupCancelled: true}, nil
@@ -250,16 +244,23 @@ func (p Launch) Create(ctx context.Context, app *zapp.App[*Zarlcode]) (*Zarlcode
 	if err != nil {
 		return nil, fmt.Errorf("resolve shell sandbox: %w", err)
 	}
-	if !sandboxEnabled {
-		if _, ok := sandbox.EnvOverride(); ok {
-			slog.InfoContext(ctx, "sandbox: shell confinement disabled via ZARLCODE_SANDBOX override")
-		} else {
-			slog.InfoContext(ctx, "sandbox: shell confinement disabled in settings")
+	var sb code.Sandboxer
+	if sandboxEnabled {
+		policy := sandbox.DefaultPolicy(ws.Root())
+		if askpassSrv != nil {
+			policy = grantSandboxExecPath(policy, askpassSrv.script)
 		}
-	}
-	sb, err := engine.ShellSandbox(sandboxEnabled, ws.Root(), sbPolicy, sandbox.New)
-	if err != nil {
-		return nil, err
+		if cp := settings.ChromeBinPath(ctx); cp != "" {
+			policy = grantSandboxExecPath(policy, cp)
+		}
+		sb, err = engine.ShellSandbox(sandboxEnabled, ws.Root(), policy, sandbox.New)
+		if err != nil {
+			return nil, err
+		}
+	} else if _, ok := sandbox.EnvOverride(); ok {
+		slog.InfoContext(ctx, "sandbox: shell confinement disabled via ZARLCODE_SANDBOX override")
+	} else {
+		slog.InfoContext(ctx, "sandbox: shell confinement disabled in settings")
 	}
 
 	// Background-process manager for bash(background=true) + the

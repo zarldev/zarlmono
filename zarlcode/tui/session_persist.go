@@ -404,6 +404,33 @@ func (m *UI) dismissIntroFresh(prompt string) tea.Cmd {
 	return tea.Batch(cmd, m.clearDraftCmd())
 }
 
+func (m *UI) copyIntroSession(source sessionSummary) tea.Cmd {
+	if m.live == nil || m.liveOperation != nil || m.manualCompaction != nil || m.sessionRetry != nil || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0 {
+		m.intro.err = "session runtime is not ready"
+		return nil
+	}
+	reservation, err := m.live.ReserveRuntime()
+	if err != nil {
+		m.intro.err = err.Error()
+		return nil
+	}
+	defer reservation.Release()
+	ctx, cancel := context.WithTimeout(m.appContext(), sessionSaveCommandTTL)
+	defer cancel()
+	copied, err := reservation.CopySessionHere(ctx, m.settings, source.ID, source.Workspace)
+	if err != nil {
+		m.intro.err = "copy session: " + err.Error()
+		return nil
+	}
+	m.publishOrdinarySession(&savedSession{
+		sessionSummary: sessionSummary{ID: copied.ID, Label: copied.Label, LabelManual: copied.LabelManual, CreatedAt: copied.CreatedAt},
+		Transcript:     copied.Transcript, DraftText: copied.DraftText, DraftAttachments: copied.DraftAttachments,
+		contentVersion: copied.ContentVersion,
+	})
+	m.session.SetSuccessToast("Copied conversation here. Files and plans were not copied.")
+	return m.toastExpiryCmd()
+}
+
 func (m *UI) resumeIntroSession(id string) tea.Cmd {
 	if m.settings == nil {
 		return nil
@@ -485,32 +512,7 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 	} else if err := m.settings.Svc.SetSetting(m.appContext(), prefs.ScopeWorkspace, activeSessionKey, s.ID); err != nil {
 		return nil, fmt.Errorf("select saved session: %w", err)
 	}
-	m.intro = nil
-	m.resetSessionModeTarget(true)
-	m.session.resetSession()
-	m.draftGeneration++
-	m.transcriptGeneration++
-	m.resetTranscriptPersistence()
-	m.sourceBaseline = s.contentVersion
-	m.pendingAttachments = nil
-	for _, part := range llm.CloneContentParts(s.DraftAttachments) {
-		m.pendingAttachments = append(m.pendingAttachments, restoredAttachment(part))
-	}
-	m.session.SetIdentity(s.ID, s.Label, s.LabelManual, s.CreatedAt)
-	m.initialActive, m.initialActiveErr = s.ID, nil
-	m.timeline.restoreThread(s.Transcript)
-	m.transcriptPersisted = s.Transcript.Revision()
-	m.transcriptPersistedSessionID = s.ID
-	m.settledTurnID = s.settledTurnID
-	m.rejectedDraftJSON = append(m.rejectedDraftJSON[:0], s.rejectedDraftJSON...)
-	m.composer.setText(s.DraftText)
-	m.durableDraftText = s.DraftText
-	m.resetInputHistoryBrowse()
-	// Rehydrate the per-session working state so the plan overlay, Files
-	// dock + diff viewer, and cockpit totals reflect the resumed session.
-	m.session.Plan = s.Plan
-	m.session.workingSet().RestoreDiffBodies(s.DiffBodies, s.SavedAt)
-	m.session.Run.RestoreUsage(s.Usage)
+	m.publishOrdinarySession(s)
 	noticeLabel := introSessionDisplayLabel(s.sessionSummary)
 	notice := fmt.Sprintf("resumed session %q — %d message(s)", noticeLabel, s.Messages)
 	if !s.SavedAt.IsZero() {
@@ -543,6 +545,35 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 		}
 	}
 	return m.toastExpiryCmd(), nil
+}
+
+func (m *UI) publishOrdinarySession(s *savedSession) {
+	m.intro = nil
+	m.resetSessionModeTarget(true)
+	m.session.resetSession()
+	m.draftGeneration++
+	m.transcriptGeneration++
+	m.resetTranscriptPersistence()
+	m.sourceBaseline = s.contentVersion
+	m.pendingAttachments = nil
+	for _, part := range llm.CloneContentParts(s.DraftAttachments) {
+		m.pendingAttachments = append(m.pendingAttachments, restoredAttachment(part))
+	}
+	m.session.SetIdentity(s.ID, s.Label, s.LabelManual, s.CreatedAt)
+	m.initialActive, m.initialActiveErr = s.ID, nil
+	m.timeline.restoreThread(s.Transcript)
+	m.transcriptPersisted = s.Transcript.Revision()
+	m.transcriptPersistedSessionID = s.ID
+	m.settledTurnID = s.settledTurnID
+	m.rejectedDraftJSON = append(m.rejectedDraftJSON[:0], s.rejectedDraftJSON...)
+	m.composer.setText(s.DraftText)
+	m.durableDraftText = s.DraftText
+	m.resetInputHistoryBrowse()
+	// Rehydrate the per-session working state so the plan overlay, Files
+	// dock + diff viewer, and cockpit totals reflect the resumed session.
+	m.session.Plan = s.Plan
+	m.session.workingSet().RestoreDiffBodies(s.DiffBodies, s.SavedAt)
+	m.session.Run.RestoreUsage(s.Usage)
 }
 
 type sessionSnapshot struct {
