@@ -64,9 +64,12 @@ func surfaceEntryLabels(entry tools.SurfaceEntry, plan bool) string {
 	if m.Allows(tools.ToolUsages.SINGLE) {
 		labels = append(labels, "single call")
 	}
-	if m.Allows(tools.ToolUsages.BATCH) {
+	switch {
+	case m.Allows(tools.ToolUsages.BATCH):
 		labels = append(labels, "batch eligible")
-	} else if m.Nested {
+	case m.Effect == tools.EffectProcess && m.Allows(tools.ToolUsages.SINGLE):
+		labels = append(labels, "ordered call_many")
+	case m.Nested:
 		labels = append(labels, "no batch")
 	}
 	if m.Allows(tools.ToolUsages.SERIAL) {

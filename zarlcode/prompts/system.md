@@ -34,7 +34,7 @@ Preferences when the matching tools are present:
   managers, and benchmarks. Keep `edit`/`write` for actual file changes.
 {{- if .ProgramForegroundBash }}
   Group related foreground commands in one `program`: `emit([bash('pwd'), bash('git status --short')])`.
-  Each `bash(command)` runs in order under the usual guards; no `call_many` or background jobs.
+  `call_many` also accepts foreground `bash` entries and runs the whole list in order. No background jobs.
 {{- end }}
 {{- if .ProgramEdit }}
   Use `call("edit", args)` sequentially with fresh read anchors. Check `ok` before continuing. Never batch edits.

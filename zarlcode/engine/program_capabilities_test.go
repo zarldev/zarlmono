@@ -89,7 +89,9 @@ func TestLiveGuardedForegroundProgram(t *testing.T) {
 		{"automatic background", `emit(bash('watch true')['ok'])`, false, false},
 		{"asynchronous shell", `emit(bash('printf marker &')['ok'])`, false, false},
 		{"quoted ampersand", `emit(bash('printf \"a&b\"')['ok'])`, false, true},
-		{"batch", `emit(call_many([{'name':'bash','args':{'command':'printf marker'}}])[0]['ok'])`, false, false},
+		{"batch", `emit(call_many([{'name':'bash','args':{'command':'printf marker'}}])[0]['ok'])`, false, true},
+		{"batch in plan", `emit(call_many([{'name':'bash','args':{'command':'printf marker'}}])[0]['ok'])`, true, false},
+		{"batch background", `emit(call_many([{'name':'bash','args':{'command':'printf marker','background':True}}])[0]['ok'])`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var result string

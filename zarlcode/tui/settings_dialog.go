@@ -267,7 +267,7 @@ func newSettingsDialog(ctx context.Context, s *engine.Settings) *settingsDialog 
 				{label: "program output recovery", section: "Surface", key: prefs.KeyProgramOutputRecovery, kind: rowEnum, def: "off", opts: []string{"off", "on"},
 					desc: "next turn: retain oversized program JSON in memory (1 MiB/result, 8 MiB total, 32 results, 15 minutes) and expose program_output_read. Requires programmatic tools. Conversation replacement or close revokes receipts; read pages follow normal transcript policy."},
 				{label: "program foreground bash", section: "Surface", key: prefs.KeyProgramForegroundBash, kind: rowEnum, def: "off", opts: []string{"off", "on"},
-					desc: "next turn: use multiple guarded bash(command) calls in one program, in order. Foreground Build only. No background, call_many or delegated shell calls."},
+					desc: "next turn: allow guarded bash(command) calls in program. A bash entry makes call_many run the whole list in order. Foreground Build only. No background or delegated shell calls."},
 				{label: "program edit", section: "Surface", key: prefs.KeyProgramEdit, kind: rowEnum, def: "off", opts: []string{"off", "on"}, desc: "next turn: allow single guarded edits with fresh read anchors in program. Build only. No batch edits, delegation or write."},
 				{label: "mcp tools", section: "Surface", key: prefs.KeyEnableMCP, kind: rowEnum, def: "on", opts: []string{"on", "off"},
 					desc: "register the mcp_connect/disconnect/list tools. off drops MCP management from the tool surface."},

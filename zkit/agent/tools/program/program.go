@@ -291,6 +291,8 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 		}
 		fmt.Fprintf(&b, "\n- %s(%s)", spec.Name, sig)
 		switch {
+		case m.Effect == tools.EffectProcess:
+			b.WriteString(" [sequential; call_many runs the entire list in order]")
 		case m.Serial:
 			b.WriteString(" [sequential]")
 		case !m.Batch:

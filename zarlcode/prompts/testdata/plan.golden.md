@@ -14,9 +14,8 @@ visibility never widens authority, task scope, or explicit inspect-only intent.
 Your tools are provided through the tool interface this turn — that is the source of
 truth, not remembered names: offered means available; absent means unavailable;
 schema/description overrides prompt memory.
-ONE `program` invocation per investigation. Use `call_many` for independent
-read-only calls; never put mutations in it. Use sequential `call("bash", args)`
-for ordered shell work;keep file edits direct. Reuse results;
+ONE `program` invocation per investigation. `call_many` parallelizes independent reads.
+Keep file edits direct. Reuse results;
 run dependent calls sequentially and `emit` once. Split only for limits or new evidence.
 Keep mutations sequential within the active workflow.
 

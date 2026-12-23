@@ -65,7 +65,7 @@ func TestInspectorManifestFilters(t *testing.T) {
 		ui.Update(tea.KeyPressMsg{Code: 'f'})
 	}
 	view = ansi.Strip(ui.View().Content)
-	if !strings.Contains(view, "serial calls · 1/") || !strings.Contains(view, "bash · direct advertised, nested eligible, single call, no batch, serial, nested root only") {
+	if !strings.Contains(view, "serial calls · 1/") || !strings.Contains(view, "bash · direct advertised, nested eligible, single call, ordered call_many, serial, nested root only") {
 		t.Fatalf("incorrect serial filter:\n%s", view)
 	}
 }
@@ -127,7 +127,7 @@ func TestInspectorResolvedEligibilityLabels(t *testing.T) {
 				ui.Update(msg)
 			}
 			view := ansi.Strip(ui.View().Content)
-			for _, want := range []string{"advertised", "Plan blocked", "preview roster JSON:", "before provider conversion", "last request: none recorded", "program · direct advertised, not nested", "bash · direct advertised, nested eligible, single call, no batch, serial, nested root only"} {
+			for _, want := range []string{"advertised", "Plan blocked", "preview roster JSON:", "before provider conversion", "last request: none recorded", "program · direct advertised, not nested", "bash · direct advertised, nested eligible, single call, ordered call_many, serial, nested root only"} {
 				if !strings.Contains(view, want) {
 					t.Errorf("primary tools missing %q:\n%s", want, view)
 				}

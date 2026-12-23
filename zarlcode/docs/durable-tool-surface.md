@@ -66,11 +66,12 @@ An embedding host must separately register `engine.NewResultGetTool` behind its 
 Open **Ctrl+S → tools → Surface**. `program foreground bash` and `program edit` independently opt in to serial, guarded root Build calls. Both require programmatic tools. They apply next turn with ordinary workspace/global override rules. Write stays direct. Edits use the existing hashline tool and read-before-write policy; after an error, inspect actual effects before retrying. A sequence is not a transaction.
 
 ```python
-# One model tool invocation, two guarded foreground commands in order.
-emit([bash('pwd'), bash('git status --short')])
+# The second command runs after the first, under the same guards as bash().
+emit(call_many([{'name': 'bash', 'args': {'command': 'pwd'}},
+                {'name': 'bash', 'args': {'command': 'git status --short'}}]))
 ```
 
-`call_many` is parallel and rejects shell and mutations before dispatching any entry. The direct tools are still available: this is a capability, not a guarantee that a model selects it.
+Read-only batches can run in parallel. With foreground bash enabled, a `bash` entry makes the entire `call_many` list run in input order, including reads. Batch admission and call budgets are checked before dispatch. Each command still has its own guards and result. Use separate calls and check `ok` when later work depends on success. Edits, background jobs and delegated shells are not eligible.
 
 ## Cache boundaries
 

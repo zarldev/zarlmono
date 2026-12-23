@@ -268,6 +268,7 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 		return nil, r.setScriptError(tools.Budget(op, fmt.Sprintf("call batch exceeds %d total calls", r.source.limits.MaxToolCalls)))
 	}
 	calls := make([]nestedCall, 0, list.Len())
+	ordered := false
 	for i := range list.Len() {
 		raw, err := fromStarlark(list.Index(i))
 		if err != nil {
@@ -289,7 +290,12 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 			}
 			params = tools.ToolParameters(am)
 		}
-		calls = append(calls, nestedCall{Name: tools.ToolName(name), Args: params, Batch: true})
+		// Foreground bash is an ordered single call, never a parallel grant.
+		// Leave reads and other entries subject to normal batch admission.
+		tool := tools.ToolName(name)
+		shell := r.source.manifest.local[tool].Effect == tools.EffectProcess
+		ordered = ordered || shell
+		calls = append(calls, nestedCall{Name: tool, Args: params, Batch: !shell})
 	}
 	seqs := r.reserveSequences(len(calls))
 	for i := range calls {
@@ -309,20 +315,27 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 		}
 		return nil, errObj
 	}
-	r.mu.Lock()
-	r.parallelBatches++
-	r.mu.Unlock()
 	results := make([]nestedResult, len(calls))
-	var g errgroup.Group
-	g.SetLimit(r.source.limits.MaxParallelCalls)
-	for i, nc := range calls {
-		g.Go(func() error {
+	if ordered {
+		// Shell commands can change what every later entry observes.
+		for i, nc := range calls {
 			results[i] = r.executeNested(nc, nil)
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, contextError(err)
+		}
+	} else {
+		r.mu.Lock()
+		r.parallelBatches++
+		r.mu.Unlock()
+		var g errgroup.Group
+		g.SetLimit(r.source.limits.MaxParallelCalls)
+		for i, nc := range calls {
+			g.Go(func() error {
+				results[i] = r.executeNested(nc, nil)
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
+			return nil, contextError(err)
+		}
 	}
 
 	vals := make([]starlark.Value, 0, len(results))
