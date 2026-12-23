@@ -108,18 +108,9 @@ func (t *SavePlanAppendTool) Execute(_ context.Context, call tools.ToolCall) (*t
 	}
 
 	rel := filepath.Join(PlansDir, name+".md")
-	abs, err := t.ws.Resolve(rel)
+	abs, err := resolvePlanPath(t.ws, name)
 	if err != nil {
-		// Parent may not exist yet if the caller skipped the
-		// save_plan scaffold. Fall back to a plain join with a
-		// contains-root check; MkdirParentInRoot below creates it.
-		abs = filepath.Join(t.ws.Root(), rel)
-		if !strings.HasPrefix(abs, t.ws.Root()) {
-			return tools.Failure(
-				call.ID,
-				tools.Permission("save_plan_append", fmt.Sprintf("resolve %q: %v", rel, err)),
-			), nil
-		}
+		return tools.Failure(call.ID, tools.Permission("save_plan_append", fmt.Sprintf("resolve %q: %v", rel, err))), nil
 	}
 
 	unlock := t.ws.LockPath(abs)

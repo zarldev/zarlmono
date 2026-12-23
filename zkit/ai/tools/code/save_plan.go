@@ -123,16 +123,9 @@ func (t *SavePlanTool) Execute(_ context.Context, call tools.ToolCall) (*tools.T
 	}
 
 	rel := filepath.Join(PlansDir, name+".md")
-	abs, err := t.ws.Resolve(rel)
+	abs, err := resolvePlanPath(t.ws, name)
 	if err != nil {
-		// Resolve fails when the parent doesn't exist (evalExisting
-		// follows symlinks on existing paths only). Fall back to a
-		// plain join with a contains-root check; we'll mkdir the
-		// parent before writing.
-		abs = filepath.Join(t.ws.Root(), rel)
-		if !strings.HasPrefix(abs, t.ws.Root()) {
-			return tools.Failure(call.ID, tools.Permission("save_plan", fmt.Sprintf("resolve %q: %v", rel, err))), nil
-		}
+		return tools.Failure(call.ID, tools.Permission("save_plan", fmt.Sprintf("resolve %q: %v", rel, err))), nil
 	}
 
 	unlock := t.ws.LockPath(abs)
