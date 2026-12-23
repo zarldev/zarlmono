@@ -119,7 +119,7 @@ func (s *Store) CommitCompletedTurnVersioned(ctx context.Context, record Session
 // returns the committed row version from the same transaction as the mutation.
 func (s *Store) CommitCheckpointTurnVersioned(ctx context.Context, record SessionRecord, update TranscriptUpdate, expected SessionContentVersion, history ...SessionHistoryBatch) (SessionContentVersion, error) {
 	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
-		return tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history)
+		return tx.updateCheckedTranscriptTx(ctx, update, &record, true, history)
 	})
 }
 
@@ -170,28 +170,16 @@ func (s *Store) RenameSessionVersioned(ctx context.Context, id, label string, ex
 // its resulting complete row version from the same transaction.
 func (s *Store) SaveCheckpointSourceVersioned(ctx context.Context, record SessionRecord, revision uint64, expected SessionContentVersion) (SessionContentVersion, error) {
 	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
-		return tx.saveCheckpointSource(ctx, record, revision, expected, nil)
+		return tx.saveCheckedCheckpointSource(ctx, record, revision, nil)
 	})
 }
 
 // writeSessionVersioned owns the writer lock, check, mutation and resulting
 // observation. mutate must use transaction-bound methods, never start a new tx.
 func (s *Store) writeSessionVersioned(ctx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
-	return s.writeSessionVersionedUsing(ctx, id, mutate, s.WithTx, func(tx *Store) error {
-		return tx.checkSessionVersion(ctx, id, expected)
-	})
-}
-
-func (s *Store) writeSettledSessionVersioned(ctx context.Context, id string, expected SessionContentVersion, mutate func(*Store) error) (SessionContentVersion, error) {
-	return s.writeSessionVersionedUsing(ctx, id, mutate, s.withSettlementWriter, func(tx *Store) error {
-		return tx.compareSessionVersion(ctx, id, expected)
-	})
-}
-
-func (s *Store) writeSessionVersionedUsing(ctx context.Context, id string, mutate func(*Store) error, transact func(context.Context, func(*Store) error) error, check func(*Store) error) (SessionContentVersion, error) {
 	var version SessionContentVersion
-	err := transact(ctx, func(tx *Store) error {
-		if err := check(tx); err != nil {
+	err := s.withSettlementWriter(ctx, func(tx *Store) error {
+		if err := tx.compareSessionVersion(ctx, id, expected); err != nil {
 			return err
 		}
 		if err := mutate(tx); err != nil {

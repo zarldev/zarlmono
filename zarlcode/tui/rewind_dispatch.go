@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -30,7 +32,9 @@ type beforeTurn struct {
 	captureStarted time.Time
 	enqueued       time.Time
 	queueWait      time.Duration // set by the UI when this row reaches the FIFO head
-	saveNanos      atomic.Int64  // published by the FIFO before the runner starts
+	previousSave   time.Duration // last successful BEFORE for this session
+	saveNanos      atomic.Int64  // published before dispatch or failure delivery
+	budgetNanos    atomic.Int64
 	attachments    []llm.ContentPart
 	reservation    *engine.RuntimeReservation
 	swarm          *engine.RecordedSwarmActivation
@@ -179,10 +183,11 @@ func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot
 		defer reservation.Release()
 	}
 	started := time.Now()
-	if err := b.save(saveCtx, store, snapshot); err != nil {
+	err := b.save(saveCtx, store, snapshot)
+	b.saveNanos.Store(time.Since(started).Nanoseconds())
+	if err != nil {
 		return nil, err
 	}
-	b.saveNanos.Store(time.Since(started).Nanoseconds())
 	if b.protectExact {
 		if err := reservation.ProtectDurableExactContext(); err != nil {
 			return beforeTurnFailedMsg{prompt: b.input.Boundary.PromptText, attachments: b.attachments, err: err, checkpointSaved: true}, nil
@@ -203,7 +208,6 @@ func (b *beforeTurn) run(ctx, saveCtx context.Context, store *db.Store, snapshot
 		}
 		return liveTurnFinishedMsg{}, nil
 	}
-	var err error
 	if snapshot.exact {
 		err = reservation.RunRecordedTurn(ctx, input.Boundary.PromptText, b.attachments, store, input.SessionID)
 	} else {
@@ -249,7 +253,9 @@ func (b *beforeTurn) save(ctx context.Context, store *db.Store, snapshot *sessio
 		return err
 	}
 	snapshot.record.Provider, snapshot.record.Model = input.Target.Provider, input.Target.Model
-	saveCtx, cancel := context.WithTimeout(ctx, sessionSaveCommandTTL)
+	budget := snapshot.turnWrite().BeforeBudget(b.previousSave)
+	b.budgetNanos.Store(budget.Nanoseconds())
+	saveCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	expected := b.expectedSource.expected()
 	version, err := saveBeforeTurn(saveCtx, store, snapshot, input, b.expectedActive, expected)
@@ -279,7 +285,18 @@ func (m *UI) restoreBeforeInput(failure beforeTurnFailedMsg) tea.Cmd {
 		}
 		m.pendingAttachments = append(m.pendingAttachments, attachment)
 	}
-	m.session.SetErrorToast("turn not dispatched: " + failure.err.Error())
+	message := failure.err.Error()
+	if !failure.checkpointSaved {
+		switch {
+		case errors.Is(failure.err, sql.ErrTxDone):
+			message = "checkpoint commit unconfirmed; check saved state before resending"
+		case errors.Is(failure.err, db.ErrSessionWriterWait) && errors.Is(failure.err, context.DeadlineExceeded):
+			message = "timed out waiting for the session database; input restored, retry when the writer is free"
+		case errors.Is(failure.err, context.DeadlineExceeded):
+			message = "checkpoint save timed out; input restored, review and retry"
+		}
+	}
+	m.session.SetErrorToast("turn not dispatched: " + message)
 	return tea.Batch(m.toastExpiryCmd(), m.scheduleDraftSave())
 }
 

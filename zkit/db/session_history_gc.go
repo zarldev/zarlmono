@@ -147,8 +147,14 @@ func (m *historyReachability) chain(ctx context.Context, s *Store, head string) 
 			if link.Missing != 0 {
 				return ErrCheckpointUnavailable
 			}
-			if !m.values[link.ValueID] && historyDigest(link.Payload) != link.ValueID {
-				return ErrCheckpointCorrupt
+			if !m.values[link.ValueID] {
+				if link.Payload == nil {
+					if _, err := s.historyValue(ctx, link.ValueID); err != nil {
+						return err
+					}
+				} else if historyDigest(link.Payload) != link.ValueID {
+					return ErrCheckpointCorrupt
+				}
 			}
 			visiting[head] = true
 			m.values[link.ValueID] = true

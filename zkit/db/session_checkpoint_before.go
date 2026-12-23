@@ -49,11 +49,7 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		return SessionContentVersion{}, ErrCheckpointCorrupt
 	}
 	checkpoint.CreatedAt = time.Now().Truncate(time.Millisecond)
-	var version SessionContentVersion
-	err := s.WithTx(ctx, func(tx *Store) error {
-		if err := tx.checkSessionVersion(ctx, record.ID, expected); err != nil {
-			return err
-		}
+	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
 		metadata, err := tx.q.GetSessionTranscript(ctx, record.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = ErrNotFound
@@ -92,7 +88,7 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 				if err := tx.saveSessionHistory(ctx, record.ID, history); err != nil {
 					return err
 				}
-			} else if err := tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history); err != nil {
+			} else if err := tx.updateCheckedTranscriptTx(ctx, update, &record, true, history); err != nil {
 				return err
 			}
 		}
@@ -140,14 +136,6 @@ func (s *Store) commitBeforeTurnVersioned(ctx context.Context, record SessionRec
 		if err := tx.saveSessionAuxiliaryProviderAccounting(ctx, record.ID, accounting.Auxiliaries); err != nil {
 			return err
 		}
-		if err := tx.saveSessionManualProviderAccounting(ctx, record.ID, accounting.Manual); err != nil {
-			return err
-		}
-		version, err = tx.SessionVersion(ctx, record.ID)
-		return err
+		return tx.saveSessionManualProviderAccounting(ctx, record.ID, accounting.Manual)
 	})
-	if err != nil {
-		return SessionContentVersion{}, err
-	}
-	return version, nil
 }

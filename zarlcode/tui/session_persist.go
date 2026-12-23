@@ -818,10 +818,21 @@ func (m *UI) sessionDeletionPending() bool {
 // owner. Release its reservation without acknowledging the failed write.
 // On timeout, keep ownership and call again before closing dependencies.
 func (m *UI) CloseSessionPersistence(ctx context.Context) error {
-	err := m.FlushSessionPersistence(ctx)
+	err := m.flushOnExit(ctx)
 	if op := m.manualCompaction; op != nil && op.saveErr != nil && ctx.Err() == nil {
 		m.releaseManual(op)
 	}
+	return err
+}
+
+// flushOnExit runs only after the UI stops. A failed first attempt must keep
+// the original manual retry snapshot and reservation for the lifecycle closer.
+func (m *UI) flushOnExit(ctx context.Context) error {
+	if m.persistenceClosed {
+		return nil
+	}
+	err := m.FlushSessionPersistence(ctx)
+	m.persistenceClosed = err == nil
 	return err
 }
 

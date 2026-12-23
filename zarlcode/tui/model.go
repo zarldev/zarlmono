@@ -159,6 +159,8 @@ type UI struct {
 	sessionPersistQueue          []sessionPersistOp
 	sessionPersistRunning        bool
 	sessionPersistCurrent        *sessionPersistOp
+	lastBeforeSave               time.Duration
+	persistenceClosed            bool
 }
 
 type contextViewTab int

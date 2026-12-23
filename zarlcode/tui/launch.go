@@ -505,12 +505,11 @@ func (p Launch) Run(ctx context.Context, _ *zapp.App[*Zarlcode], z *Zarlcode) in
 		fmt.Fprintln(os.Stderr, "tui:", err)
 		return zapp.ExitFailure
 	}
-	// Persist the resumable session on the way out. Detach from ctx (a
-	// SIGINT-cancelled parent would otherwise abort the DB write) and bound it
-	// so a large history's json.Marshal can't hang the shell after exit.
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	// The stopped UI can no longer edit its draft. Close once, allowing for
+	// both queued work and the final save. The lifecycle closer rejoins on error.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engine.MaxTurnSaveTime)
 	defer cancel()
-	if err := z.model.FlushSessionPersistence(saveCtx); err != nil {
+	if err := z.model.flushOnExit(saveCtx); err != nil {
 		fmt.Fprintln(os.Stderr, "session save:", err)
 	}
 	return zapp.ExitOK

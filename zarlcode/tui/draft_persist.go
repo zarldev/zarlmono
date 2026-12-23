@@ -127,6 +127,15 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			m.lastSessionPersistError = ""
 		}
+		if current.before != nil && msg.sessionID == m.session.ID && m.liveOperation != nil && current.beforeGeneration == m.liveOperation.generation {
+			if msg.err != nil {
+				// No ConversationStarted event will reset the previous root.
+				m.session.Run.performance = PerformanceDiagnostics{BeforeSaveFailed: true}
+				m.observeBeforeSaveTiming()
+			} else {
+				m.lastBeforeSave = time.Duration(current.before.saveNanos.Load())
+			}
+		}
 		m.sessionPersistRunning = false
 		m.sessionPersistCurrent = nil
 		if msg.sessionID == m.session.ID && errors.Is(msg.err, db.ErrCheckpointConflict) {
@@ -202,6 +211,7 @@ func (m *UI) resetTranscriptPersistence() {
 	m.transcriptPersisted = 0
 	m.transcriptPersistedSessionID = ""
 	m.lastSessionPersistError = ""
+	m.lastBeforeSave = 0
 	m.settledTurnID = ""
 	m.settledWatermark = 0
 	m.initialContinuation = rewind.InitialContinuation{}
@@ -472,6 +482,7 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 	m.sessionPersistRunning = true
 	settings := m.settings
 	if op.before != nil {
+		op.before.previousSave = m.lastBeforeSave
 		return m.beforeTurnCommand(op)
 	}
 	baseCtx := context.WithoutCancel(m.appContext())
@@ -479,7 +490,11 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		if !op.claimed.CompareAndSwap(false, true) {
 			return nil // shutdown already completed this returned-but-unstarted command
 		}
-		ctx, cancel := context.WithTimeout(baseCtx, sessionSaveCommandTTL)
+		budget := sessionSaveCommandTTL
+		if op.kind == sessionPersistFull {
+			budget = op.snapshot.turnWrite().SaveBudget()
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, budget)
 		defer cancel()
 		err := executeSessionPersist(ctx, settings, &op)
 		if err != nil && (op.kind == sessionPersistTranscript || op.kind == sessionPersistFull) {

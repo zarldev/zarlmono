@@ -56,15 +56,15 @@ type SessionBranch struct {
 // before preparing the operation.
 func (s *Store) SaveCheckpointSource(ctx context.Context, record SessionRecord, revision uint64, expected SessionContentVersion) error {
 	return s.WithTx(ctx, func(tx *Store) error {
-		return tx.saveCheckpointSource(ctx, record, revision, expected, nil)
+		if err := tx.checkSessionVersion(ctx, record.ID, expected); err != nil {
+			return err
+		}
+		return tx.saveCheckedCheckpointSource(ctx, record, revision, nil)
 	})
 }
 
-func (s *Store) saveCheckpointSource(ctx context.Context, record SessionRecord, revision uint64, expected SessionContentVersion, history []SessionHistoryBatch) error {
-	tx := s
-	if err := tx.checkSessionVersion(ctx, record.ID, expected); err != nil {
-		return err
-	}
+// saveCheckedCheckpointSource requires the version check in the same transaction.
+func (tx *Store) saveCheckedCheckpointSource(ctx context.Context, record SessionRecord, revision uint64, history []SessionHistoryBatch) error {
 	if err := tx.checkCheckpointSource(ctx, record.ID, record.Workspace, revision); err != nil {
 		return err
 	}

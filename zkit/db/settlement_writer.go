@@ -14,6 +14,10 @@ import (
 	"github.com/zarldev/zarlmono/zkit/db/gen"
 )
 
+// ErrSessionWriterWait marks cancellation or timeout before a session write
+// could acquire its writer. It never identifies a failed transaction body.
+var ErrSessionWriterWait = errors.New("waiting for session writer")
+
 // withSettlementWriter owns the existing writer connection until the original
 // busy policy has been restored or the connection has been discarded. The
 // database/sql pool remains the sole in-process writer queue for this Store.
@@ -28,6 +32,9 @@ func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error)
 	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, err)
+		}
 		return fmt.Errorf("reserve settlement writer: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
@@ -43,7 +50,7 @@ func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error)
 	const busyRetryInterval = 10 * time.Millisecond
 	for {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("acquire checkpoint write: %w", err)
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, err)
 		}
 		retry, err := s.trySettlementWriter(ctx, conn, fn)
 		if !retry {
@@ -53,7 +60,7 @@ func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return fmt.Errorf("acquire checkpoint write: %w", ctx.Err())
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, ctx.Err())
 		case <-timer.C:
 		}
 	}

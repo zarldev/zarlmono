@@ -19,25 +19,7 @@ func (s *Store) CommitCompletedTurnWithAccountingVersioned(ctx context.Context, 
 // Inputs are cloned before transaction I/O. The resulting row version is read
 // inside that transaction and returned only after commit; every error returns zero.
 func (s *Store) CommitCompletedTurnWithAccountingBatchVersioned(ctx context.Context, record SessionRecord, update TranscriptUpdate, expected SessionContentVersion, accounting SessionAccountingBatch, history ...SessionHistoryBatch) (SessionContentVersion, error) {
-	if err := validateTurnAccountingBatch(record, update, accounting); err != nil {
-		return SessionContentVersion{}, err
-	}
-	accounting = accounting.clone()
-	return s.writeSettledSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
-		if err := tx.updateActiveTranscriptTx(ctx, update, &record, nil, history); err != nil {
-			return err
-		}
-		if err := tx.saveSessionProviderAccounting(ctx, update.SessionID, accounting.Roots); err != nil {
-			return err
-		}
-		if err := tx.saveSessionChildProviderAccounting(ctx, update.SessionID, accounting.Children); err != nil {
-			return err
-		}
-		if err := tx.saveSessionAuxiliaryProviderAccounting(ctx, update.SessionID, accounting.Auxiliaries); err != nil {
-			return err
-		}
-		return tx.saveSessionManualProviderAccounting(ctx, update.SessionID, accounting.Manual)
-	})
+	return s.commitVersionedTurn(ctx, record, update, expected, accounting, history, false)
 }
 
 // CommitCheckpointTurnWithAccountingVersioned retains the checkpoint-source and
@@ -54,12 +36,16 @@ func (s *Store) CommitCheckpointTurnWithAccountingVersioned(ctx context.Context,
 // Inputs are cloned before transaction I/O. The resulting row version is read
 // inside that transaction and returned only after commit; every error returns zero.
 func (s *Store) CommitCheckpointTurnWithAccountingBatchVersioned(ctx context.Context, record SessionRecord, update TranscriptUpdate, expected SessionContentVersion, accounting SessionAccountingBatch, history ...SessionHistoryBatch) (SessionContentVersion, error) {
+	return s.commitVersionedTurn(ctx, record, update, expected, accounting, history, true)
+}
+
+func (s *Store) commitVersionedTurn(ctx context.Context, record SessionRecord, update TranscriptUpdate, expected SessionContentVersion, accounting SessionAccountingBatch, history []SessionHistoryBatch, checkpoint bool) (SessionContentVersion, error) {
 	if err := validateTurnAccountingBatch(record, update, accounting); err != nil {
 		return SessionContentVersion{}, err
 	}
 	accounting = accounting.clone()
-	return s.writeSettledSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
-		if err := tx.updateActiveTranscriptTx(ctx, update, &record, &expected, history); err != nil {
+	return s.writeSessionVersioned(ctx, record.ID, expected, func(tx *Store) error {
+		if err := tx.updateCheckedTranscriptTx(ctx, update, &record, checkpoint, history); err != nil {
 			return err
 		}
 		if err := tx.saveSessionProviderAccounting(ctx, update.SessionID, accounting.Roots); err != nil {

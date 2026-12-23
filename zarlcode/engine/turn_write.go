@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"time"
 
 	"github.com/zarldev/zarlmono/zarlcode/rewind"
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
@@ -17,6 +18,44 @@ type TurnWrite struct {
 	Exact      bool
 	History    []db.SessionHistoryBatch
 	Accounting db.SessionAccountingBatch
+}
+
+// MaxTurnSaveTime bounds a single durable save, leaving time for dependent
+// cleanup within the application's 30-second shutdown window.
+const MaxTurnSaveTime = 15 * time.Second
+
+// SaveBudget scales full saves with already captured work, without rereading
+// history or marshaling it twice. Allow 64 MiB/s and 4K records/s for multiple
+// encoding, hashing and SQLite passes, in addition to the small-write budget.
+func (w TurnWrite) SaveBudget() time.Duration {
+	const maxBytes = 1 << 30
+	r := w.Record
+	bytes := int64(0)
+	for _, blob := range [][]byte{r.ContextJSON, r.PendingJSON, r.DiffBodiesJSON, r.PlanJSON, r.LastUsageJSON, r.MCPActivationsJSON} {
+		bytes += int64(min(len(blob), maxBytes))
+	}
+	for _, entry := range w.Transcript.Entries {
+		bytes += int64(min(len(entry.PayloadJSON), maxBytes))
+	}
+	for _, batch := range w.History {
+		bytes += int64(min(len(batch.RequestJSON), maxBytes))
+		for _, message := range batch.Messages {
+			bytes += int64(min(len(message), maxBytes))
+		}
+	}
+	entries := min(max(r.MessageCount, len(w.Transcript.Entries)), 64<<10)
+	return min(MaxTurnSaveTime, 2*time.Second+time.Duration(min(bytes, maxBytes))*time.Second/(64<<20)+time.Duration(entries)*time.Second/4096)
+}
+
+// BeforeBudget also covers verification of replay no longer visible in the
+// current transcript. Use the last successful save for this session, not queue
+// wait or model time. A cold exact save must tolerate a compacted long thread.
+func (w TurnWrite) BeforeBudget(previous time.Duration) time.Duration {
+	budget := w.SaveBudget()
+	if w.Exact {
+		budget = max(budget, 5*time.Second)
+	}
+	return min(MaxTurnSaveTime, max(budget, 3*min(max(previous, 0), MaxTurnSaveTime)))
 }
 
 // Before commits the pending prompt, recovery row and immutable checkpoint

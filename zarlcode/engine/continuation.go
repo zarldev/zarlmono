@@ -8,7 +8,6 @@ import (
 	"maps"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -184,7 +183,7 @@ func (c *Continuation) Continue(ctx context.Context, prompt string) error {
 }
 
 func (c *Continuation) finalSave(ctx context.Context) error {
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.pending.SaveBudget())
 	defer cancel()
 	return c.commit(saveCtx)
 }

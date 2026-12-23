@@ -40,6 +40,10 @@ type PerformanceDiagnostics struct {
 	BeforeQueueDuration time.Duration
 	// BeforeSaveDuration covers the recovery save, excluding FIFO wait and model execution.
 	BeforeSaveDuration time.Duration
+	// BeforeSaveBudget is the workload allowance, excluding capture and queue time.
+	BeforeSaveBudget time.Duration
+	// BeforeSaveFailed distinguishes failed recovery writes from previous model activity.
+	BeforeSaveFailed bool
 	// LastInputFrame is the latest UI key/paste to frame construction time, not terminal paint.
 	LastInputFrame time.Duration
 }
@@ -55,6 +59,7 @@ func (m *UI) observeBeforeSaveTiming() {
 	m.session.Run.performance.BeforeCaptureDuration = current.before.enqueued.Sub(current.before.captureStarted)
 	m.session.Run.performance.BeforeQueueDuration = current.before.queueWait
 	m.session.Run.performance.BeforeSaveDuration = time.Duration(current.before.saveNanos.Load())
+	m.session.Run.performance.BeforeSaveBudget = time.Duration(current.before.budgetNanos.Load())
 }
 
 // PerformanceDiagnostics returns an owned transient snapshot for the current or last root task.
@@ -114,6 +119,9 @@ func (s *Session) observeIterationTiming(e teasink.IterationCompletedMsg) {
 
 func (m *UI) performanceLines(width int) []string {
 	p := m.PerformanceDiagnostics()
+	if p.BeforeSaveFailed {
+		return []string{fmt.Sprintf("before-turn save failed · %s · budget %s", p.BeforeSaveDuration.Round(time.Millisecond), p.BeforeSaveBudget.Round(time.Millisecond))}
+	}
 	if p.TaskID == "" {
 		return nil
 	}
