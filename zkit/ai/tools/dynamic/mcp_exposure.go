@@ -204,7 +204,10 @@ func (s mcpExposureSource) ToolRegistration(name tools.ToolName) (tools.Tool, ui
 		if tool.Definition().Name != name {
 			continue
 		}
-		visible := tool.(exposedMCPTool)
+		visible, ok := tool.(exposedMCPTool)
+		if !ok {
+			return nil, 0, false
+		}
 		return tool, visible.registrationID(), true
 	}
 	return nil, 0, false
