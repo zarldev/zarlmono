@@ -18,6 +18,11 @@ import (
 // could acquire its writer. It never identifies a failed transaction body.
 var ErrSessionWriterWait = errors.New("waiting for session writer")
 
+// ErrSessionStorageUnavailable marks a session store that cannot accept a
+// persistence operation at all (for example, because its database is closed).
+// Callers can classify this with errors.Is without inspecting driver text.
+var ErrSessionStorageUnavailable = errors.New("session storage unavailable")
+
 // withSettlementWriter owns the existing writer connection until the original
 // busy policy has been restored or the connection has been discarded. The
 // database/sql pool remains the sole in-process writer queue for this Store.
@@ -35,7 +40,7 @@ func (s *Store) withSettlementWriter(ctx, waitCtx context.Context, fn func(*Stor
 		if waitCtx.Err() != nil && errors.Is(err, waitCtx.Err()) {
 			return fmt.Errorf("%w: %w", ErrSessionWriterWait, err)
 		}
-		return fmt.Errorf("reserve settlement writer: %w", err)
+		return fmt.Errorf("%w: reserve settlement writer: %w", ErrSessionStorageUnavailable, err)
 	}
 	defer func() { _ = conn.Close() }()
 	var previous int
@@ -72,7 +77,7 @@ func (s *Store) trySettlementWriter(ctx, waitCtx context.Context, conn *sql.Conn
 	if err != nil {
 		// Beginning a transaction failed without a handle to clean it up.
 		discardSettlementWriter(conn)
-		return false, fmt.Errorf("begin tx: %w", err)
+		return false, fmt.Errorf("%w: begin tx: %w", ErrSessionStorageUnavailable, err)
 	}
 	committed := false
 	defer func() {

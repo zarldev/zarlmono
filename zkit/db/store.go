@@ -273,6 +273,9 @@ func (s *Store) withReadTx(ctx context.Context, fn func(*Store) error) error {
 func (s *Store) withPoolTx(ctx context.Context, pool *sql.DB, fn func(*Store) error) error {
 	tx, err := pool.BeginTx(ctx, nil)
 	if err != nil {
+		if ctx.Err() == nil {
+			return fmt.Errorf("%w: begin tx: %w", ErrSessionStorageUnavailable, err)
+		}
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()

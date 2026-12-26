@@ -178,3 +178,15 @@ func TestBeforeWriterWaitLimit(t *testing.T) {
 		t.Fatalf("writer progress: %+v", stats)
 	}
 }
+
+func TestBeforeClosedStoreReturnsTypedStorageError(t *testing.T) {
+	f := newVersionedAccountingFixture(t, "closed")
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.store.CommitBeforeTurnVersioned(t.Context(), f.record, f.update, f.boundary, f.record.ID, f.expected)
+	if !errors.Is(err, db.ErrSessionStorageUnavailable) {
+		t.Fatalf("error = %v, want ErrSessionStorageUnavailable", err)
+	}
+}

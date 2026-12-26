@@ -287,11 +287,13 @@ func (m *UI) restoreBeforeInput(failure beforeTurnFailedMsg) tea.Cmd {
 			message = "checkpoint commit unconfirmed; check saved state before resending"
 		case errors.Is(failure.err, db.ErrSessionWriterWait) && errors.Is(failure.err, context.DeadlineExceeded):
 			message = "timed out waiting for the session database; input restored, retry when the writer is free"
+		case errors.Is(failure.err, db.ErrSessionStorageUnavailable):
+			message = "session storage unavailable — please try again"
 		case errors.Is(failure.err, context.DeadlineExceeded):
 			message = "checkpoint save timed out; input restored, review and retry"
 		}
 	}
-	m.session.SetErrorToast("turn not dispatched: " + sanitizeUIError(message))
+	m.session.SetErrorToast("turn not dispatched: " + message)
 	return tea.Batch(m.toastExpiryCmd(), m.scheduleDraftSave())
 }
 
