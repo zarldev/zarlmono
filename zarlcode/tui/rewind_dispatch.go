@@ -291,7 +291,7 @@ func (m *UI) restoreBeforeInput(failure beforeTurnFailedMsg) tea.Cmd {
 			message = "checkpoint save timed out; input restored, review and retry"
 		}
 	}
-	m.session.SetErrorToast("turn not dispatched: " + message)
+	m.session.SetErrorToast("turn not dispatched: " + sanitizeUIError(message))
 	return tea.Batch(m.toastExpiryCmd(), m.scheduleDraftSave())
 }
 
