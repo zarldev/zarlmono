@@ -2,6 +2,7 @@ package computer_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zkit/agent/computer"
@@ -100,5 +101,35 @@ func TestSurfaceKindJSONAndParse(t *testing.T) {
 
 	if _, err := computer.ParseSurfaceKind("nope"); err == nil {
 		t.Fatal("ParseSurfaceKind(nope) succeeded, want error")
+	}
+}
+
+func TestRenderKindJSONAndParse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		wire string
+		kind computer.RenderKind
+	}{
+		{wire: "frame", kind: computer.RenderKinds.FRAME},
+		{wire: "semantic", kind: computer.RenderKinds.SEMANTIC},
+	} {
+		t.Run(tc.wire, func(t *testing.T) {
+			t.Parallel()
+			parsed, err := computer.ParseRenderKind(tc.wire)
+			if err != nil || parsed != tc.kind {
+				t.Fatalf("parse %q: %v, %v", tc.wire, parsed, err)
+			}
+			data, err := json.Marshal(tc.kind)
+			if err != nil || string(data) != `"`+tc.wire+`"` {
+				t.Fatalf("marshal %v: %s, %v", tc.kind, data, err)
+			}
+			var got computer.RenderKind
+			if err := json.Unmarshal(data, &got); err != nil || got != tc.kind {
+				t.Fatalf("unmarshal %s: %v, %v", data, got, err)
+			}
+		})
+	}
+	if _, err := computer.ParseRenderKind("desktop"); !errors.Is(err, computer.ErrParseRenderKind) {
+		t.Fatalf("parse surface as representation: %v", err)
 	}
 }
