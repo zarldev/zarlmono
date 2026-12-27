@@ -142,6 +142,7 @@ func (t *LsTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolR
 
 func lsSpec() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.FILESYSTEM),
 		Name:            ToolNameLs,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "List a workspace directory (one level, non-recursive). Returns labelled plaintext " +

@@ -76,11 +76,11 @@ func scaffoldFile(subdir, filename, body string) (string, error) {
 		return "", fmt.Errorf("config dir: %w", err)
 	}
 	dir := filepath.Join(cfg, subdir)
-	if err := os.MkdirAll(dir, filesystem.ModePublicDir); err != nil {
+	if err := os.MkdirAll(dir, filesystem.ModePrivateDir); err != nil {
 		return "", fmt.Errorf("mkdir %q: %w", dir, err)
 	}
 	path := filepath.Join(dir, filename)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filesystem.ModePublicFile)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filesystem.ModePrivateFile)
 	if errors.Is(err, os.ErrExist) {
 		return path, ErrExists
 	}

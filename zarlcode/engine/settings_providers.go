@@ -71,7 +71,9 @@ func (s *Settings) ActiveProvider(ctx context.Context, fb ProviderSpec) Provider
 		CodexEffort: s.setting(ctx, prefs.KeyCodexEffort, effort),
 	}
 	if spec.Name == fb.Name {
+		spec.Protocol = fb.Protocol
 		spec.BaseURL = fb.BaseURL
+		spec.CachePolicy = fb.CachePolicy
 		spec.APIKey = fb.APIKey
 	}
 	spec.CodexEffort = validCodexEffort(spec, spec.CodexEffort)
@@ -107,10 +109,14 @@ func (s *Settings) resolveProvider(ctx context.Context, def string) string {
 func (s *Settings) BuildActive(ctx context.Context, fb ProviderSpec) (llm.Provider, ProviderSpec, error) {
 	spec := s.ActiveProvider(ctx, fb)
 	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
+	return prov, spec, providerSetupError(spec, err)
+}
+
+func providerSetupError(spec ProviderSpec, err error) error {
 	if errors.Is(err, backends.ErrProviderDisabled) && spec.Name == llm.LLMProviders.LITELLM.String() {
-		return nil, spec, fmt.Errorf("edit the LiteLLM gateway in Settings → Providers (e) and restart: %w", err)
+		return fmt.Errorf("edit the LiteLLM gateway in Settings → Providers (e) and restart: %w", err)
 	}
-	return prov, spec, err
+	return err
 }
 
 // ContextWindow resolves the compaction budget for the active provider.
@@ -138,8 +144,8 @@ func (s *Settings) ContextWindow(ctx context.Context, spec ProviderSpec) int {
 }
 
 // ValidateCodexModel checks an OAuth Codex model against the account's live
-// catalogue. If a persisted model disappeared, it selects and persists the
-// first supported model so subsequent launches do not repeat the failure.
+// catalogue. It proposes the first supported model if the saved one disappeared.
+// Only the owner of the still-current target may commit that proposal.
 // Other providers and catalogue probe failures leave the selection unchanged.
 func (s *Settings) ValidateCodexModel(ctx context.Context, spec ProviderSpec) (ProviderSpec, bool, error) {
 	if s == nil || s.Svc == nil {
@@ -164,10 +170,6 @@ func (s *Settings) ValidateCodexModel(ctx context.Context, spec ProviderSpec) (P
 		return spec, false, errors.New("codex account returned no supported models")
 	}
 	spec.Model = models[0].ID
-	selection := prefs.ModelSelection{Provider: spec.Name, Model: spec.Model}
-	if err := s.Svc.SetModelSelection(ctx, prefs.ScopeWorkspace, selection); err != nil {
-		return spec, false, fmt.Errorf("persist supported Codex model: %w", err)
-	}
 	return spec, true, nil
 }
 
@@ -216,33 +218,33 @@ func (s *Settings) resolveCompactor(ctx context.Context, active auxiliaryTarget)
 // A build failure falls back to the active provider so a
 // misconfigured override never silently disables a judge the user enabled.
 func (s *Settings) DecomposeJudgeProvider(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) llm.Provider {
-	return s.decomposeJudgeTarget(ctx, active, activeSpec).provider
+	return s.decomposeJudgeTarget(ctx, RunTarget{Provider: active, Spec: activeSpec, Model: activeSpec.Model}).provider
 }
 
-func (s *Settings) decomposeJudgeTarget(ctx context.Context, active llm.Provider, activeSpec ProviderSpec) auxiliaryTarget {
+func (s *Settings) decomposeJudgeTarget(ctx context.Context, active RunTarget) auxiliaryTarget {
 	if s.setting(ctx, prefs.KeyDecomposeJudge, prefs.DefaultDecomposeJudge) != "on" {
 		return auxiliaryTarget{}
 	}
 	target := s.ModelTarget(ctx, prefs.KeyJudgeProvider)
 	jp, jm := target.Name, target.Model
 	if jp == "" && jm == "" {
-		return helperTarget(active, activeSpec.Name, activeSpec.Model)
+		return auxiliaryTargetFromRun(active)
 	}
-	spec := activeSpec // model-only override keeps the active backend's URL/key
+	spec := active.Spec // model-only override keeps the active backend's URL/key
 	if jp != "" {
 		spec = ProviderSpec{Name: jp}
 	}
 	spec.Model = jm
 	if jm == "" {
-		spec.Model = activeSpec.Model
+		spec.Model = active.Model
 	}
-	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
-	if err != nil || prov == nil {
+	built, err := buildProviderResolved(ctx, s.Registry, s.Svc, spec, spec.CachePolicy)
+	if err != nil || built.Provider == nil {
 		slog.WarnContext(ctx, "decompose judge override unbuildable; reusing active provider",
 			"judge_provider", jp, "judge_model", jm, "err", err)
-		return helperTarget(active, activeSpec.Name, activeSpec.Model)
+		return auxiliaryTargetFromRun(active)
 	}
-	return helperTarget(prov, spec.Name, spec.Model)
+	return helperTarget(built.Provider, spec.Name, built.Model)
 }
 
 // VerifyLoop resolves the headless verified re-drive configuration: the

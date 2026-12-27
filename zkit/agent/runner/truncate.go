@@ -63,7 +63,7 @@ func (t DefaultTruncator) bytes() int { return cmp.Or(t.MaxBytes, defaultMaxResu
 func (t DefaultTruncator) lines() int { return cmp.Or(t.MaxLines, defaultMaxResultLines) }
 
 // SpillingTruncator trims AND writes the original to disk so a
-// follow-up bash can grep/head it. The footer of the returned text
+// permitted follow-up tool can inspect it. The footer of the returned text
 // points at the spill file. Spill failures are non-fatal — the trim
 // still happens; the footer just omits the path.
 //
@@ -207,7 +207,7 @@ func trimWithFooter(s string, maxBytes, maxLines int, spillPath string) string {
 		cause, formatSize(totalBytes), totalLines, formatSize(len(kept)), keptLines,
 	)
 	if spillPath != "" {
-		footer += fmt.Sprintf("; full output: %s — bash can grep/head it]", spillPath)
+		footer += fmt.Sprintf("; full output: %s — inspect with an allowed read tool]", spillPath)
 	} else {
 		footer += "]"
 	}

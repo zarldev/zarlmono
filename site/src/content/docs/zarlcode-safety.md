@@ -7,15 +7,30 @@ zarlcode runs with **your user privileges**. It is a local coding agent, not an 
 hosted service: Build mode can edit workspace files and run processes. Treat a model's
 requests as suggestions to review, particularly in an unfamiliar repository.
 
-## Start with Plan mode
+## Plan and Build are workflows, not permission grants
 
-Plan mode is the safe default for investigation. The agent can inspect the workspace and
-produce a structured proposal, but it cannot edit files or run shell commands. Review the
-plan in the timeline or with `Ctrl+P`, then use `Shift+Tab` to enter Build mode only when
-you want execution.
+New sessions open in **Build**. For a review, press `Shift+Tab` to enter **Plan**
+and say what you want reviewed. Plan allows inspection, bounded collaboration and
+saving proposals under `.zarlcode/plans/`, but blocks shell commands and general
+workspace edits. Review the proposal or progress checklist with `Ctrl+P`.
 
-This is a workflow guardrail, not a substitute for reviewing a change. Use the visible
-timeline and working set to understand what Build mode did.
+“Review only” instructs the agent not to implement changes. It is not a technical
+lock. Hosts embedding zarlcode can use `engine.WithReadOnlyTasks()` to enforce a
+read-only restriction that neither automatic nor manual mode changes can lift.
+
+For an authorized implementation, switch back with `Shift+Tab`. When `set_mode` is
+offered, the agent may enter Plan for substantial investigation and then return
+to Build automatically at the next model-request boundary, without another user
+turn or approval for the workflow transition. It calls `set_mode` alone with a
+short reason; later calls in that same batch are refused. At most four actual
+mode changes are allowed per root task. A small task may stay in Build. A mode
+switch does not authorize implementation of an explicit inspect-only request,
+expand task scope, or relax sandbox and policy restrictions.
+
+Plan and Build advertise stable tool schemas, but dispatch enforces the active
+mode and request policy. Seeing a tool name or a completed `update_plan` checklist
+is not permission to run it. These are workflow guardrails, not a substitute
+for reviewing tool activity and diffs in the timeline and working set.
 
 ## Workspace tools and shell commands
 
@@ -42,7 +57,23 @@ and tools are enabled before giving a task authority over sensitive systems.
 Sub-agents are separate runs owned by the parent task. They make focused research or
 verification easier to inspect, but they share the same trust boundary. Overlapping
 workspace operations wait in fair arrival order rather than racing; disjoint paths
-can proceed concurrently.
+can proceed concurrently. Plan-mode children remain read-only and do not gain
+Build authority from their parent.
 
 For the implementation detail behind these controls, see [The tool system](/zarlmono/tools/),
 [Guardrails](/zarlmono/guardrails/), and [Sandboxing](/zarlmono/sandboxing/).
+
+## Policy, manifests, and ordered execution
+
+The host uses [tool manifests](/zarlmono/tools/#tool-manifests) to describe local
+capabilities and applies the current mode, task scope, and policy at dispatch.
+A visible tool may still be denied. Plan permits inspection and dedicated plan
+artifacts, not arbitrary workspace edits or shell execution.
+
+In interactive Build, **program foreground bash** opts the root task into [ordered foreground checks](/zarlmono/code-tools/#ordered-foreground-checks). A `bash` entry in `call_many` makes every entry run in order. Background processes, MCP tools, dynamic tools and delegation stay outside the interpreter. A child does not inherit the root's nested shell permission.
+
+A manifest is not an operating-system sandbox. Review the commands and servers you enable, and isolate untrusted repositories or models from sensitive files and credentials.
+
+The visible working set now includes policy-relevant tool activity, child ownership, tracked
+processes, and recovery evidence. Treat a denied operation as useful diagnostic information:
+change the policy or request a narrower operation rather than bypassing the tool surface.

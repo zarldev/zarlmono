@@ -14,11 +14,20 @@ import (
 	"github.com/zarldev/zarlmono/zkit/db/gen"
 )
 
+// ErrSessionWriterWait marks cancellation or timeout before a session write
+// could acquire its writer. It never identifies a failed transaction body.
+var ErrSessionWriterWait = errors.New("waiting for session writer")
+
+// ErrSessionStorageUnavailable marks a session store that cannot accept a
+// persistence operation at all (for example, because its database is closed).
+// Callers can classify this with errors.Is without inspecting driver text.
+var ErrSessionStorageUnavailable = errors.New("session storage unavailable")
+
 // withSettlementWriter owns the existing writer connection until the original
 // busy policy has been restored or the connection has been discarded. The
 // database/sql pool remains the sole in-process writer queue for this Store.
-func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error) error {
-	if _, ok := ctx.Deadline(); !ok {
+func (s *Store) withSettlementWriter(ctx, waitCtx context.Context, fn func(*Store) error) error {
+	if _, ok := waitCtx.Deadline(); !ok {
 		return s.WithTx(ctx, func(tx *Store) error {
 			if err := tx.q.AcquireCheckpointWrite(ctx); err != nil {
 				return fmt.Errorf("acquire checkpoint write: %w", err)
@@ -26,9 +35,12 @@ func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error)
 			return fn(tx)
 		})
 	}
-	conn, err := s.db.Conn(ctx)
+	conn, err := s.db.Conn(waitCtx)
 	if err != nil {
-		return fmt.Errorf("reserve settlement writer: %w", err)
+		if waitCtx.Err() != nil && errors.Is(err, waitCtx.Err()) {
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, err)
+		}
+		return fmt.Errorf("%w: reserve settlement writer: %w", ErrSessionStorageUnavailable, err)
 	}
 	defer func() { _ = conn.Close() }()
 	var previous int
@@ -42,30 +54,30 @@ func (s *Store) withSettlementWriter(ctx context.Context, fn func(*Store) error)
 
 	const busyRetryInterval = 10 * time.Millisecond
 	for {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("acquire checkpoint write: %w", err)
+		if err := waitCtx.Err(); err != nil {
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, err)
 		}
-		retry, err := s.trySettlementWriter(ctx, conn, fn)
+		retry, err := s.trySettlementWriter(ctx, waitCtx, conn, fn)
 		if !retry {
 			return err
 		}
 		timer := time.NewTimer(busyRetryInterval)
 		select {
-		case <-ctx.Done():
+		case <-waitCtx.Done():
 			timer.Stop()
-			return fmt.Errorf("acquire checkpoint write: %w", ctx.Err())
+			return fmt.Errorf("%w: %w", ErrSessionWriterWait, waitCtx.Err())
 		case <-timer.C:
 		}
 	}
 }
 
 //nolint:nonamedreturns // Deferred rollback must be able to suppress retry without masking the operation error.
-func (s *Store) trySettlementWriter(ctx context.Context, conn *sql.Conn, fn func(*Store) error) (retry bool, err error) {
+func (s *Store) trySettlementWriter(ctx, waitCtx context.Context, conn *sql.Conn, fn func(*Store) error) (retry bool, err error) {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		// Beginning a transaction failed without a handle to clean it up.
 		discardSettlementWriter(conn)
-		return false, fmt.Errorf("begin tx: %w", err)
+		return false, fmt.Errorf("%w: begin tx: %w", ErrSessionStorageUnavailable, err)
 	}
 	committed := false
 	defer func() {
@@ -87,14 +99,17 @@ func (s *Store) trySettlementWriter(ctx context.Context, conn *sql.Conn, fn func
 		}
 	}()
 	queries := gen.New(tx)
-	if err := queries.AcquireCheckpointWrite(ctx); err != nil {
+	if err := queries.AcquireCheckpointWrite(waitCtx); err != nil {
+		if waitCtx.Err() != nil {
+			return false, fmt.Errorf("%w: %w", ErrSessionWriterWait, waitCtx.Err())
+		}
 		var cause *sqlite.Error
 		// Only first-statement BUSY is eligible; the deferred rollback
 		// must then succeed before this attempt can be retried.
 		busy := errors.As(err, &cause) && cause.Code() == sqlite3.SQLITE_BUSY
 		return busy, fmt.Errorf("acquire checkpoint write: %w", err)
 	}
-	if err := fn(&Store{db: s.db, reader: s.reader, q: queries, read: queries, inTx: true}); err != nil {
+	if err := fn(&Store{db: s.db, reader: s.reader, q: queries, read: queries, inTx: true, writer: s.writer, transaction: tx}); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

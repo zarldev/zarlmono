@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
@@ -32,6 +33,7 @@ type planAwareTurnQuality struct {
 	isPlan       func() bool
 	startVersion uint64
 	evidence     *CompletionEvidence
+	requirement  policy.EvidenceRequirement
 
 	malformedCorrectionSent bool
 	emptyCorrectionSent     bool
@@ -42,6 +44,10 @@ type planAwareTurnQuality struct {
 // NewPlanAwareTurnQualityWithStore applies plan and completion-evidence quality
 // checks against a structured plan store.
 func NewPlanAwareTurnQualityWithStore(store *LivePlanStore, isPlan func() bool, evidence *CompletionEvidence) runner.TurnQuality {
+	return newRequestTurnQuality(store, isPlan, evidence, policy.RequestPolicy{Evidence: policy.EvidenceResult})
+}
+
+func newRequestTurnQuality(store *livePlanStore, isPlan func() bool, evidence *CompletionEvidence, request policy.RequestPolicy) runner.TurnQuality {
 	var startVersion uint64
 	if store != nil {
 		_, startVersion = store.Snapshot()
@@ -53,6 +59,7 @@ func NewPlanAwareTurnQualityWithStore(store *LivePlanStore, isPlan func() bool, 
 		isPlan:       isPlan,
 		startVersion: startVersion,
 		evidence:     evidence,
+		requirement:  request.Evidence,
 	}
 }
 
@@ -103,7 +110,7 @@ func (q *planAwareTurnQuality) inspectEvidence() runner.TurnQualityDecision {
 		return runner.TurnQualityDecision{}
 	}
 	snapshot := q.evidence.Snapshot()
-	if snapshot.LastMutation == 0 || !hasVerifiableCode(snapshot.MutatedPaths) {
+	if snapshot.LastMutation == 0 || (q.requirement < policy.EvidenceVerification && !hasVerifiableCode(snapshot.MutatedPaths)) {
 		return runner.TurnQualityDecision{}
 	}
 	if snapshot.LastVerification > snapshot.LastMutation && snapshot.VerificationPassed {

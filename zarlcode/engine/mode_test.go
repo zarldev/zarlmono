@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"strings"
 	"testing"
@@ -92,8 +93,14 @@ func TestModeFilter_PlanRestrictsAndBuildAllows(t *testing.T) {
 		t.Errorf("plan: schemas should remain stable: %v", names)
 	}
 	for _, blocked := range []tools.ToolName{code.ToolNameWrite, code.ToolNameEdit, code.ToolNameBash} {
-		if _, err := src.Execute(ctx, tools.ToolCall{ToolName: blocked}); err == nil {
+		_, err := src.Execute(ctx, tools.ToolCall{ToolName: blocked})
+		if err == nil {
 			t.Errorf("plan: dispatching %q should error", blocked)
+			continue
+		}
+		var typed *tools.Error
+		if !errors.As(err, &typed) || typed.Kind != tools.Kinds.PERMISSION {
+			t.Fatalf("denial error = %T %v, want permission-kind tools.Error", err, err)
 		}
 	}
 	if _, err := src.Execute(ctx, tools.ToolCall{ToolName: code.ToolNameRead}); err != nil {

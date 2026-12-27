@@ -9,7 +9,7 @@ import (
 // CompactionSettledMsg carries independently attributed compactor usage.
 type CompactionSettledMsg struct{ runner.CompactionSettled }
 
-// OnCompactionSettled forwards an owned usage snapshot even after cancellation.
+// OnCompactionSettled forwards an owned inference snapshot even after cancellation.
 func (s *Sink) OnCompactionSettled(_ context.Context, e runner.CompactionSettled) {
 	e.Inference = e.Inference.Clone()
 	s.flush()

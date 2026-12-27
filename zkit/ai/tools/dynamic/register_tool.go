@@ -44,6 +44,7 @@ func NewUnregisterTool(r *Registrar) *UnregisterTool { return &UnregisterTool{re
 // the tool registry, so it's gated out of read-only spawn modes.
 func (t *UnregisterTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.ORCHESTRATION),
 		Name:        ToolNameUnregisterTool,
 		Description: "Remove a dynamic tool by name. The binary on disk is left in place; only the registration is removed.",
 		Parameters:  tools.SchemaFor[UnregisterToolArgs](),

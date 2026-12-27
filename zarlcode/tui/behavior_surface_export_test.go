@@ -192,6 +192,23 @@ func (m *UI) ToolHistorySelection() (string, int) {
 // SessionIdentity returns the current persisted session identity.
 func (m *UI) SessionIdentity() string { return m.session.ID }
 
+// SetTransientStorageFailureForTest seeds completed-turn recovery state for
+// external-package tests without exposing production recovery internals.
+func (m *UI) SetTransientStorageFailureForTest(sessionID, message string) {
+	m.session.ID = sessionID
+	m.unsavedTurnError = errors.New(message)
+	m.completedBoundary = &completedSessionBoundary{
+		sessionID: sessionID,
+		snapshot:  &sessionSnapshot{record: db.SessionRecord{ID: sessionID}},
+	}
+}
+
+// SessionSaveRetryReasonForTest reports the user-facing retry state.
+func (m *UI) SessionSaveRetryReasonForTest() string { return m.sessionSaveRetryReason() }
+
+// SessionSaveRetryAvailableForTest reports whether retry is currently offered.
+func (m *UI) SessionSaveRetryAvailableForTest() bool { return m.sessionSaveRetryUnavailable() == "" }
+
 // RenderSparkline renders the cockpit's uncoloured single-row sparkline.
 func RenderSparkline(vals []float64, width int, normMax float64) string {
 	return sparkline(vals, width, normMax, "", "", nil)
@@ -520,9 +537,10 @@ func (m *UI) QueueLatestTranscriptPersist() {
 
 // QueueDeletePersist queues a delete barrier without starting it.
 func (m *UI) QueueDeletePersist(sessionID string) {
+	running := m.sessionPersistRunning
 	m.sessionPersistRunning = true
 	m.enqueueSessionPersist(sessionPersistOp{kind: sessionPersistDelete, oldID: sessionID})
-	m.sessionPersistRunning = false
+	m.sessionPersistRunning = running
 }
 
 // StartTranscriptPersistWithoutDelivering starts one transcript command and
@@ -536,8 +554,8 @@ func (m *UI) StartTranscriptPersistWithoutDelivering() tea.Cmd {
 }
 
 // StartBlockingTranscriptPersist starts a transcript write through a test gate.
-func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-chan struct{}, result error) tea.Cmd {
-	op := sessionPersistOp{kind: sessionPersistTranscript, generation: m.transcriptGeneration, done: make(chan sessionPersistedMsg, 1), claimed: new(atomic.Bool)}
+func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-chan struct{}, result error, early ...chan<- tea.Msg) tea.Cmd {
+	op := sessionPersistOp{kind: sessionPersistTranscript, generation: m.transcriptGeneration, done: make(chan sessionPersistedMsg, 1), completed: make(chan struct{}), claimed: new(atomic.Bool)}
 	m.sessionPersistCurrent = &op
 	m.sessionPersistRunning = true
 	return func() tea.Msg {
@@ -545,8 +563,12 @@ func (m *UI) StartBlockingTranscriptPersist(started chan<- struct{}, release <-c
 			return nil
 		}
 		close(started)
-		<-release
 		msg := sessionPersistedMsg{kind: op.kind, generation: op.generation, err: result, operation: op.done}
+		if len(early) != 0 {
+			early[0] <- msg
+		}
+		<-release
+		close(op.completed)
 		op.done <- msg
 		close(op.done)
 		return msg

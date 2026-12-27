@@ -22,19 +22,23 @@ to resume that workspace's work.
 
 ## 2. Plan before mutation
 
-Sessions open in **Build** mode, so press **`Shift+Tab`** before sending the task to enter
-**Plan** mode. There the agent can read, search, and investigate, but it cannot edit files
-or run shell commands. Its plan appears in the timeline, where you can review the proposed
-files, tests, and risks.
+Sessions open in **Build** mode. For an inspect-only investigation or explicit
+plan-only request, press **`Shift+Tab`** before submitting to enter **Plan** mode.
+Plan lets the agent read, search, and prepare a proposal (including saved plan
+artifacts), but not run shell commands or edit arbitrary workspace files. Review
+the proposed files, checks, and risks in the timeline.
 
 Use **`Ctrl+P`** to revisit the current or saved plans. Ask follow-up questions in the
 composer if you want to narrow the scope before any changes happen.
 
 ## 3. Build with the run in view
 
-When the plan looks right, press **`Shift+Tab`** to switch to **Build** mode and ask the
-agent to implement it. Build mode enables the workspace file and shell tools, subject to
-zarlcode's policies.
+When you authorize implementation and the plan looks right, press **`Shift+Tab`**
+to return to **Build** mode and ask the agent to implement it. When `set_mode` is
+offered, the agent may switch to Plan for substantial investigation and back to
+Build for an already-authorized implementation without another user turn. A
+plan-only request remains inspect-only; neither a mode switch nor an `update_plan`
+checklist adds permission. Build file and shell tools remain subject to policy.
 
 The timeline shows each model turn, file operation, command, result, diff, and any
 sub-agent activity as it happens. Press **`Esc`** to stop an active turn when you need
@@ -71,10 +75,11 @@ for the retention and export details.
 
 ## Work safely
 
-Plan mode is the read-only phase; Build mode has real workspace and shell access. Review
-the plan and tool activity, especially in unfamiliar repositories or when using an
+Plan restricts workspace mutation and shell execution; Build has real workspace
+and shell access, but the request's authority and policy still apply. Review the
+plan and tool activity, especially in unfamiliar repositories or when using an
 unfamiliar model. [Safety and workspace access](/zarlmono/zarlcode-safety/) explains
-the boundary and available guardrails.
+the boundary and transition rules.
 
 For scripts and CI, use the separate [automation reference](/zarlmono/zarlcode-automation/)
 rather than changing this interactive workflow.

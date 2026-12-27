@@ -161,6 +161,17 @@ func (s *Store) updateActiveTranscript(ctx context.Context, update TranscriptUpd
 
 // updateActiveTranscriptTx requires a transaction-bound store.
 func (s *Store) updateActiveTranscriptTx(ctx context.Context, update TranscriptUpdate, record *SessionRecord, expected *SessionContentVersion, history []SessionHistoryBatch) error {
+	if expected != nil {
+		if err := s.checkSessionVersion(ctx, record.ID, *expected); err != nil {
+			return err
+		}
+	}
+	return s.updateCheckedTranscriptTx(ctx, update, record, expected != nil, history)
+}
+
+// For checkpoints the caller must have checked the complete source version in
+// this writer transaction. Revision and workspace checks remain independent.
+func (s *Store) updateCheckedTranscriptTx(ctx context.Context, update TranscriptUpdate, record *SessionRecord, checkpoint bool, history []SessionHistoryBatch) error {
 	if update.SessionID == "" {
 		return errors.New("update transcript: session ID is empty")
 	}
@@ -174,8 +185,8 @@ func (s *Store) updateActiveTranscriptTx(ctx context.Context, update TranscriptU
 		if len(update.Entries) != 0 {
 			return fmt.Errorf("update transcript %q: %d pending entries at terminal revision %d", update.SessionID, len(update.Entries), update.Revision)
 		}
-		if expected != nil {
-			return s.saveCheckpointSource(ctx, *record, update.Revision, *expected, history)
+		if checkpoint {
+			return s.saveCheckedCheckpointSource(ctx, *record, update.Revision, history)
 		}
 		return s.commitCompletedSessionOnly(ctx, *record, update, history)
 	}
@@ -217,10 +228,7 @@ func (s *Store) updateActiveTranscriptTx(ctx context.Context, update TranscriptU
 		update.CreatedAt = now
 	}
 	tx := s
-	if expected != nil {
-		if err := tx.checkSessionVersion(ctx, record.ID, *expected); err != nil {
-			return err
-		}
+	if checkpoint {
 		if err := tx.checkCheckpointSource(ctx, record.ID, record.Workspace, update.ExpectedRevision); err != nil {
 			return err
 		}

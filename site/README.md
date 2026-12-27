@@ -34,12 +34,7 @@ storage, runtime errors, and targeted axe WCAG A/AA checks with no exclusions.
 Screenshots go to ignored `.playwright/`; failures go to `test-results/`.
 Automated checks are not cross-browser or full accessibility certification.
 
-The `postcss-nested@6.2.0` override pins `postcss-selector-parser` to 7.1.6
-for GHSA-rj75-hqrm-r3gf. Expressive Code 0.44.2 still depends on the vulnerable
-parser v6 range; the scoped override avoids downgrading Starlight. Remove it
-when that dependency chain supports a patched parser. When changing it, compare
-generated CSS and run the browser checks, because parser v7 changes insertion
-during iteration.
+`package.json` overrides `css-what` and `domutils` and scopes a `postcss-selector-parser` override to `postcss-nested@6.2.0`. The current lockfile resolves `postcss-nested@7.0.2` and `postcss-selector-parser@7.2.1`, so that scoped override is not active. Check the resolved versions with `npm --prefix site ls postcss-nested postcss-selector-parser css-what domutils` and rerun the browser tests and audit when updating them.
 
 ## Edit and preview
 

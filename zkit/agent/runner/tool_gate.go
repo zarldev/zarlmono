@@ -6,8 +6,6 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
-type toolGateKey struct{}
-
 // WithToolGate scopes a Run — and every tool dispatch within it — to the
 // tools that gate admits. A tool whose name gate rejects is hidden from
 // the per-iteration LLM tool list and refused with a clear result if the
@@ -26,7 +24,7 @@ func WithToolGate(ctx context.Context, gate func(tools.ToolSpec) bool) context.C
 	if gate == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, toolGateKey{}, gate)
+	return tools.WithToolGate(ctx, gate)
 }
 
 // WithAdditionalToolGate narrows the inherited tool gate by intersection.
@@ -36,16 +34,11 @@ func WithAdditionalToolGate(ctx context.Context, gate func(tools.ToolSpec) bool)
 	if gate == nil {
 		return ctx
 	}
-	inherited := toolGateFrom(ctx)
+	inherited := tools.ToolGateFrom(ctx)
 	if inherited == nil {
 		return WithToolGate(ctx, gate)
 	}
 	return WithToolGate(ctx, func(spec tools.ToolSpec) bool {
 		return inherited(spec) && gate(spec)
 	})
-}
-
-func toolGateFrom(ctx context.Context) func(tools.ToolSpec) bool {
-	gate, _ := ctx.Value(toolGateKey{}).(func(tools.ToolSpec) bool)
-	return gate
 }

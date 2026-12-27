@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
@@ -119,15 +118,11 @@ func (m *modeTransition) request(ctx context.Context, args modeRequest) (string,
 	return "transition pending; remaining calls in this batch are refused; reissue them after the automatic next request", nil
 }
 
-func (m *modeTransition) prompt(render runner.PromptFunc) runner.PromptFunc {
-	return func(ctx context.Context, vars runner.PromptVars) (string, error) {
-		if taskscope.DepthFrom(ctx) == 0 {
-			if err := m.apply(ctx); err != nil {
-				return "", err
-			}
-		}
-		return render(ctx, vars)
+func (m *modeTransition) beforeCatalogue(ctx context.Context) error {
+	if taskscope.DepthFrom(ctx) != 0 {
+		return nil
 	}
+	return m.apply(ctx)
 }
 
 func (m *modeTransition) apply(ctx context.Context) error {
@@ -206,6 +201,7 @@ type modeControlSource struct {
 
 func newModeControlSource(src tools.Source, transition *modeTransition) *modeControlSource {
 	control := tools.New(tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.PLANNING),
 		Name:            ToolNameSetMode,
 		Description:     "Switch workflow before the next model request, without approval. Plan for investigation/redesign; Build for authorized implementation, never explicit plan-only/review-only work. Call alone; later calls in this batch are refused. At most four changes per task.",
 		Parameters:      tools.SchemaFor[modeRequest](),

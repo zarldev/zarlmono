@@ -67,6 +67,8 @@ type Sink struct {
 	keyOrder []contentKey                  // FIFO so flushed dispatches preserve arrival order
 	timer    *time.Timer                   // armed on first chunk; cleared on flush
 
+	unfinishedRoot string // guarded by mu, independent of UI delivery
+
 	pendingToolOutputs map[toolOutputKey]ToolOutputMsg
 	toolOutputOrder    []toolOutputKey
 	sealedToolOutputs  map[toolOutputKey]struct{}
@@ -406,6 +408,7 @@ func (s *Sink) OnToolStarted(ctx context.Context, e runner.ToolStarted) {
 		ExecutionID:       e.ExecutionID,
 		ToolID:            e.ToolID,
 		ToolName:          e.ToolName,
+		ReadSignature:     e.ReadSignature,
 		Parameters:        tools.CloneParameters(e.Parameters),
 		RawArguments:      e.RawArguments,
 		ParentToolID:      e.ParentToolID,
@@ -480,8 +483,23 @@ func (s *Sink) OnWorkspaceWaitEnded(ctx context.Context, e runner.WorkspaceWaitE
 	})
 }
 
+// RootAwaitingTerminal reports whether the foreground root started without a
+// matching terminal event. After the producer joins, shutdown can distinguish
+// missing publication from events the stopped UI never applied. This is not
+// an application barrier and cannot authorize a transcript save.
+func (s *Sink) RootAwaitingTerminal() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unfinishedRoot != ""
+}
+
 // OnConversationStarted forwards as ConversationStartedMsg.
 func (s *Sink) OnConversationStarted(ctx context.Context, e runner.ConversationStarted) {
+	if e.Depth == 0 {
+		s.mu.Lock()
+		s.unfinishedRoot = string(e.TaskID)
+		s.mu.Unlock()
+	}
 	s.flush()
 	s.dispatch(ConversationStartedMsg{
 		TaskID:            string(e.TaskID),
@@ -497,6 +515,13 @@ func (s *Sink) OnConversationStarted(ctx context.Context, e runner.ConversationS
 
 // OnConversationEnded forwards as ConversationEndedMsg.
 func (s *Sink) OnConversationEnded(ctx context.Context, e runner.ConversationEnded) {
+	if e.Depth == 0 {
+		s.mu.Lock()
+		if s.unfinishedRoot == string(e.TaskID) {
+			s.unfinishedRoot = ""
+		}
+		s.mu.Unlock()
+	}
 	s.flush()
 	s.dispatch(ConversationEndedMsg{
 		TaskID:            string(e.TaskID),

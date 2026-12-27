@@ -119,6 +119,14 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 
 	// Track accumulated message for tool calls and usage
 	message := anthropic.Message{}
+	var reportedUsage anthropic.Usage
+	var partial llm.CompletionChunk
+	fail := func(err error) {
+		if partial.UsageReported && !yield(partial, nil) {
+			return
+		}
+		yield(llm.CompletionChunk{}, err)
+	}
 
 	// Process stream events
 	for stream.Next() {
@@ -126,8 +134,14 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 
 		// Accumulate the message
 		if err := message.Accumulate(event); err != nil {
-			yield(llm.CompletionChunk{}, completionError(ctx, fmt.Errorf("accumulate stream event: %w", err)))
+			fail(completionError(ctx, fmt.Errorf("accumulate stream event: %w", err)))
 			return
+		}
+		if candidate, reported := streamUsageSnapshot(reportedUsage, event); reported {
+			if usage, err := usageFromAnthropic(candidate); err == nil {
+				reportedUsage = candidate
+				partial = llm.CompletionChunk{Usage: usage, UsageReported: true}
+			}
 		}
 		// Handle different event types using type switch
 		switch eventVariant := event.AsAny().(type) {
@@ -192,7 +206,7 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 		}
 	}
 	if err := stream.Err(); err != nil {
-		yield(llm.CompletionChunk{}, completionError(ctx,
+		fail(completionError(ctx,
 			anthropicRateLimitError(err, fmt.Errorf("stream error: %w", err))))
 		return
 	}

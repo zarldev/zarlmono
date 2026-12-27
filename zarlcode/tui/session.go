@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -170,7 +171,28 @@ func (s *Session) SetSuccessToast(msg string) {
 }
 
 func (s *Session) SetErrorToast(msg string) {
-	s.SetToastTone(ensureToastPrefix(msg, "✗"), toastError)
+	s.SetToastTone(ensureToastPrefix(sanitizeUIError(msg), "✗"), toastError)
+}
+
+// sanitizeUIError keeps implementation details out of the user-facing status
+// bar. Storage-driver and context machinery are useful in logs, but raw SQL
+// and Go cancellation text are neither actionable nor safe to expose in the
+// conversation UI.
+func sanitizeUIError(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "context deadline exceeded"), strings.Contains(lower, "deadline exceeded"):
+		return "request timed out — please try again"
+	case strings.Contains(lower, "context canceled"), strings.Contains(lower, "context cancelled"), strings.Contains(lower, "operation canceled"), strings.Contains(lower, "operation cancelled"):
+		return "request canceled"
+	case strings.Contains(lower, "sqlite"), strings.Contains(lower, "sql:"),
+		strings.Contains(lower, "database is locked"), strings.Contains(lower, "database is busy"),
+		strings.Contains(lower, "database is closed"), strings.Contains(lower, "constraint failed"),
+		strings.Contains(lower, "foreign key constraint"):
+		return "session storage unavailable — please try again"
+	default:
+		return msg
+	}
 }
 
 func (s *Session) SetToastTone(msg string, tone toastTone) {

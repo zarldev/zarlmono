@@ -21,7 +21,7 @@ GitHub issues end-to-end.
 |---|---|
 | `zkit/agent/coderunner` | Standard coding toolset + guardrails |
 | `zkit/agent/runner` | The streaming loop |
-| `zkit/agent/guardrails` | Schema repair, shell policy, verifiers |
+| `zkit/agent/guardrails` | Schema validation, shell policy, verifiers |
 | `zkit/agent/pursue` | Verified completion against test results |
 | `zkit/ai/tools/code` | Workspace-scoped file and shell tools |
 

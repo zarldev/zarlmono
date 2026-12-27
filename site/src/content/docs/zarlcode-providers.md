@@ -36,9 +36,8 @@ The Gemini and Anthropic provider defaults remain `gemini-3.8-flash` and
 
 ## Connect a LiteLLM gateway
 
-Use the built-in **LiteLLM** provider for gateway aliases. The workspace endpoint
-editor is new on `main`. If you do not see it, check your installed version against
-the [changelog](https://github.com/zarldev/zarlmono/blob/main/CHANGELOG.md).
+Use the built-in **LiteLLM** provider for gateway aliases. Its gateway address is
+workspace-scoped; choose the endpoint you intend to use before entering a key.
 
 **Check the destination first.** The gateway address applies to this workspace,
 but the LiteLLM key is global. The selected gateway receives that key and your
@@ -55,6 +54,29 @@ model requests. Use only a gateway you trust.
 
 To remove the workspace override, reopen the address editor, clear the field,
 save it empty and restart. This does not remove the key.
+
+### Route and cost controls
+
+On the **LiteLLM** row, press **`r`** to read or save a protocol policy for an exact
+model alias, or **`c`** for that alias's cache request markers. These route policies
+are shared across workspaces; a saved policy applies to future provider builds, and
+the active provider's refresh is checked when settings closes. Cache markers do not
+prove that the gateway stored or served a cache hit. The launch-only `--protocol`
+override instead applies to the initially selected provider for that run (accepted:
+`chat_completions`, `responses`, `anthropic_messages`, `generate_content`).
+
+For explicit local pricing estimates, `--rate-card <path>` binds only to an exact
+initial LiteLLM target with a proven selected protocol, matching provider, model,
+base URL and protocol. It is not persisted or carried to later manual target
+changes; see [Automation and CLI](/zarlmono/zarlcode-automation/#runtime-protocol-and-explicit-pricing).
+
+The LiteLLM **`r`/`c` controls do not configure reasoning-history format or context
+window**. Do not assume a gateway alias supplies those values reliably; verify the
+actual model's limits and behavior before relying on automatic budgeting or thinking
+format. The custom OpenAI-compatible provider form has advisory fields for
+`reasoning` (`inline`, `field`, or `strip`), context window in tokens (blank = auto),
+and price per million input/output tokens. These are local configuration hints, not
+verification of gateway billing or model limits.
 
 ## Credential vault
 
@@ -89,10 +111,10 @@ global default.
 
 ## Command-line management
 
-`zarlcode keys` remains available for non-TUI setup and operations. It can list masked
-keys, set a provider key, begin supported OAuth flows, and report or change vault
-protection. It is an advanced interface: the normal path is still `zarlcode` followed by
-`Ctrl+S`.
+`zarlcode keys` remains available for non-TUI setup and operations. It lists
+provider names without revealing key values, sets or deletes provider keys, begins
+supported OAuth flows, and reports or changes vault protection. It is an advanced
+interface: the normal path is still `zarlcode` followed by `Ctrl+S`.
 
 See [Automation and CLI](/zarlmono/zarlcode-automation/) for command-line examples and
 headless limitations. See the [interface guide](/zarlmono/zarlcode-interface/) for the

@@ -186,6 +186,10 @@ func TestSessionBrowserIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Observe: %v", err)
 	}
+	t.Run("typed semantic render", func(t *testing.T) {
+		assertSemanticRender(t, session, chromePath)
+	})
+
 	if obs.Surface.Kind != computer.SurfaceKinds.BROWSER {
 		t.Errorf("surface kind = %v, want browser", obs.Surface.Kind)
 	}

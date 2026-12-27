@@ -122,6 +122,8 @@ Writes, shell commands, and tools without read-only workspace metadata act as
 ordered barriers: earlier calls finish before they start, and later calls wait
 until they finish. Results retain the model's original call order.
 
+This scheduler handles model-emitted calls. Inside `program`, [tool manifests](/zarlmono/tools/#tool-manifests) determine which calls are eligible. Read-only `call_many` groups can run concurrently, but a foreground shell entry serializes the entire group, including the reads. A `program` that can change the workspace is itself a dispatch barrier.
+
 This default is shared by live turns, subagents, and evaluations. Set
 `runner.WithToolConcurrency(1)` to force sequential execution. Explicit values
 above one allow all tool calls to overlap, so the caller must ensure their
@@ -220,11 +222,7 @@ engines themselves are covered in [Compaction](/zarlmono/compaction/).
 The options above are the common ones. A handful of additional knobs
 cover specific failure modes observed in long-running sessions:
 
-**`MemoSource`.** Wraps a tool source and memoises tools that declare
-themselves pure (`read`, `ls`, `grep`, `glob`). A re-read of the same
-path returns cached bytes without touching the tool — or the guardrail
-chain — and stops repeated identical reads from eating a fan-out
-budget. Entries drop per task on completion.
+**`MemoSource`.** An optional wrapper: when a host explicitly uses `runner.NewMemoSource(source, runner.PureTools(...))`, identical calls to the selected pure tools can return per-task cached results without re-running the tool or guardrail chain. Read-only manifest metadata by itself does not activate this cache. The standard `coderunner.GuardedSource` uses a read tracker for repeat/read-before-write evidence, not `MemoSource`; live guarded reads execute again. Entries in an opted-in memo source drop per task on completion.
 
 **`ThinkingBudget`.** Caps the total bytes of reasoning a model can
 emit without producing content. Local models sometimes think forever

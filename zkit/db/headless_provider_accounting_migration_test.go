@@ -71,7 +71,7 @@ func TestMigrationHeadlessAccountingPreservesVersion38(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := provider.GetDBVersion(t.Context())
-	if err != nil || version != 44 {
+	if err != nil || version != 45 {
 		t.Fatalf("schema version = %d: %v", version, err)
 	}
 	rows, err := store.DB().QueryContext(t.Context(), "PRAGMA foreign_key_check")

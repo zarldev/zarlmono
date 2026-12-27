@@ -29,6 +29,38 @@ func childAccountingCount(t *testing.T, store *db.Store) int {
 	return n
 }
 
+func TestInterruptedTurnAccountingRequiresDurableReceipts(t *testing.T) {
+	f := newVersionedAccountingFixture(t, "completed")
+	ctx, id := t.Context(), f.record.ID
+	batch := auxiliaryBatchEvidence()
+	if err := f.store.SaveInterruptedTurnAccounting(ctx, id, f.expected, batch); !errors.Is(err, db.ErrProviderAccountingInvalidRequest) {
+		t.Fatalf("missing request receipt: %v", err)
+	}
+	if err := f.store.SaveSessionHistory(ctx, id, []db.SessionHistoryBatch{versionedAccountingBatch("owner")}); err != nil {
+		t.Fatal(err)
+	}
+	batch.Manual = []db.SessionManualProviderAccounting{{InvocationID: "manual", Version: 1, PayloadJSON: []byte(`{"usage":1}`)}}
+	if err := f.store.SaveInterruptedTurnAccounting(ctx, id, f.expected, batch); !errors.Is(err, db.ErrManualProviderAccountingInvalidRequest) {
+		t.Fatalf("manual evidence does not belong to a request: %v", err)
+	}
+	if _, err := f.store.GetSessionProviderAccounting(ctx, id, "owner"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("invalid batch committed a root: %v", err)
+	}
+	batch.Manual = nil
+	for range 2 {
+		if err := f.store.SaveInterruptedTurnAccounting(ctx, id, f.expected, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version, err := f.store.SessionVersion(ctx, id); err != nil || version != f.expected {
+		t.Fatal("interrupted accounting changed the recovery row", err)
+	}
+	aux, err := f.store.GetSessionAuxiliaryProviderAccounting(ctx, id, batch.Auxiliaries[0].InvocationID)
+	if err != nil || !reflect.DeepEqual(aux.Accounting, batch.Auxiliaries[0]) || childAccountingCount(t, f.store) != 1 {
+		t.Fatal("interrupted evidence lost or duplicated", err)
+	}
+}
+
 func TestChildAccountingCombinedAtomicCommits(t *testing.T) {
 	t.Parallel()
 	for _, mode := range versionedAccountingModes {

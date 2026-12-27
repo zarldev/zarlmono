@@ -58,6 +58,7 @@ func (s *Session) applyConversationStarted(e teasink.ConversationStartedMsg, now
 		ordinal := s.workingSet().StartTurn(e.TaskID)
 		s.checkpoints().StartTurn(e.TaskID, ordinal, now)
 		s.Run.reset()
+		s.Run.providerObservationRootID = e.TaskID
 		s.Run.Running = true
 		effect.Attachments = s.TakeSubmittedAttachments()
 		s.Run.activeTopLevel = e.TaskID
@@ -70,7 +71,10 @@ func (s *Session) applyConversationStarted(e teasink.ConversationStartedMsg, now
 	if s.Run.tasks == nil {
 		s.Run.tasks = make(map[string]taskAccounting)
 	}
-	s.Run.tasks[e.TaskID] = taskAccounting{depth: e.Depth, provider: e.Provider, model: e.Model, price: s.taskPrice(e)}
+	s.Run.tasks[e.TaskID] = taskAccounting{
+		depth: e.Depth, provider: e.Provider, model: e.Model, price: s.taskPrice(e),
+		providerObservationRetired: s.Run.activeTopLevel == "",
+	}
 
 	return effect
 }
@@ -93,6 +97,7 @@ func (s *Session) applyThinking(e teasink.ThinkingMsg) {
 }
 
 func (s *Session) applyToolStarted(e teasink.ToolStartedMsg) {
+	s.Run.observeEfficiencyStart(e)
 	s.Run.startActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID), toolEventKey(e.ParentExecutionID, e.ParentToolID), e.ToolName)
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.startNestedTool(toolEventKey(e.ExecutionID, e.ToolID))
@@ -129,6 +134,7 @@ func (s *Session) applyWorkspaceWaitEnded(e teasink.WorkspaceWaitEndedMsg) {
 }
 
 func (s *Session) applyToolCompleted(e teasink.ToolCompletedMsg) toolCompletedEffect {
+	s.Run.observeEfficiencyFinish(e.TaskID, e.Depth, e.ExecutionID, e.ToolID, e.ToolName, e.Result, false)
 	s.Run.finishActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID))
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.finishNestedTool(toolEventKey(e.ExecutionID, e.ToolID), e.ToolName, e.Duration, false)
@@ -151,6 +157,7 @@ func (s *Session) applyToolCompleted(e teasink.ToolCompletedMsg) toolCompletedEf
 }
 
 func (s *Session) applyToolFailed(e teasink.ToolFailedMsg) {
+	s.Run.observeEfficiencyFinish(e.TaskID, e.Depth, e.ExecutionID, e.ToolID, e.ToolName, nil, true)
 	s.Run.finishActivityTool(e.TaskID, e.Depth, toolEventKey(e.ExecutionID, e.ToolID))
 	if e.ParentToolID != "" || e.ParentExecutionID != "" {
 		s.Run.finishNestedTool(toolEventKey(e.ExecutionID, e.ToolID), e.ToolName, e.Duration, true)
@@ -313,9 +320,9 @@ func userFacingProviderError(raw string) string {
 		return "provider request failed"
 	}
 	if parsed, ok := parseProviderJSONError(msg); ok {
-		return parsed
+		return sanitizeUIError(parsed)
 	}
-	return msg
+	return sanitizeUIError(msg)
 }
 
 // formatRateLimit renders a rate-limit error for the user directly from its

@@ -67,7 +67,7 @@ func (m *UI) startOAuthLogin(provider string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(parent, oauthLoginTimeout)
 		attemptID := m.beginOAuthOperation(provider, pd, cancel)
 		pd.beginOAuth(flow.URL)
-		browser := openBrowser(flow.URL) // best-effort; the URL is shown + copied for manual use
+		browser := openBrowser(ctx, flow.URL) // best-effort; the URL is shown + copied for manual use
 		await := func() tea.Msg {
 			account, err := codex.AwaitCallback(ctx, svc, flow)
 			if err != nil {
@@ -206,16 +206,16 @@ func topProvidersDialog(m *UI) (*providersDialog, bool) {
 // command owns and waits for the subprocess; failures stay silent because the
 // dialog also shows the URL for manual copy. The variable lets tests suppress
 // the external side effect.
-var openBrowser = func(url string) tea.Cmd {
+var openBrowser = func(ctx context.Context, url string) tea.Cmd {
 	return func() tea.Msg {
 		var cmd *exec.Cmd
 		switch runtime.GOOS {
 		case "darwin":
-			cmd = exec.Command("open", url)
+			cmd = exec.CommandContext(ctx, "open", url)
 		case "windows":
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+			cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", url)
 		default:
-			cmd = exec.Command("xdg-open", url)
+			cmd = exec.CommandContext(ctx, "xdg-open", url)
 		}
 		_ = cmd.Run()
 		return nil

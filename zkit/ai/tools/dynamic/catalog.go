@@ -232,19 +232,17 @@ func (s *fileStore) readUnsafe() ([]Entry, error) {
 }
 
 func (s *fileStore) writeUnsafe(entries []Entry) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), filesystem.ModePublicDir); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, filesystem.ModePublicDir); err != nil { // #nosec G301 -- shared catalog directory; entries file is owner-only.
 		return fmt.Errorf("mkdir: %w", err)
 	}
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, filesystem.ModePublicFile); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("rename: %w", err)
+	store := filesystem.NewOSFileSystem(dir)
+	if err := store.WriteFileAtomic(filepath.Base(s.path), data, filesystem.ModePrivateFile); err != nil {
+		return fmt.Errorf("write catalog: %w", err)
 	}
 	return nil
 }

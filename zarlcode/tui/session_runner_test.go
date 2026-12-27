@@ -45,3 +45,26 @@ func TestLoadSkillLifecycleRendersLoadedSkill(t *testing.T) {
 		t.Fatalf("loaded skill absent:\n%s", out)
 	}
 }
+
+func TestInternalProviderErrorsAreSanitizedInStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+		bad  string
+	}{
+		{name: "sqlite", raw: "save session: database is locked", want: "session storage unavailable", bad: "database is locked"},
+		{name: "closed database", raw: "sql: database is closed", want: "session storage unavailable", bad: "database is closed"},
+		{name: "timeout", raw: "provider request: context deadline exceeded", want: "request timed out", bad: "context deadline exceeded"},
+		{name: "cancel", raw: "stream: context canceled", want: "request canceled", bad: "context canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tui.New()
+			m.SetErrorToast(tc.raw)
+			out := ansi.Strip(m.ToastText())
+			if !strings.Contains(out, tc.want) || strings.Contains(out, tc.bad) {
+				t.Fatalf("sanitized status = %q, want %q and not %q", out, tc.want, tc.bad)
+			}
+		})
+	}
+}

@@ -57,4 +57,7 @@ func TestBuiltins(t *testing.T) {
 	if theme.DarkDefault().Fg == "" {
 		t.Error("dark default has no fg colour")
 	}
+	if night, ok := theme.ByName("night-instrument"); !ok || night.Name != "night-instrument" {
+		t.Fatalf("expected supported night-instrument theme, got %#v (ok=%v)", night, ok)
+	}
 }

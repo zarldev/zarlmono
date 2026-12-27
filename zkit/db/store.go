@@ -21,7 +21,7 @@ import (
 	"os/user"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // sqlite driver — pure Go, no CGO.
+	"modernc.org/sqlite"
 
 	"github.com/zarldev/zarlmono/zkit/db/gen"
 	"github.com/zarldev/zarlmono/zkit/db/migrations"
@@ -90,11 +90,16 @@ func DefaultPath() (string, error) {
 // Store owns a single-connection writer pool and a bounded read-only pool.
 // Goroutine-safe by virtue of [database/sql.DB].
 type Store struct {
-	db     *sql.DB
-	reader *sql.DB
-	q      *gen.Queries // writer, or the current transaction
-	read   *gen.Queries // reader, or the same current transaction
-	inTx   bool
+	db             *sql.DB
+	reader         *sql.DB
+	q              *gen.Queries // writer, or the current transaction
+	read           *gen.Queries // reader, or the same current transaction
+	inTx           bool
+	writer         *replayWriter
+	transaction    *sql.Tx // borrowed only by a transaction-bound Store
+	verifiedPrefix string  // writer-locked BEFORE only; never used by GC
+	prefixEpoch    uint64
+	progress       *CheckpointProgress // optional, scoped to the BEFORE transaction
 }
 
 const readerConnections = 4
@@ -128,11 +133,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// WAL allows the reader pool to progress while the writer is occupied.
 	// The busy timeout also applies to contention with other processes.
 	dsn := uri.String() + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(30000)"
-	d, err := sql.Open("sqlite", dsn)
-
+	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
+	writer := &replayWriter{Connector: connector}
+	d := sql.OpenDB(writer)
 	// SQLite permits one writer. Queue this Store's writes in database/sql
 	// instead of contending for SQLite's write lock between local connections.
 	d.SetMaxOpenConns(1)
@@ -164,7 +170,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = d.Close()
 		return nil, fmt.Errorf("ping sqlite readers: %w", err)
 	}
-	return &Store{db: d, reader: readDB, q: gen.New(d), read: gen.New(readDB)}, nil
+	return &Store{db: d, reader: readDB, q: gen.New(d), read: gen.New(readDB), writer: writer}, nil
 }
 
 func hardenSQLitePath(path string) error {
@@ -172,7 +178,7 @@ func hardenSQLitePath(path string) error {
 	if err := os.MkdirAll(dir, filesystem.ModePrivateDir); err != nil {
 		return fmt.Errorf("mkdir db dir: %w", err)
 	}
-	if err := os.Chmod(dir, filesystem.ModePrivateDir); err != nil {
+	if err := os.Chmod(dir, filesystem.ModePrivateDir); err != nil { // #nosec G302 -- owner traversal is required on the private database directory.
 		return fmt.Errorf("chmod db dir %q: %w", dir, err)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, filesystem.ModePrivateFile)
@@ -205,7 +211,12 @@ func (s *Store) Close() error {
 
 // DB returns the single-connection writer pool for raw access. Ordinary reads
 // should use typed methods or ReadDB so they do not queue behind writers.
-func (s *Store) DB() *sql.DB { return s.db }
+// Raw callers may replace hooks or change the connection pool, so subsequent
+// BEFORE saves on this Store must verify the whole replay chain.
+func (s *Store) DB() *sql.DB {
+	s.writer.raw.Store(true)
+	return s.db
+}
 
 // ReadDB returns the bounded read-only pool for raw inspection. Callers must
 // close rows and transactions promptly so readers do not hold back WAL cleanup.
@@ -262,11 +273,14 @@ func (s *Store) withReadTx(ctx context.Context, fn func(*Store) error) error {
 func (s *Store) withPoolTx(ctx context.Context, pool *sql.DB, fn func(*Store) error) error {
 	tx, err := pool.BeginTx(ctx, nil)
 	if err != nil {
+		if ctx.Err() == nil {
+			return fmt.Errorf("%w: begin tx: %w", ErrSessionStorageUnavailable, err)
+		}
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := gen.New(tx)
-	if err := fn(&Store{db: s.db, reader: s.reader, q: queries, read: queries, inTx: true}); err != nil {
+	if err := fn(&Store{db: s.db, reader: s.reader, q: queries, read: queries, inTx: true, writer: s.writer, transaction: tx}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

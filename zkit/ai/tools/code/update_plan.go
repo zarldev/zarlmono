@@ -68,6 +68,7 @@ func NewUpdatePlanTool(store PlanStore) *UpdatePlanTool {
 // in the store, not in workspace files.
 func (t *UpdatePlanTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.PLANNING, tools.ToolKinds.ORCHESTRATION),
 		Name:            ToolNameUpdatePlan,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description:     "Replace the live plan with the complete ordered steps; keep statuses truthful as work changes.",

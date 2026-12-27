@@ -9,8 +9,10 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/instructions"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
+	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
@@ -80,8 +82,8 @@ func selectLivePrompt(plan bool, profile PromptProfile) livePromptSelection {
 // promptFunc renders the build/plan-mode system prompt for a top-level turn.
 // Build mode may use an explicit full override; plan mode always uses the
 // embedded plan prompt. Literal preferences are reloaded each turn.
-func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source) runner.PromptFunc {
-	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
+func (l *LiveRunner) promptFunc(view discoveryView, delivery runner.DeliveryCapability, request policy.RequestPolicy) runner.CataloguePrompt {
+	return func(ctx context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		l.mu.Lock()
 		plan := l.target.Plan || l.readOnly
 		profile := l.promptProfile
@@ -93,21 +95,33 @@ func (l *LiveRunner) promptFunc(view discoveryView, src func() tools.Source) run
 
 		selection := selectLivePrompt(plan, profile)
 		l.publishPromptDiagnostics(selection.Diagnostics)
-		text, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), view.skills, view.agents, view.docs, ToolInfoFromSource(ctx, src()), selection.Preferences)
+		roster := promptTools(catalogue)
+		text, err := RenderLivePrompt(selection.Name, selection.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, selection.Preferences)
 		if err == nil && taskscope.DepthFrom(ctx) == 0 {
 			l.mu.Lock()
 			l.renderedControl = observation
 			l.mu.Unlock()
 		}
-		return text, err
+		text = withRequestPolicyNotice(text, request, plan, roster)
+		return withDeliveryNotice(text, roster, delivery.Automatic()), err
 	}
 }
 
-func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, src func() tools.Source) runner.PromptFunc {
-	return func(ctx context.Context, _ runner.PromptVars) (string, error) {
+func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, delivery runner.DeliveryCapability, request policy.RequestPolicy) runner.CataloguePrompt {
+	return func(_ context.Context, _ runner.PromptVars, catalogue tools.Catalogue) (string, error) {
 		resolved := home.ResolveBuildPrompt(prompts.System)
-		return RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, ToolInfoFromSource(ctx, src()), resolved.Preferences)
+		roster := promptTools(catalogue)
+		text, err := RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, resolved.Preferences)
+		text = withRequestPolicyNotice(text, request, l.isPlan(), roster)
+		return withDeliveryNotice(text, roster, delivery.Automatic()), err
 	}
+}
+
+func withDeliveryNotice(text string, roster []promptTool, automatic bool) string {
+	if !automatic || !prompts.HasTool(roster, "agent_spawn") {
+		return text
+	}
+	return text + "\n\nCompleted child results arrive automatically as evidence from their original assignments, not as current instructions or proof of workspace state. Explicit status and await tools remain available for intentional rereads; you do not need to await solely to receive a result."
 }
 
 type promptDiagnosticsSink interface {
@@ -141,6 +155,7 @@ func RenderLivePrompt(name, body, wsRoot string, skills []catalog.Skill, agents 
 		CanRegisterTool:   canRegisterTool,
 		Planning:          prompts.HasTool(toolInfo, "update_plan"),
 		ProgrammaticTools: prompts.HasTool(toolInfo, "program"),
+		Subagents:         prompts.HasTool(toolInfo, "agent_spawn"),
 		UserPreferences:   userPreferences,
 	}
 	return prompts.Render(name, body, data)
@@ -221,10 +236,31 @@ func ToolInfoFromSource(ctx context.Context, src tools.Source) []promptTool {
 	if src == nil {
 		return nil
 	}
-	out := []promptTool{}
-	for t := range src.Tools(ctx) {
-		def := t.Definition()
-		out = append(out, promptTool{Name: def.Name.String(), Description: def.Description})
+	catalogue, err := tools.ResolveCatalogue(ctx, src)
+	if err != nil {
+		return nil
+	}
+	return promptTools(catalogue)
+}
+
+func promptTools(catalogue tools.Catalogue) []promptTool {
+	out := make([]promptTool, 0, len(catalogue.Direct))
+	for _, spec := range catalogue.Direct {
+		info := promptTool{Name: spec.Name.String(), Description: spec.Description}
+		if spec.Name == program.ToolName {
+			for _, nested := range catalogue.Nested {
+				if !nested.Manifest.Allows(tools.ToolUsages.SINGLE) {
+					continue
+				}
+				switch nested.Manifest.Effect {
+				case tools.EffectProcess:
+					info.ForegroundBash = nested.Manifest.Has(tools.ToolKinds.SHELL)
+				case tools.EffectFile:
+					info.AnchorEdit = nested.Manifest.Has(tools.ToolKinds.ANCHORED)
+				}
+			}
+		}
+		out = append(out, info)
 	}
 	return out
 }

@@ -46,7 +46,8 @@ type sessionPersistOp struct {
 	oldID             string
 	label             string
 	done              chan sessionPersistedMsg
-	claimed           *atomic.Bool // exactly one command or shutdown executor owns completion
+	completed         chan struct{} // closed after publication has finished using dependencies
+	claimed           *atomic.Bool  // exactly one command or shutdown executor owns completion
 	settledGeneration uint64
 	before            *beforeTurn
 	beforeGeneration  uint64
@@ -99,6 +100,21 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 		if current == nil || msg.operation != current.done {
 			return nil, true // duplicate/old acknowledgement must not release a newer write
 		}
+		// A BEFORE marker may reach Update while its publisher still uses the
+		// sink. Defer the acknowledgement without blocking the UI event loop.
+		select {
+		case <-current.completed:
+		default:
+			ctx := m.appContext()
+			return func() tea.Msg {
+				select {
+				case <-current.completed:
+					return msg
+				case <-ctx.Done():
+					return nil // shutdown retains the operation and joins its publisher
+				}
+			}, true
+		}
 		if msg.err == nil && msg.sessionID == m.session.ID {
 			m.acknowledgeDurableDraft(current)
 			m.acknowledgeSource(current)
@@ -110,6 +126,20 @@ func (m *UI) handleDraftPersistenceMsg(msg tea.Msg) (tea.Cmd, bool) {
 				m.transcriptPersisted = msg.revision
 			}
 			m.lastSessionPersistError = ""
+		}
+		if current.before != nil && msg.sessionID == m.session.ID && m.liveOperation != nil && current.beforeGeneration == m.liveOperation.generation {
+			if msg.err != nil {
+				// No ConversationStarted event will reset the previous root.
+				m.session.Run.performance = PerformanceDiagnostics{BeforeSaveFailed: true}
+				m.observeBeforeSaveTiming()
+			} else {
+				work := time.Duration(current.before.saveNanos.Load()) - current.before.progress.Snapshot().WriterWait
+				if m.beforeProcessing == 0 {
+					m.beforeProcessing = work
+				} else {
+					m.beforeProcessing += (work - m.beforeProcessing) / 4
+				}
+			}
 		}
 		m.sessionPersistRunning = false
 		m.sessionPersistCurrent = nil
@@ -186,6 +216,7 @@ func (m *UI) resetTranscriptPersistence() {
 	m.transcriptPersisted = 0
 	m.transcriptPersistedSessionID = ""
 	m.lastSessionPersistError = ""
+	m.beforeProcessing = 0
 	m.settledTurnID = ""
 	m.settledWatermark = 0
 	m.initialContinuation = rewind.InitialContinuation{}
@@ -416,7 +447,12 @@ func (m *UI) dropQueuedSession(sessionID string) {
 		case queued.sessionID() != sessionID:
 			queue = append(queue, queued)
 		case queued.before != nil:
-			queued.before.reservation.Release()
+			if queued.before.swarm == nil {
+				queued.before.reservation.Release()
+			}
+			if queued.before.swarmOffer != nil {
+				queued.before.swarmOffer.complete()
+			}
 		case queued.retry != nil:
 			queued.retry.reservation.Release()
 		}
@@ -446,10 +482,12 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		}
 	}
 	op.claimed = new(atomic.Bool)
+	op.completed = make(chan struct{})
 	m.sessionPersistCurrent = &op
 	m.sessionPersistRunning = true
 	settings := m.settings
 	if op.before != nil {
+		op.before.previousSave = m.beforeProcessing
 		return m.beforeTurnCommand(op)
 	}
 	baseCtx := context.WithoutCancel(m.appContext())
@@ -457,7 +495,11 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 		if !op.claimed.CompareAndSwap(false, true) {
 			return nil // shutdown already completed this returned-but-unstarted command
 		}
-		ctx, cancel := context.WithTimeout(baseCtx, sessionSaveCommandTTL)
+		budget := sessionSaveCommandTTL
+		if op.kind == sessionPersistFull {
+			budget = op.snapshot.turnWrite().SaveBudget()
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, budget)
 		defer cancel()
 		err := executeSessionPersist(ctx, settings, &op)
 		if err != nil && (op.kind == sessionPersistTranscript || op.kind == sessionPersistFull) {
@@ -469,6 +511,7 @@ func (m *UI) startNextSessionPersist() tea.Cmd {
 			settledGeneration: op.settledGeneration,
 			operation:         op.done,
 		}
+		close(op.completed)
 		op.done <- msg
 		close(op.done)
 		return msg

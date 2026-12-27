@@ -76,9 +76,10 @@ type Deps struct {
 // Name() changed. Only the always-on guardrails a consumer might realistically
 // toggle are named here; the rest have dedicated config fields.
 const (
-	NameImprovementLoop = "improvement_loop"
-	NameSkillHint       = "skill_hint"
-	NameShellPolicy     = "shell_policy"
+	NameDecompose       tools.GuardrailName = tools.GuardrailNameDecompose
+	NameImprovementLoop                     = "improvement_loop"
+	NameSkillHint                           = "skill_hint"
+	NameShellPolicy                         = "shell_policy"
 )
 
 // PostSchemaGuardrails returns the production guardrails that compose after

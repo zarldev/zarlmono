@@ -127,13 +127,40 @@ func TestLiveRunnerProgrammaticToolsSetting(t *testing.T) {
 	settings := engine.NewSettings(store, nil, nil, t.TempDir())
 	live := engine.NewLiveRunner(nil, ws, "local", engine.WithSettings(settings))
 
-	if !inspectionHasTool(live.Inspect(ctx), programtools.ToolName) {
+	enabled := live.Inspect(ctx)
+	if enabled.RosterBytes == 0 || len(enabled.Surface.Entries) <= len(enabled.Tools) {
+		t.Fatal("missing nested inventory or roster size")
+	}
+	if enabled.Surface.Identity != live.Inspect(ctx).Surface.Identity {
+		t.Fatal("unstable live inventory")
+	}
+	var nestedRead bool
+	for _, entry := range enabled.Surface.Entries {
+		if entry.Name == code.ToolNameRead {
+			nestedRead = entry.Exposure == (tools.Exposure{Call: true, Batch: true}) && entry.SchemaBytes > 0
+		}
+		if entry.Name == code.ToolNameBash && entry.Exposure != (tools.Exposure{Direct: true}) {
+			t.Fatal("shell incorrectly inventoried")
+		}
+	}
+	if !nestedRead {
+		t.Fatal("missing nested read")
+	}
+	if !inspectionHasTool(enabled, programtools.ToolName) {
 		t.Fatal("program tool should default on")
 	}
 	if err := settings.Svc.SetSetting(ctx, prefs.ScopeGlobal, prefs.KeyProgrammaticTools, "off"); err != nil {
 		t.Fatalf("disable programmatic tools: %v", err)
 	}
 	ins := live.Inspect(ctx)
+	if ins.Surface.Identity == enabled.Surface.Identity || len(ins.Surface.Entries) != len(ins.Tools) {
+		t.Fatal("disabled program retained nested surface")
+	}
+	for _, entry := range ins.Surface.Entries {
+		if entry.Exposure != (tools.Exposure{Direct: true}) {
+			t.Errorf("unexpected nested eligibility for %s", entry.Name)
+		}
+	}
 	if inspectionHasTool(ins, programtools.ToolName) {
 		t.Fatal("program tool should be absent when disabled")
 	}

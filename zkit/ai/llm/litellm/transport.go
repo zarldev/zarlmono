@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
@@ -52,7 +53,7 @@ func (p *Provider) requestClient(protocol llm.ModelProtocol, execution *executio
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	client.Transport = gatewayTransport{baseURL: p.baseURL, apiKey: p.apiKey, protocol: protocol, next: transport, execution: execution}
+	client.Transport = gatewayTransport{baseURL: p.baseURL, apiKey: p.apiKey, protocol: protocol, model: p.model, next: transport, execution: execution}
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	return &client
 }
@@ -61,8 +62,24 @@ type gatewayTransport struct {
 	baseURL   string
 	apiKey    string
 	protocol  llm.ModelProtocol
+	model     string
 	next      http.RoundTripper
 	execution *executionState
+}
+
+// setGeminiAlias binds the opaque gateway alias to one escaped path segment.
+// Accept only the SDK's two expected operations under the configured prefix;
+// the alias never contributes to the origin, query, or operation.
+func setGeminiAlias(target, origin *url.URL, alias string) error {
+	prefix := strings.TrimRight(origin.Path, "/") + "/v1beta/"
+	op, ok := strings.CutPrefix(target.Path, prefix+geminiGatewayResource)
+	if !ok || (op != ":generateContent" && op != ":streamGenerateContent") {
+		return ErrOrigin
+	}
+	escaped := strings.NewReplacer(".", "%2E", "&", "%26", ":", "%3A").Replace(url.PathEscape(alias))
+	target.Path = prefix + "models/" + alias + op
+	target.RawPath = strings.TrimRight(origin.EscapedPath(), "/") + "/v1beta/models/" + escaped + op
+	return nil
 }
 
 func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -71,6 +88,11 @@ func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrOrigin
 	}
 	local := req.Clone(req.Context())
+	if t.protocol == llm.ModelProtocols.PROTOCOLGENERATECONTENT {
+		if err := setGeminiAlias(local.URL, origin, t.model); err != nil {
+			return nil, err
+		}
+	}
 	local.Header.Del("Authorization")
 	local.Header.Del("X-Api-Key")
 	local.Header.Del("X-Goog-Api-Key")

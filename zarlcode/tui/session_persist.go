@@ -404,6 +404,33 @@ func (m *UI) dismissIntroFresh(prompt string) tea.Cmd {
 	return tea.Batch(cmd, m.clearDraftCmd())
 }
 
+func (m *UI) copyIntroSession(source sessionSummary) tea.Cmd {
+	if m.live == nil || m.liveOperation != nil || m.manualCompaction != nil || m.sessionRetry != nil || m.sessionPersistRunning || len(m.sessionPersistQueue) != 0 {
+		m.intro.err = "session runtime is not ready"
+		return nil
+	}
+	reservation, err := m.live.ReserveRuntime()
+	if err != nil {
+		m.intro.err = err.Error()
+		return nil
+	}
+	defer reservation.Release()
+	ctx, cancel := context.WithTimeout(m.appContext(), sessionSaveCommandTTL)
+	defer cancel()
+	copied, err := reservation.CopySessionHere(ctx, m.settings, source.ID, source.Workspace)
+	if err != nil {
+		m.intro.err = "copy session: " + err.Error()
+		return nil
+	}
+	m.publishOrdinarySession(&savedSession{
+		sessionSummary: sessionSummary{ID: copied.ID, Label: copied.Label, LabelManual: copied.LabelManual, CreatedAt: copied.CreatedAt},
+		Transcript:     copied.Transcript, DraftText: copied.DraftText, DraftAttachments: copied.DraftAttachments,
+		contentVersion: copied.ContentVersion,
+	})
+	m.session.SetSuccessToast("Copied conversation here. Files and plans were not copied.")
+	return m.toastExpiryCmd()
+}
+
 func (m *UI) resumeIntroSession(id string) tea.Cmd {
 	if m.settings == nil {
 		return nil
@@ -485,32 +512,7 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 	} else if err := m.settings.Svc.SetSetting(m.appContext(), prefs.ScopeWorkspace, activeSessionKey, s.ID); err != nil {
 		return nil, fmt.Errorf("select saved session: %w", err)
 	}
-	m.intro = nil
-	m.resetSessionModeTarget(true)
-	m.session.resetSession()
-	m.draftGeneration++
-	m.transcriptGeneration++
-	m.resetTranscriptPersistence()
-	m.sourceBaseline = s.contentVersion
-	m.pendingAttachments = nil
-	for _, part := range llm.CloneContentParts(s.DraftAttachments) {
-		m.pendingAttachments = append(m.pendingAttachments, restoredAttachment(part))
-	}
-	m.session.SetIdentity(s.ID, s.Label, s.LabelManual, s.CreatedAt)
-	m.initialActive, m.initialActiveErr = s.ID, nil
-	m.timeline.restoreThread(s.Transcript)
-	m.transcriptPersisted = s.Transcript.Revision()
-	m.transcriptPersistedSessionID = s.ID
-	m.settledTurnID = s.settledTurnID
-	m.rejectedDraftJSON = append(m.rejectedDraftJSON[:0], s.rejectedDraftJSON...)
-	m.composer.setText(s.DraftText)
-	m.durableDraftText = s.DraftText
-	m.resetInputHistoryBrowse()
-	// Rehydrate the per-session working state so the plan overlay, Files
-	// dock + diff viewer, and cockpit totals reflect the resumed session.
-	m.session.Plan = s.Plan
-	m.session.workingSet().RestoreDiffBodies(s.DiffBodies, s.SavedAt)
-	m.session.Run.RestoreUsage(s.Usage)
+	m.publishOrdinarySession(s)
 	noticeLabel := introSessionDisplayLabel(s.sessionSummary)
 	notice := fmt.Sprintf("resumed session %q — %d message(s)", noticeLabel, s.Messages)
 	if !s.SavedAt.IsZero() {
@@ -543,6 +545,35 @@ func (m *UI) restoreSavedSession(s *savedSession, useSavedTarget bool) (tea.Cmd,
 		}
 	}
 	return m.toastExpiryCmd(), nil
+}
+
+func (m *UI) publishOrdinarySession(s *savedSession) {
+	m.intro = nil
+	m.resetSessionModeTarget(true)
+	m.session.resetSession()
+	m.draftGeneration++
+	m.transcriptGeneration++
+	m.resetTranscriptPersistence()
+	m.sourceBaseline = s.contentVersion
+	m.pendingAttachments = nil
+	for _, part := range llm.CloneContentParts(s.DraftAttachments) {
+		m.pendingAttachments = append(m.pendingAttachments, restoredAttachment(part))
+	}
+	m.session.SetIdentity(s.ID, s.Label, s.LabelManual, s.CreatedAt)
+	m.initialActive, m.initialActiveErr = s.ID, nil
+	m.timeline.restoreThread(s.Transcript)
+	m.transcriptPersisted = s.Transcript.Revision()
+	m.transcriptPersistedSessionID = s.ID
+	m.settledTurnID = s.settledTurnID
+	m.rejectedDraftJSON = append(m.rejectedDraftJSON[:0], s.rejectedDraftJSON...)
+	m.composer.setText(s.DraftText)
+	m.durableDraftText = s.DraftText
+	m.resetInputHistoryBrowse()
+	// Rehydrate the per-session working state so the plan overlay, Files
+	// dock + diff viewer, and cockpit totals reflect the resumed session.
+	m.session.Plan = s.Plan
+	m.session.workingSet().RestoreDiffBodies(s.DiffBodies, s.SavedAt)
+	m.session.Run.RestoreUsage(s.Usage)
 }
 
 type sessionSnapshot struct {
@@ -787,10 +818,21 @@ func (m *UI) sessionDeletionPending() bool {
 // owner. Release its reservation without acknowledging the failed write.
 // On timeout, keep ownership and call again before closing dependencies.
 func (m *UI) CloseSessionPersistence(ctx context.Context) error {
-	err := m.FlushSessionPersistence(ctx)
+	err := m.flushOnExit(ctx)
 	if op := m.manualCompaction; op != nil && op.saveErr != nil && ctx.Err() == nil {
 		m.releaseManual(op)
 	}
+	return err
+}
+
+// flushOnExit runs only after the UI stops. A failed first attempt must keep
+// the original manual retry snapshot and reservation for the lifecycle closer.
+func (m *UI) flushOnExit(ctx context.Context) error {
+	if m.persistenceClosed {
+		return nil
+	}
+	err := m.FlushSessionPersistence(ctx)
+	m.persistenceClosed = err == nil
 	return err
 }
 
@@ -815,6 +857,10 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	var firstErr error
 	// A recorded swarm activation must not block its worker past shutdown.
 	m.resolveSwarmSettle(m.liveOperation, errSwarmShutdown)
+	owner := m.foreground
+	if owner != nil && !owner.stopping {
+		m.stopForegroundSwarm()
+	}
 	protectedInput := m.sessionPersistCurrent != nil && m.sessionPersistCurrent.before != nil
 	deletingSession := m.sessionDeletionPending()
 	// A timed-out flush retains queued reservation ownership for the lifecycle
@@ -836,28 +882,23 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 			// Bubble Tea may never start a returned command after it stops. Take
 			// ownership synchronously; its late closure becomes a no-op.
 			err := m.flushUnstartedSessionPersist(ctx, current)
+			close(current.completed)
 			current.done <- sessionPersistedMsg{sessionID: current.sessionID(), revision: current.transcriptRevision(), err: err}
 			close(current.done)
+			if current.before != nil && current.before.swarmOffer != nil {
+				current.before.swarmOffer.complete()
+			}
 		}
 		select {
 		case result := <-m.sessionPersistCurrent.done:
-			if result.err != nil {
-				if result.sessionID == m.session.ID && errors.Is(result.err, db.ErrCheckpointConflict) {
-					m.sourceConflict = true
-				}
-				firstErr = fmt.Errorf("flush in-flight persistence: %w", result.err)
-			} else if result.sessionID == m.session.ID {
-				m.acknowledgeSource(current)
-				m.acknowledgeDurableDraft(current)
-				m.transcriptPersistedSessionID = result.sessionID
-				if result.revision > m.transcriptPersisted {
-					m.transcriptPersisted = result.revision
-				}
-			}
+			firstErr = m.acceptShutdownReceipt(current, result)
 			if current.retry != nil {
 				m.finishSessionRetry(current, result)
 			}
 			m.sessionPersistRunning = false
+			if current.before != nil && current.before.swarmOffer != nil {
+				current.before.swarmOffer.complete()
+			}
 			m.sessionPersistCurrent = nil
 			if current.manual != nil {
 				if result.err != nil {
@@ -892,6 +933,9 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 			protectedInput = true
 		}
 		err := m.flushUnstartedSessionPersist(ctx, &op)
+		if op.before != nil && op.before.swarmOffer != nil {
+			op.before.swarmOffer.complete()
+		}
 		if err != nil {
 			if op.sessionID() == m.session.ID && errors.Is(err, db.ErrCheckpointConflict) {
 				m.sourceConflict = true
@@ -912,6 +956,28 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 		}
 	}
 	m.sessionPersistQueue = nil
+	if owner != nil {
+		select {
+		case <-owner.stopped:
+		case <-ctx.Done():
+			return errors.Join(firstErr, ctx.Err())
+		}
+	}
+	if op := m.liveOperation; op != nil && op.interrupted && !deletingSession {
+		// Never reconstruct the transcript from partially applied UI events or
+		// re-dispatch input. Only receipt-backed evidence can be saved here.
+		if m.sourceConflict || op.sessionID != m.session.ID {
+			return errors.Join(firstErr, db.ErrCheckpointConflict)
+		}
+		if err := m.live.SaveInterruptedAccounting(ctx, m.settings.Store, op.sessionID, m.sourceBaseline); err != nil {
+			return errors.Join(firstErr, err)
+		}
+		if m.liveSink.RootAwaitingTerminal() {
+			return errors.Join(firstErr, errLiveTerminalMissing)
+		}
+		op.interrupted = false
+		return firstErr
+	}
 	if protectedInput || deletingSession {
 		return firstErr // preserve recovery input and deletion barriers
 	}
@@ -928,17 +994,45 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 	return firstErr
 }
 
+// acceptShutdownReceipt joins persistence without applying any runner events.
+// Only a recorded turn admitted after BEFORE can have new accounting to save.
+func (m *UI) acceptShutdownReceipt(current *sessionPersistOp, result sessionPersistedMsg) error {
+	if result.err != nil {
+		if result.sessionID == m.session.ID && errors.Is(result.err, db.ErrCheckpointConflict) {
+			m.sourceConflict = true
+		}
+		return fmt.Errorf("flush in-flight persistence: %w", result.err)
+	}
+	if result.sessionID != m.session.ID {
+		return nil
+	}
+	m.acknowledgeSource(current)
+	m.acknowledgeDurableDraft(current)
+	m.transcriptPersistedSessionID = result.sessionID
+	m.transcriptPersisted = max(m.transcriptPersisted, result.revision)
+	if current.before != nil && current.before.admitted && current.snapshot.exact {
+		op := m.liveOperation
+		if op == nil || !op.boundary().Matches(m.session.ID, result.sessionID, current.beforeGeneration) {
+			return db.ErrCheckpointConflict
+		}
+		op.interrupted = true
+	}
+	return nil
+}
+
 // flushUnstartedSessionPersist runs only after shutdown has sole ownership of
 // an unstarted operation. BEFORE work saves recovery state but never dispatches.
 func (m *UI) flushUnstartedSessionPersist(ctx context.Context, op *sessionPersistOp) error {
 	if m.sourceConflict && op.sessionID() == m.session.ID {
-		if op.before != nil {
+		if op.before != nil && op.before.swarm == nil {
 			op.before.reservation.Release()
 		}
 		return db.ErrCheckpointConflict
 	}
 	if op.before != nil {
-		defer op.before.reservation.Release()
+		if op.before.swarm == nil {
+			defer op.before.reservation.Release()
+		}
 		return op.before.save(ctx, m.settings.Store, op.snapshot)
 	}
 	err := executeSessionPersist(ctx, m.settings, op)

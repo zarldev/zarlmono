@@ -179,11 +179,16 @@ iterations:
 		iterCtx, cancelIter := iterationContext(ctx, r.timeouts.iteration)
 		streamCtx, cancelStream := context.WithCancelCause(iterCtx)
 		var sr streamResult
-		admissionErr := r.inference.Invoke(streamCtx, inference.Call{Operation: "runner", Provider: r.providerName, Model: r.modelName}, r.client, req, func(stream llm.CompletionStream) {
+		call := inference.Call{Operation: inference.OperationRunner, Provider: r.providerName, Model: r.modelName}
+		if r.rateCard != nil {
+			call.RateCard = new(r.rateCard.Clone())
+		}
+		admissionErr := r.inference.Invoke(streamCtx, call, r.client, req, func(stream llm.CompletionStream) {
 			t.attempt++
 			stream = withStreamIdle(cancelStream, r.timeouts.streamIdle, stream)
 			// Drain synchronously; the idle wrapper joins its watchdog on return.
 			sr = t.drainStream(ctx, streamCtx, cancelStream, stream)
+			sr.rateCard = call.RateCard
 		})
 		cancelIter()
 		if admissionErr != nil {
@@ -301,13 +306,13 @@ iterations:
 			// is the "real work happened" signal. Gated on completionGate
 			// being installed so the spec lookup is skipped entirely on the
 			// default path.
-			if r.completionGate != nil && d.rawResult != nil && d.rawResult.Success &&
-				r.toolMutates(ctx, tc.Function.Name) {
+			if r.completionGate != nil && d.rawResult != nil && r.toolMutates(ctx, tc.Function.Name, d.rawResult) {
 				t.st.mutatingCalls++
 			}
+			text, retained := r.inputResultText(d.result, tc.Function.Name)
 			if r.toolOutputSink != nil {
 				success, terminalError, kind := classifyToolOutput(d.result)
-				err := r.toolOutputSink.Record(ctx, ToolOutput{
+				out := ToolOutput{
 					ExecutionID: d.executionID,
 					TaskID:      string(spec.ID), Attempt: t.attempt, Dispatched: new(d.dispatched),
 					Parts:      resultParts(d.rawResult),
@@ -320,12 +325,13 @@ iterations:
 					Error:      terminalError,
 					Kind:       kind,
 					Effects:    resultEffects(d.rawResult),
-				})
+				}
+				var err error
+				text, err = recordModelResult(ctx, r.toolOutputSink, out, text, retained, d.result)
 				if err != nil {
 					captureErr = errors.Join(captureErr, fmt.Errorf("%w: %w", ErrToolHistory, err))
 				}
 			}
-			text, retained := r.inputResultText(d.result, tc.Function.Name)
 			message := llm.Message{
 				Role:       llm.RoleTool,
 				Content:    text,
@@ -379,7 +385,7 @@ iterations:
 // of reasoning with nothing to show. It forces the model out of the
 // reasoning loop and onto a concrete next action.
 const thinkingBudgetRecoveryMessage = "Your previous turn spent its entire thinking budget without producing any answer or tool call. " +
-	"Stop reasoning now and take a concrete action: either make your next tool call (read/edit/bash/…) or, if you have enough to conclude, write your final answer in plain text. " +
+	"Take a concrete action permitted by the current workflow, or give your final answer if you have enough evidence. " +
 	"Do not open another long chain of thought — commit to a step with what you already know."
 
 const upstreamToolCallJSONRecoveryMessage = "Your previous response was rejected by the LLM server because the tool-call arguments JSON was malformed " +
@@ -497,7 +503,10 @@ func stripSystem(msgs []llm.Message) []llm.Message {
 func (r *Runner) initialMessages(ctx context.Context, spec TaskSpec) ([]llm.Message, error) {
 	var msgs []llm.Message
 
-	if r.prompt != nil {
+	if r.cataloguePrompt != nil {
+		// Reserve a stable history slot. The first iteration renders it after admission.
+		msgs = append(msgs, llm.Message{Role: llm.RoleSystem})
+	} else if r.prompt != nil {
 		system, err := r.prompt.System(ctx, spec.PromptVars)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPromptRender, err)
@@ -521,6 +530,15 @@ func (r *Runner) initialMessages(ctx context.Context, spec TaskSpec) ([]llm.Mess
 		msgs = append(msgs, msg)
 	}
 	return msgs, nil
+}
+
+// Never replace a recovery page with another handle or count a preview as
+// delivery of a completion admission.
+func recordModelResult(ctx context.Context, sink ToolOutputSink, out ToolOutput, text string, retained bool, result *tools.ToolResult) (string, error) {
+	if model, ok := sink.(ModelOutputSink); ok && retained && result != nil && len(result.AdmissionReferences) == 0 && result.Metadata["recovery_read"] != true {
+		return model.RecordModelOutput(ctx, out, text)
+	}
+	return text, sink.Record(ctx, out)
 }
 
 // rawToolResultText preserves complete result data for audit storage, without

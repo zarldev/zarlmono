@@ -162,14 +162,14 @@ r := runner.New(client,
     runner.WithToolTimeout(45*time.Second),
 )
 
-out, err := pursue.Drive(ctx, pursue.NewRequest(r.Run,
+out := pursue.Drive(ctx, pursue.NewRequest(r.Run,
     runner.TaskSpec{ID: "task", Prompt: goalPrompt},
     pursue.WithGoal(goal), pursue.WithWatcher(watcher),
 ), pursue.WithMaxAttempts(4))
-// out.Status is Succeeded | GaveUp | Errored
+// Inspect out.Status(), out.Err(), and out.Verified.
 ```
 
-`r.Run` satisfies `pursue.AttemptFunc` directly. When the oracle returns not-done and budget remains, the harness re-drives: the prior conversation (`res.Messages`) becomes the next attempt's `Context` and the feedback becomes its `Prompt`, so the model sees its own history plus the correction.
+`r.Run` satisfies `pursue.AttemptFunc` directly. If the goal is not met and attempts remain, the feedback becomes the next prompt. Prior messages are omitted by default. Pass `pursue.WithContextThreader(pursue.ThreadFullTranscript())` to `Drive` to retain them.
 
 ### Optional: stop the instant the goal is met
 
@@ -178,7 +178,7 @@ world-state predicate becomes true:
 
 ```go
 goal, watcher := pursue.Until(session.VerifiedUpvoted, "not done yet; retry")
-out, err := pursue.Drive(ctx, pursue.NewRequest(r.Run, spec,
+out := pursue.Drive(ctx, pursue.NewRequest(r.Run, spec,
     pursue.WithGoal(goal), pursue.WithWatcher(watcher)),
     pursue.WithMaxAttempts(4))
 ```
@@ -194,7 +194,7 @@ oracle still gets the final say on success.
 If you don't need verification — run once and trust the model stopping on its own — that's `pursue.AcceptCompleted()` with a single attempt:
 
 ```go
-out, err := pursue.Drive(ctx, pursue.NewRequest(r.Run, spec), pursue.WithMaxAttempts(1))
+out := pursue.Drive(ctx, pursue.NewRequest(r.Run, spec), pursue.WithMaxAttempts(1))
 ```
 
 The same harness spans "fire and forget" and "verify against the world and keep trying" by varying the oracle and the budget.

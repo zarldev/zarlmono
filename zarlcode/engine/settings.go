@@ -175,6 +175,8 @@ func newSettings(store *db.Store, v *vault.Vault, src *modelsdev.Source, wsRoot 
 	reg := backends.NewRegistry(
 		backends.WithProviderDefinitions(defs),
 		backends.WithStore(store),
+		backends.WithRouteCachePolicyStore(store),
+		backends.WithRouteProtocolStore(store),
 		backends.WithSettingsService(providerKeyResolver{svc: svc}),
 		backends.WithModelsDevSource(src),
 	)
@@ -529,6 +531,16 @@ func (s *Settings) EnableBackground(ctx context.Context) bool {
 
 func (s *Settings) ProgrammaticTools(ctx context.Context) bool {
 	return s.setting(ctx, prefs.KeyProgrammaticTools, "on") == "on"
+}
+
+// ProgramEdit enables single, guarded anchor edits in root Build scripts.
+func (s *Settings) ProgramEdit(ctx context.Context) bool {
+	return s.setting(ctx, prefs.KeyProgramEdit, "off") == "on"
+}
+
+// ProgramForegroundBash opts into guarded foreground shell calls from program.
+func (s *Settings) ProgramForegroundBash(ctx context.Context) bool {
+	return s.setting(ctx, prefs.KeyProgramForegroundBash, "off") == "on"
 }
 
 // ProgramOutputRecovery enables bounded memory-only final-emission recovery.

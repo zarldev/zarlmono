@@ -78,6 +78,9 @@ func TestSearxng_DefinitionShape(t *testing.T) {
 	if spec.Name != search.ToolName {
 		t.Errorf("Name = %q, want %q", spec.Name, search.ToolName)
 	}
+	if !spec.Manifest.Guardrails.Ignores(tools.GuardrailNameDecompose) {
+		t.Error("manifest must exclude web_search from decompose failure accounting")
+	}
 	props, ok := spec.Parameters.Map()["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("Parameters.properties missing or wrong shape: %T", spec.Parameters.Map()["properties"])

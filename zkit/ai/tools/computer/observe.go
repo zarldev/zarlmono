@@ -60,6 +60,7 @@ func (t *ObserveTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.
 
 func observeSpec() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.COMPUTER, tools.ToolKinds.INSPECTION),
 		Name:            ToolNameComputerObserve,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description:     "Observe current surface metadata, plus requested text, targets, screenshot and raw metadata.",

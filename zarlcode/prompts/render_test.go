@@ -127,7 +127,7 @@ func TestRender_CommonOperatingCoreAlwaysPresent(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"agent_spawn",                        // delegation discipline
+			"Handle simple tasks directly",
 			"Host-generated historical excerpts", // compaction input attribution
 			"spill path",                         // tool-result truncation behaviour
 			"through the tool interface",         // tools come via the API, not enumerated in the prompt
@@ -138,6 +138,47 @@ func TestRender_CommonOperatingCoreAlwaysPresent(t *testing.T) {
 				t.Errorf("CanAuthorTool=%v render missing core content %q", authorTool, want)
 			}
 		}
+	}
+}
+
+func TestOrchestrationCapabilities(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		program, spawn bool
+	}{
+		{name: "neither"},
+		{name: "program", program: true},
+		{name: "spawn", spawn: true},
+		{name: "both", program: true, spawn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := prompts.Data{WorkspaceRoot: "/repo", ProgrammaticTools: tc.program, Subagents: tc.spawn}
+			for _, body := range []string{prompts.System, prompts.SystemCompact, prompts.Plan} {
+				out, err := prompts.Render("policy", body, data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for phrase, want := range map[string]bool{"`program`": tc.program, "`agent_spawn`": tc.spawn, "`agent_await`": tc.spawn} {
+					if strings.Contains(out, phrase) != want {
+						t.Errorf("%q presence: want %t in %.40s", phrase, want, body)
+					}
+				}
+				if strings.Contains(out, "ONE `program` invocation") != tc.program || strings.Contains(out, "one clear action per call") == tc.program {
+					t.Error("shared call guidance contradicts the program roster")
+				}
+				if body == prompts.Plan {
+					if strings.Contains(out, "Use `agent_spawn` for larger independent") || !strings.Contains(out, "Never write code") {
+						t.Error("Plan lost its read-only boundary")
+					}
+					continue
+				}
+				if strings.Contains(out, "Use `program` by default") != tc.program || strings.Contains(out, "Use `agent_spawn` for larger independent") != tc.spawn {
+					t.Error("Build defaults differ from capabilities")
+				}
+			}
+		})
 	}
 }
 
@@ -219,6 +260,52 @@ func TestRender_LazyContextGuidance(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan prompt missing lazy-context guidance %q", want)
 		}
+	}
+}
+
+func TestProgramGuidanceFollowsWorkflowAndRoster(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body       string
+		bash, edit, plan bool
+	}{
+		{name: "build", body: prompts.System, bash: true, edit: true},
+		{name: "compact", body: prompts.SystemCompact, bash: true},
+		{name: "edit only", body: prompts.System, edit: true},
+		{name: "direct shell only", body: prompts.SystemCompact},
+		{name: "plan with stable roster", body: prompts.Plan, bash: true, edit: true, plan: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := prompts.Render(tc.name, tc.body, prompts.Data{
+				ProgrammaticTools: true,
+				Tools:             []prompts.ToolInfo{{Name: "bash"}, {Name: "program", ForegroundBash: tc.bash, AnchorEdit: tc.edit}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, phrase := range []string{"independent reads", "results stay in input order", "check `ok`", "Never batch edits"} {
+				if !strings.Contains(out, phrase) {
+					t.Errorf("missing guidance %q", phrase)
+				}
+			}
+			if strings.Contains(out, "[exit 0]") != (tc.bash && !tc.plan) {
+				t.Error("shell status guidance disagrees with the active workflow or roster")
+			}
+			for _, phrase := range []string{
+				"prefer one `call_many` for independent foreground checks",
+				"runs the entire list in order",
+				"Standalone or background commands stay direct",
+				"For dependencies use separate `bash(command)` calls",
+			} {
+				if strings.Contains(out, phrase) != (tc.bash && !tc.plan) {
+					t.Errorf("shell guidance %q disagrees with the active workflow or roster", phrase)
+				}
+			}
+			if strings.Contains(out, `call("edit", args)`) != (tc.edit && !tc.plan) {
+				t.Error("nested edit guidance disagrees with the active workflow or roster")
+			}
+		})
 	}
 }
 

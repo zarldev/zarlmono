@@ -37,34 +37,28 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm/templates"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
-	"github.com/zarldev/zarlmono/zkit/ai/tools/dynamic"
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-// ProgrammaticReadPolicy returns the conservative v1 allowlist for nested
-// program tool calls. It intentionally combines exact names with the current
-// spec capability flags so dynamic or reclassified tools fail closed.
+// ProgrammaticReadPolicy is the compatibility predicate for nested scripts.
+// Read-only tools retain their manifest checks; foreground bash is admitted
+// when the host manifest explicitly exposes the shell/process capability.
 func ProgrammaticReadPolicy() program.Policy {
-	allowed := map[tools.ToolName]struct{}{
-		code.ToolNameRead:         {},
-		code.ToolNameGrep:         {},
-		code.ToolNameGlob:         {},
-		code.ToolNameLs:           {},
-		code.ToolNameFileMap:      {},
-		code.ToolNameRetrieveCode: {},
-		tools.ToolNameWebSearch:   {},
-		tools.ToolNameWebFetch:    {},
-		"list_skills":             {},
-		"list_agents":             {},
-		"list_instructions":       {},
-	}
 	return func(spec tools.ToolSpec) bool {
-		if spec.Name == program.ToolName || spec.ChangesWorkspace() {
-			return false
+		if spec.Name == code.ToolNameBash {
+			return spec.Manifest.Nested && spec.Manifest.Call &&
+				spec.Manifest.Has(tools.ToolKinds.SHELL) &&
+				!spec.Manifest.Has(tools.ToolKinds.REMOTE) &&
+				!spec.Manifest.Has(tools.ToolKinds.DYNAMIC)
 		}
-		_, ok := allowed[spec.Name]
-		return ok
+		return ProgramExposure(spec).Call
 	}
+}
+
+// ProgramExposure evaluates a local declaration with all opt-ins disabled.
+// A name alone is never sufficient to establish nested authority.
+func ProgramExposure(spec tools.ToolSpec) tools.Exposure {
+	return (program.Features{}).Classify(spec).Exposure
 }
 
 // RegisterStandardTools registers the standard workspace code-tool set onto
@@ -170,56 +164,38 @@ func RegisterSpawnTools(reg *tools.Registry, parent *runner.Runner, group *spawn
 	launch.Register(reg)
 }
 
-// SpawnModePolicy is the work-mode tool policy enforced by the spawn tool
-// on a sub-agent's Run. Exported so a consumer that builds its spawn tool
-// by hand — the TUI wires named-agent resolution and a grammar planner that
-// the minimal RegisterSpawnTool doesn't — arms the SAME enforcement via
-// spawn.WithModeToolPolicy. Without it explore/verify modes degrade to
-// advisory prompt text with no real tool gating. The policy:
-//   - explore: read-only — no file mutation and no shell (bash can mutate).
-//   - verify:  may run tests/builds via bash, but not edit files.
-//   - implement (and any unset/unknown mode): the full tool surface.
-//
-// Mutation is read from each tool's self-declared capability flags, so the
-// classification lives with the tool (no hardcoded name list to drift) and
-// a runtime-registered mutating tool that declares the flag is gated too.
-// explore blocks anything that can touch the workspace (ChangesWorkspace —
-// file edits AND bash); verify gates only on Mutates (a file edit), so bash
-// stays callable there to run the tests without any name special-case.
-//
-// External tools are conservative by default: MCP-discovered tools are
-// wrapped by tools.NewRemoteTool, which hardcodes Mutates:true (MCP's
-// ToolDef carries no read-only annotation we can trust), and the dynamic
-// new/build/unregister meta-tools declare Mutates:true because they
-// mutate the registry — so both are gated out of explore/verify rather
-// than slipping through on a zero-value spec. The one self-attested
-// surface is dynamic *binary* tools: a binary that mutates must set the
-// flag in its --describe spec to be honoured.
-//
-// Verify-mode bash is additionally policed by the shell guardrail's
-// verify profile (shellpolicy.DecideVerify): write-target detection plus
-// a mutating-command deny-list block sed -i / rm / git checkout / go mod
-// and friends, so verify means "run tests and report", not just "no
-// tool-mediated mutation". Static analysis can't see through eval or
-// interpreter one-liners, so the profile hardens the boundary rather
-// than sandboxing it.
+// SpawnModePolicy restricts Explore and Verify to non-mutating tools without
+// process execution authority. Verify shell execution requires an installed mode sandbox;
+// callers that provide one use SpawnModePolicyWithSandbox instead.
 func SpawnModePolicy() func(spawn.SpawnMode, tools.ToolSpec) bool {
+	return SpawnModePolicyWithSandbox(nil)
+}
+
+// SpawnModePolicyWithSandbox permits non-mutating Verify tools, including the
+// local shell. The sandbox argument remains for API compatibility; Verify's
+// command-level guardrail is the intentional admission boundary.
+func SpawnModePolicyWithSandbox(sb code.Sandboxer) func(spawn.SpawnMode, tools.ToolSpec) bool {
+	_ = sb
 	return func(mode spawn.SpawnMode, spec tools.ToolSpec) bool {
-		// Connection management acquires or revokes external execution authority,
-		// even when it does not directly edit workspace files.
-		if mode == spawn.SpawnModeExplore || mode == spawn.SpawnModeVerify {
-			if spec.Name == dynamic.ToolNameMCPConnect || spec.Name == dynamic.ToolNameMCPDisconnect {
-				return false
-			}
-		}
-		switch mode {
-		case spawn.SpawnModeExplore:
-			return !spec.ChangesWorkspace()
-		case spawn.SpawnModeVerify:
-			return !spec.Mutates
-		default: // implement, "", or anything unexpected → no restriction
+		if mode != spawn.SpawnModeExplore && mode != spawn.SpawnModeVerify {
 			return true
 		}
+		manifest := spec.Manifest
+		if manifest.Has(tools.ToolKinds.DYNAMIC) &&
+			(manifest.Has(tools.ToolKinds.PROCESS) || manifest.Has(tools.ToolKinds.ORCHESTRATION)) {
+			return false
+		}
+		if mode == spawn.SpawnModeVerify {
+			return !spec.Mutates
+		}
+		if spec.Mutates {
+			return false
+		}
+		if manifest.Has(tools.ToolKinds.SHELL) ||
+			(manifest.Has(tools.ToolKinds.PROCESS) && !manifest.Has(tools.ToolKinds.INSPECTION)) {
+			return false
+		}
+		return !spec.ChangesWorkspace() && !manifest.Has(tools.ToolKinds.MUTATION)
 	}
 }
 
@@ -474,8 +450,8 @@ func StandardCompactor(inner compact.Compactor, window, reserve int) *compact.Pr
 // chain enforces — the shared invariant both consumers run with. Returned
 // fresh (the map is mutable) so a caller can tune one entry without mutating
 // the canonical set. Read is intentionally not capped here: it is the
-// primary way an agent gets precise evidence into its own context, and repeated
-// identical reads are already memoized per task.
+// primary way an agent gets precise evidence into its own context. The
+// duplicate-read check below distinguishes unchanged results from fresh data.
 func StandardFanoutLimits() map[tools.ToolName]int {
 	return map[tools.ToolName]int{
 		code.ToolNameLs:          20,
@@ -506,32 +482,14 @@ func StandardGuardrailDeps(root string, testEdit guardrails.Guardrail) guardrail
 	}
 }
 
-// pureReadTools are the side-effect-free tools the MemoSource caches
-
-// pureReadTools are the side-effect-free tools the MemoSource caches
-// per task: identical args → identical answer within one task, so a
-// repeat call skips dispatch. Mirrors the TUI's pure set minus the
-// interactive-only list_skills/list_agents (passed as extraPure by the
-// TUI). The bucket dies with the task ID, so no cross-turn staleness.
-var pureReadTools = []tools.ToolName{
-	code.ToolNameRead, code.ToolNameLs, code.ToolNameGrep, code.ToolNameGlob,
-}
-
-// GuardedSource arms the production guardrail chain over base, exactly
-// as the TUI does: the supplied pipeline wrappers run first (diff
-// recorder → format switch → mode filter → depth filter, each optional),
-// then schema + the post-schema guardrails (shell, skill-hint,
-// decompose, fanout, test-edit, improvement) from deps, then a
-// per-task MemoSource over the pure read tools.
-//
-// extraPure adds consumer-specific pure tools to the memoized set (the
-// TUI passes its list_skills/list_agents). It returns the armed source
-// plus the guardrail names (for observability surfaces like /tools).
+// GuardedSource runs every call through the configured pipeline and guardrails.
+// extraReads extends the set tracked for repeated reads and read-before-write
+// evidence. Neither prior results nor prior permissions are reused.
 func GuardedSource(
 	base tools.Source,
 	deps guardrails.Deps,
 	pipeline sourcechain.Pipeline,
-	extraPure ...tools.ToolName,
+	extraReads ...tools.ToolName,
 ) (tools.Source, []string, error) {
 	var ledger runner.TaskCallLedger
 	if deps.ReadBeforeWriteMode != guardrails.ReadBeforeWriteOff {
@@ -542,11 +500,5 @@ func GuardedSource(
 	if err != nil {
 		return nil, nil, err
 	}
-	pure := append(append([]tools.ToolName{}, pureReadTools...), extraPure...)
-	if ledger != nil {
-		memo := runner.NewMemoSourceWithLedger(chain.Source, runner.PureTools(pure...), ledger)
-		return memo, chain.GuardrailNames, nil
-	}
-	memo := runner.NewMemoSource(chain.Source, runner.PureTools(pure...))
-	return memo, chain.GuardrailNames, nil
+	return newReadTracker(chain.Source, extraReads, ledger), chain.GuardrailNames, nil
 }

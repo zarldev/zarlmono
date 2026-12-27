@@ -36,7 +36,8 @@ func TestRenderGoldenPrompts(t *testing.T) {
 			body:     prompts.System,
 			data: prompts.Data{
 				WorkspaceRoot:     "/repo",
-				Tools:             []prompts.ToolInfo{{Name: "read", Description: "read files"}, {Name: "new_tool", Description: "author a tool"}, {Name: "register_tool", Description: "register existing tool"}, {Name: "update_plan", Description: "update structured plan"}, {Name: "program", Description: "read/search fan-out"}},
+				Tools:             []prompts.ToolInfo{{Name: "new_tool", Description: "author a tool"}, {Name: "register_tool", Description: "register existing tool"}, {Name: "update_plan", Description: "update structured plan"}, {Name: "program", Description: "read/search fan-out"}, {Name: "agent_spawn", Description: "delegate work"}},
+				Subagents:         true,
 				SelfMod:           true,
 				CanAuthorTool:     true,
 				CanRegisterTool:   true,
@@ -52,7 +53,8 @@ func TestRenderGoldenPrompts(t *testing.T) {
 			body:     prompts.Plan,
 			data: prompts.Data{
 				WorkspaceRoot:     "/repo",
-				Tools:             []prompts.ToolInfo{{Name: "read", Description: "read files"}, {Name: "update_plan", Description: "update structured plan"}, {Name: "program", Description: "read/search fan-out"}},
+				Tools:             []prompts.ToolInfo{{Name: "agent_spawn", Description: "delegate work"}, {Name: "update_plan", Description: "update structured plan"}, {Name: "program", Description: "read/search fan-out"}},
+				Subagents:         true,
 				Planning:          true,
 				ProgrammaticTools: true,
 				UserPreferences:   "Prefer plans with risks called out.",

@@ -152,6 +152,7 @@ func outputUnavailable() *tools.Error {
 // must guard it like other tools; it has no workspace or admission-reference authority.
 func NewOutputReadTool(store *OutputStore) tools.Tool {
 	return tools.New(tools.ToolSpec{
+		Manifest:    tools.ReceiptManifest(false),
 		Name:        ToolNameOutputRead,
 		Description: "Read retained program JSON without rerunning work. Memory-only receipts expire after 15 minutes or conversation replacement; pages carry no completion admission. Join content in next_offset order.",
 		Parameters:  tools.SchemaFor[OutputReadArgs](),

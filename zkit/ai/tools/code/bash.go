@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
@@ -154,12 +156,66 @@ func NewBashTool(ws Workspace, opts ...BashOption) *BashTool {
 // workspace-changing via ChangesWorkspace.
 func (t *BashTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:         BashManifest(),
 		Name:             ToolNameBash,
 		WorkspaceAccess:  tools.WorkspaceAccesses.WRITE,
 		AffectsWorkspace: true,
-		Description:      "Run a workspace shell command. Foreground returns output and exit code; background returns a process_id managed by bash_output/stop_process/list_processes. Never use pkill -f; use pgrep -x then kill.",
+		Description:      "Workspace shell. Check final [exit 0] and no timeout. Direct background: process_id for bash_output/stop_process/list_processes. Never use pkill -f; use pgrep -x then kill.",
 		Parameters:       tools.SchemaFor[BashArgs](),
 	}
+}
+
+// BashManifest declares foreground-only eligibility; the host must still opt in.
+func BashManifest() tools.ToolManifest {
+	m := tools.ExclusiveManifest(tools.EffectProcess, tools.ToolKinds.SHELL, tools.ToolKinds.PROCESS, tools.ToolKinds.MUTATION)
+	m.Signature = "command, timeout_seconds=0"
+	m.Example = "Guarded foreground only; no delegation. Check each command: require ok, final [exit 0] and no timeout in data. For dependencies use separate bash(command) calls."
+	return m
+}
+
+type foregroundOnlyKey struct{}
+
+// ForegroundBashContext restricts the configured bash tool to synchronous
+// execution. It does not grant access to bash or bypass its policies.
+func ForegroundBashContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, foregroundOnlyKey{}, true)
+}
+
+// CheckForegroundBash rejects managed process requests before nested dispatch.
+// Checking the decoded value covers alternate JSON field casing as well.
+func CheckForegroundBash(params tools.ToolParameters) *tools.Error {
+	args, err := tools.DecodeArgs[BashArgs](params)
+	if err != nil || args.Command == "" {
+		return tools.Validation("bash", "valid foreground command required")
+	}
+	for key := range params {
+		switch key {
+		case "command", "timeout_seconds", "background":
+		default:
+			return tools.Validation("bash", "unknown foreground argument")
+		}
+	}
+	file, parseErr := syntax.NewParser().Parse(strings.NewReader(args.Command), "")
+	if parseErr != nil {
+		return tools.Validation("bash", "invalid foreground command")
+	}
+	async := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch part := node.(type) {
+		case *syntax.Stmt:
+			async = async || part.Background || part.Coprocess
+		case *syntax.CoprocClause, *syntax.ProcSubst:
+			async = true
+		}
+		return !async
+	})
+	if async {
+		return tools.Permission("bash", "asynchronous shell syntax is unavailable in program")
+	}
+	if auto, _ := looksLongRunning(args.Command); args.Background || auto {
+		return tools.Permission("bash", "background execution is unavailable in program")
+	}
+	return nil
 }
 
 // Execute runs the command via /bin/bash -c (falling back to /bin/sh)
@@ -171,6 +227,11 @@ func (t *BashTool) Definition() tools.ToolSpec {
 // append the exit code; the ProcessEffect carries timeout/truncation
 // flags.
 func (t *BashTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+	if ctx.Value(foregroundOnlyKey{}) == true {
+		if err := CheckForegroundBash(call.Arguments); err != nil {
+			return tools.Failure(call.ID, err), nil
+		}
+	}
 	args, derr := tools.DecodeArgs[BashArgs](call.Arguments)
 	if derr != nil {
 		return tools.Failure(call.ID, derr), nil
@@ -290,6 +351,9 @@ func (t *BashTool) executeBackground(
 	call tools.ToolCall,
 	cmdStr, autoFlipReason string,
 ) (*tools.ToolResult, error) {
+	if ctx.Value(foregroundOnlyKey{}) == true {
+		return tools.Failure(call.ID, tools.Permission("bash", "background execution is unavailable in program")), nil
+	}
 	if t.procMgr != nil {
 		return t.executeBackgroundManaged(ctx, call, cmdStr, autoFlipReason)
 	}

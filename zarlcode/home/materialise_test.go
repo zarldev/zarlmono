@@ -3,6 +3,7 @@ package home_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,17 @@ func TestMaterialiseDoesNotCreatePromptFiles(t *testing.T) {
 	for _, name := range []string{"skills/", "tools/", "hooks/"} {
 		if !slices.Contains(res.Created, name) {
 			t.Fatalf("Created = %v, want %s", res.Created, name)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{res.Dir, filepath.Join(res.Dir, "skills"), filepath.Join(res.Dir, "tools"), filepath.Join(res.Dir, "hooks")} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat %s: %v", path, err)
+			}
+			if got := info.Mode().Perm() & 0o077; got != 0 {
+				t.Errorf("%s permissions = %04o, group/other bits = %04o", path, info.Mode().Perm(), got)
+			}
 		}
 	}
 }

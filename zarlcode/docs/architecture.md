@@ -8,6 +8,10 @@ A turn is assembled from a workspace, run target, instruction snapshot, catalog 
 
 The registry is the runtime capability graph. Built-in tools, MCP tools, computer tools, dynamic tools, and workspace-authored catalog tools all become `tools.Tool` values. Tool names are the stable consumer-facing identifiers; provider tags group replaceable sources. Dynamic providers must not shadow built-ins, and cleanup must unregister the provider's tools when the source is removed.
 
+A local `ToolSpec.Manifest` describes eligible uses, not permission to execute a call. The host narrows it against the registry and task scope. The runner builds the prompt and direct definitions from the same catalogue for each request. `program` describes its allowed inner calls; remote and dynamic tools do not become nested calls by sharing a local name. See [the tool surface and inspector](durable-tool-surface.md).
+
+`set_mode` queues a root workflow change for the next request boundary. Later calls in that batch are refused. A manual override can supersede the request. Plan and Build can advertise the same schemas because dispatch checks the current mode and request authority. `update_plan` changes progress, not permissions.
+
 ## Extension seams
 
 | Goal | Seam | Durable or live |
@@ -26,7 +30,7 @@ A capability is complete only when its provider, registration/definition, and co
 ## Invariants
 
 - **Model-visible means reconstructable.** Anything included in a model request must come from the prompt assembly inputs or a recorded session/tool event. Do not inject hidden mutable state in a provider or TUI callback.
-- **Inspection is authoritative.** `LiveRunner.Inspect` must enumerate the same effective tool roster and prompt sources as the next turn. If a new capability is absent from inspection, it is not finished.
+- **Inspection is a preview.** `LiveRunner.Inspect` uses the same assembly as a live request but does not send one. Settings, mode and available tools can change before dispatch. For recorded turns, compare the stored request controls rather than treating the preview as proof of a past request.
 - **Registration is reversible.** A dynamic or external source owns its provider tag and unregisters all of its tools on removal. Registrations must not leak across turns or sessions.
 - **Policy wraps capabilities.** Plan/build mode, sandboxing, hooks, and guardrails wrap the shared source. Individual tools must not grow consumer-specific policy forks.
 - **Snapshots cross boundaries.** Catalogs, tool lists, prompt inputs, and UI events are copied or immutable snapshots. A reload replaces a snapshot atomically; malformed entries are reported without discarding valid entries.

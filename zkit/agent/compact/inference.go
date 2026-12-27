@@ -39,7 +39,7 @@ func (i Inference) Clone() Inference {
 
 func collectInference(ctx context.Context, provider llm.Provider, model string, req llm.CompletionRequest, engine string, scope inference.Scope) (string, *Inference, error) {
 	started := time.Now()
-	call := inference.Call{Operation: "compaction", Provider: provider.Name(), Model: model}
+	call := inference.Call{Operation: inference.OperationCompaction, Provider: provider.Name(), Model: model}
 	var body string
 	var observation *Inference
 	var streamErr error

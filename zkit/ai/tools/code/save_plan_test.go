@@ -113,3 +113,48 @@ func TestSavePlan_CreatesPlansDirOnDemand(t *testing.T) {
 		t.Fatalf("plans dir should exist after first save; got err: %v", err)
 	}
 }
+
+func TestSavePlan_RejectsSymlinkedPlanDirectoryAndFile(t *testing.T) {
+	t.Parallel()
+	t.Run("directory", func(t *testing.T) {
+		t.Parallel()
+		ws := newTestWorkspace(t)
+		outside := t.TempDir()
+		if err := os.Mkdir(filepath.Join(ws.Root(), ".zarlcode"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(ws.Root(), code.PlansDir)); err != nil {
+			t.Fatal(err)
+		}
+		res := execTyped(t, code.NewSavePlanTool(ws), code.SavePlanArgs{Name: "linked", Content: "must reject"})
+		if res.Success {
+			t.Fatal("save_plan followed a symlinked plans directory")
+		}
+		if _, err := os.Stat(filepath.Join(outside, "linked.md")); !os.IsNotExist(err) {
+			t.Fatalf("symlink target was modified: %v", err)
+		}
+	})
+	t.Run("file", func(t *testing.T) {
+		t.Parallel()
+		ws := newTestWorkspace(t)
+		plans := filepath.Join(ws.Root(), code.PlansDir)
+		if err := os.MkdirAll(plans, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(t.TempDir(), "sentinel.md")
+		if err := os.WriteFile(outside, []byte("unchanged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(plans, "linked.md")); err != nil {
+			t.Fatal(err)
+		}
+		res := execTyped(t, code.NewSavePlanTool(ws), code.SavePlanArgs{Name: "linked", Content: "must reject"})
+		if res.Success {
+			t.Fatal("save_plan followed a symlinked plan file")
+		}
+		got, err := os.ReadFile(outside)
+		if err != nil || string(got) != "unchanged" {
+			t.Fatalf("symlink target changed: %q, %v", got, err)
+		}
+	})
+}

@@ -53,7 +53,7 @@ func (l *LiveRunner) runTurnAdmitted(ctx context.Context, spec runner.TaskSpec, 
 			return nil, err
 		}
 		finish = end
-		turn, err := l.buildTurn(runCtx, turnExecution{recording: recording}, nil, runner.WithContextBreakdown())
+		turn, err := l.buildTurn(runCtx, spec, turnExecution{recording: recording}, nil, runner.WithContextBreakdown())
 		if err != nil {
 			return nil, err
 		}

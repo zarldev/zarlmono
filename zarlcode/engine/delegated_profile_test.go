@@ -154,7 +154,7 @@ func TestDelegatedProfileRefresh(t *testing.T) {
 						if err := os.WriteFile(profile, []byte(fmt.Sprintf(format, "explore", "Listed instruction.")), 0o600); err != nil {
 							t.Error(err)
 						}
-						toolCompletionFixture(w, "", "list_agents", "listed", `{}`)
+						toolCompletionFixture(w, "", "program", "listed", `{"script":"call(\"list_agents\", {})"}`)
 						return
 					}
 					var err error

@@ -15,7 +15,7 @@ runner drives the loop.
 go get github.com/zarldev/zarlmono/zkit@latest
 ```
 
-Go 1.27 or later. Everything below imports from `zkit/...`.
+zkit v0.27.0 requires Go 1.27.5 or later. Everything below imports from `zkit/...`.
 
 ## A minimal agent
 

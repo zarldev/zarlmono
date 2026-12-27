@@ -11,7 +11,7 @@
 
 **zarlcode is a local, inspectable terminal coding-agent workbench.**
 
-It runs in the workspace you launched it from, shows every model turn and tool call in a TUI, and makes model/provider switching part of the workflow instead of a side quest. Use it to plan read-only, build with visible file and shell tools, inspect diffs, delegate focused sub-agents, run headless eval-like tasks, and resume local sessions later. Sessions, settings, plans, and encrypted keys live locally under `~/.zarlcode`.
+Run zarlcode from the repository you want to work on. The TUI shows model turns, tool calls and diffs, and lets you switch providers or resume a session. Per-user state lives under `~/.zarlcode/`. Saved Markdown plans live in the workspace under `.zarlcode/plans/`.
 
 Built on [`zkit`](../zkit/), the reusable Go agent toolkit in this repo.
 
@@ -23,7 +23,7 @@ Built on [`zkit`](../zkit/), the reusable Go agent toolkit in this repo.
 # Homebrew installs the binary as zarlcode
 brew install zarldev/tap/zarlcode
 
-# or install from a checkout
+# Or build from the monorepo root with Go 1.27.5 or later
 go tool task zarlcode
 ```
 
@@ -89,7 +89,7 @@ grants. Credential encryption remains enabled. macOS still requires explicit
 consent for unconfined shell execution, and headless runs keep strict test-edit
 protection regardless of the interactive test-edit setting.
 
-Run `zarlcode keys --help` for credential commands. Credentials are encrypted with
+See [CLI subcommands](#cli-subcommands) for credential operations. Credentials are encrypted with
 a passphrase and stored globally by default; workspace settings can still select
 different providers or models per repo. Fresh local-only startup does not create an
 unused vault; the first credential write creates it. Later interactive startup prompts
@@ -106,8 +106,8 @@ For the built-in **LiteLLM** provider, open **Settings → Providers**, highligh
 
 ### The loop to try first
 
-1. Start in **Plan** mode and ask for a design before mutation: “read the code and propose the smallest safe change.”
-2. Press `Shift+Tab` to switch to **Build** when you want edits or shell commands.
+1. New sessions start in **Build**. For a review first, press `Shift+Tab` to enter **Plan** and ask: “Read the code and propose the smallest safe change. Do not implement it yet.”
+2. When ready, ask the agent to implement the proposal. It can return to **Build** for authorized work, or you can switch manually with `Shift+Tab`.
 3. Watch tool calls, command output, changed files, and diffs in the timeline and working set.
 4. Press `Ctrl+E` to switch provider/model without leaving the session.
 5. Quit and resume later with `zarlcode -continue` from the same workspace.
@@ -126,9 +126,11 @@ The workflow demo shows that full loop: Plan mode, model switching, Build, diff 
 zarlcode is built around a simple loop: inspect the workspace, make the change,
 show the evidence, and keep the whole run recoverable.
 
-Use **Plan** mode when you want the agent to read and reason without touching the
-workspace. Switch to **Build** mode when it is time to edit files, run commands,
-or call external tools. The same session can move between both modes.
+**Plan** allows inspection, bounded collaboration and saving plan artifacts, but not general file edits or shell execution. **Build** permits work subject to the current policy. The same tools can remain visible in both modes: permission is checked when a call runs.
+
+For an authorized implementation, the root agent can use `set_mode` to investigate in Plan and return to Build on the next model request. It cannot lift an inherited read-only restriction. `update_plan` changes the progress checklist, not the workflow.
+
+With programmatic tools enabled (the default), `program` groups related lookups. **Program foreground bash** and **program edit** are separate opt-ins for interactive root Build. A permitted shell entry in `call_many` runs the whole group in order. Keep edits out of batches and check each command before running anything that depends on it. See [tool permissions and examples](docs/durable-tool-surface.md).
 
 The TUI is there to keep the run legible. Tool calls, command output, diffs,
 sub-agent results, context pressure, and changed files are visible while the
@@ -158,7 +160,7 @@ Model switching and headless runs are especially useful for open-LLM and eval-he
 zarlcode                               # launch interactive TUI
 zarlcode -continue                     # resume the active workspace session
 zarlcode --headless --prompt-file t.md # run one task without the TUI
-zarlcode keys list                     # view stored provider keys, masked
+zarlcode keys list                     # list provider names, not key values
 zarlcode doctor                        # run offline, read-only readiness checks
 zarlcode upgrade                       # self-update from GitHub Releases
 ```
@@ -392,12 +394,12 @@ Use these files under `~/.zarlcode` for customization:
 |------|--------|
 | `preferences.md` | Additive, literal per-user guidance appended to BUILD, PLAN, and named sub-agent prompts. Use this for durable preferences such as response style or testing habits. |
 | `prompt.override.md` | Advanced full replacement for the BUILD-mode system prompt. It skips `preferences.md` for BUILD turns and can miss future shipped prompt fixes. |
-| `prompt.md` | Legacy full BUILD-mode override from older installs. New installs do not create it. If it matches a known shipped seed, zarlcode ignores it and uses the embedded core; unknown content is preserved and treated as customized. |
+| `prompt.md` | Legacy file. The current resolver does not load or delete it. Migrate any guidance you still want to use. |
 
 Workspace instruction files such as `AGENTS.md` and `CLAUDE.md` are still appended
 per workspace after global preferences. Prompt files are re-read for each turn, and
-the inspector shows the active source, resolution mode, and rendered prompt that the
-next provider request will receive.
+the inspector previews the prompt sources and rendered instructions for the
+current settings. A mode or tool change can alter the next request.
 
 To migrate an old `prompt.md`, move personal guidance into `preferences.md`. If you
 really want a complete BUILD-mode replacement, copy or rename it to
@@ -408,12 +410,16 @@ ignore them without deleting user content.
 
 | Command | What it does |
 |---------|-------------|
-| `zarlcode init` | Materialise `~/.zarlcode/` (skills, tools, hooks, config skeleton) |
-| `zarlcode keys` | Manage credentials: `list`, `set`, `delete`, `oauth`, `protect status/on/off` |
+| `zarlcode init` | Create missing `skills/`, `tools/` and `hooks/` directories under `~/.zarlcode/`. This does not initialize the current workspace or open the database. |
+| `zarlcode doctor` | Check the local installation and state paths offline without opening or migrating the database. |
+| `zarlcode keys` | Manage credentials: `list`, `set`, `delete` (alias `rm`), `oauth`, `protect status/on/off`. |
+| `zarlcode quick-ask` | Exchange newline-delimited JSON with a client. Use `--capabilities` to query the protocol or `--allow-actions` to opt into the local action helper. |
 | `zarlcode upgrade` | Self-upgrade — download and replace the zarlcode binary |
 | `zarlcode --askpass` | Internal: sudo `SUDO_ASKPASS` shim used when `sudo_askpass` is enabled |
 
-Interactive flags: `-env`, `-agent`, `-continue`, `-version`. Headless flags: `--headless`, `--prompt-file`, `--prompt-text`, `--max-iter`.
+Run `zarlcode --help` for launch flags and `zarlcode --version` for the installed version. `--prompt-text` works interactively or with `--headless`; do not combine it with `--prompt-file`. Headless runs support `--max-iter` and `--report-file`.
+
+`--prompt-profile` selects `compact` (default) or `standard` for the embedded Build prompt. `--protocol` and `--rate-card` apply to the initial target only and do not change saved settings. For supported LiteLLM protocols, rate-card constraints, `--env`, `--agent`, `--continue`, `--trace` and `--pprof`, see the [automation guide](https://zarldev.github.io/zarlmono/zarlcode-automation/).
 
 ## Module structure
 

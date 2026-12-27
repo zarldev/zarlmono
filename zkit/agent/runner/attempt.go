@@ -64,10 +64,15 @@ func (t *taskRun) settleAttempt(ctx context.Context, sr streamResult) {
 			reason = TerminalCancelled
 		}
 	}
-	// Drain cloned the borrowed sidecars; transfer ownership to this single event.
+	observation := ProviderAttemptObservation{
+		Attempt: t.attempt, Usage: usage, PricingUsage: sr.pricingUsage, Execution: sr.execution, RateCard: sr.rateCard,
+	}.Clone()
+	t.providerObservations = append(t.providerObservations, observation)
+	// The sink owns its snapshot independently of the retained task result.
+	event := observation.Clone()
 	t.r.sink.OnProviderAttemptSettled(ctx, ProviderAttemptSettled{
 		TaskID: t.spec.ID, Depth: t.spec.Depth, Attempt: t.attempt,
-		Usage: addUsage(nil, usage), PricingUsage: sr.pricingUsage, Execution: sr.execution, RateCard: sr.rateCard,
+		Usage: event.Usage, PricingUsage: event.PricingUsage, Execution: event.Execution, RateCard: event.RateCard,
 		Reason: reason, Err: err,
 		Duration: sr.duration, CallbackDuration: sr.callbackDuration,
 		TimeToFirstOutput: sr.firstOutput, TimeToFirstAccepted: sr.firstAccepted,

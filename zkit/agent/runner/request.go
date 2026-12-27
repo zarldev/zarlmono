@@ -7,11 +7,26 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
-// prepareRequest refreshes the iteration control plane before shaping and
-// recording the exact request. Run accounts for this phase even on failure.
+// refreshPrompt settles host transitions before taking this iteration's snapshot.
 func (t *taskRun) refreshPrompt(ctx context.Context) error {
 	r, spec := t.r, t.spec
-	if t.iter > 0 && r.iterationPrompt {
+	if r.beforeCatalogue != nil {
+		if err := r.beforeCatalogue(ctx); err != nil {
+			return fmt.Errorf("%w: %w", ErrPromptRender, err)
+		}
+	}
+	if r.cataloguePrompt != nil {
+		prepared, err := r.buildRequestTools(ctx, t.st.toolSurfaceFingerprint)
+		if err != nil {
+			return err
+		}
+		system, err := r.cataloguePrompt(ctx, spec.PromptVars, prepared.catalogue)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrPromptRender, err)
+		}
+		t.preparedTools = prepared
+		t.messages[0] = llm.Message{Role: llm.RoleSystem, Content: system}
+	} else if t.iter > 0 && r.iterationPrompt {
 		system, err := r.prompt.System(ctx, spec.PromptVars)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrPromptRender, err)
@@ -29,9 +44,13 @@ func (t *taskRun) prepareRequest(ctx context.Context, finalizeNudge string) (llm
 		// append cannot overwrite the backing array shared with that history.
 		shaped = append(shaped[:len(shaped):len(shaped)], llm.Message{Role: llm.RoleUser, Content: finalizeNudge})
 	}
-	requestTools, err := r.buildRequestTools(ctx, t.st.toolSurfaceFingerprint)
-	if err != nil {
-		return llm.CompletionRequest{}, err
+	requestTools := t.preparedTools
+	if r.cataloguePrompt == nil {
+		var err error
+		requestTools, err = r.buildRequestTools(ctx, t.st.toolSurfaceFingerprint)
+		if err != nil {
+			return llm.CompletionRequest{}, err
+		}
 	}
 	t.st.toolSurfaceFingerprint = requestTools.surface.Fingerprint
 	t.toolSurface = requestTools.surface

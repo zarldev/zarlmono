@@ -4,7 +4,7 @@ import Command from '../components/Command.astro';
 import Workbench from '../components/Workbench.astro';
 import { path, github } from '../lib/links';
 const steps = [
-  { number: '01', title: 'Investigate in Plan mode', mode: 'PLAN', text: 'Read and search the codebase without edits or shell execution. Work out the approach before allowing changes.', key: 'Shift + Tab', detail: 'Switch between Plan and Build' },
+  { number: '01', title: 'Investigate in Plan mode', mode: 'PLAN', text: 'Read, search and save a proposal without general edits or shell commands. Ask for a plan only if you want to review it first.', key: 'Shift + Tab', detail: 'Switch between Plan and Build' },
   { number: '02', title: 'Make and verify a change', mode: 'BUILD', text: 'Enable file edits and commands. Follow tool calls and test output as the agent works in your workspace.', key: 'Ctrl + W', detail: 'Open the working set' },
   { number: '03', title: 'Review the result', mode: 'INSPECT', text: 'Inspect changed files, diffs, command output, and tracked processes. A model saying “done” is not a substitute for review.', key: 'Ctrl + F', detail: 'Explore workspace files' },
 ];

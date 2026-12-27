@@ -289,21 +289,28 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 	// Keep draining after finish_reason because usage commonly arrives in a
 	// separate trailing chunk. Both are emitted as ordinary metadata below.
 	var finishReason string
-	var finalUsage openai.CompletionUsage
-	var usageSeen bool
+	var metadata llm.CompletionChunk
 	translated := liteLLMChatState{policy: p.liteLLMCache}
 	var completedItems []llm.ContinuationItem
+	fail := func(err error) {
+		// Usage is ordinary metadata even when the stream never completes. Do
+		// not publish a finish reason or native replay from an interrupted turn.
+		if metadata.UsageReported && !yield(metadata, nil) {
+			return
+		}
+		yield(llm.CompletionChunk{}, err)
+	}
 
 	for stream.Next() {
 		evt := stream.Current()
 		if p.liteLLMChat {
 			if err := translated.acceptRaw(ctx, evt.RawJSON()); err != nil {
-				yield(llm.CompletionChunk{}, err)
+				fail(err)
 				return
 			}
 		}
 		if p.liteLLMChat && len(evt.Choices) > 1 {
-			yield(llm.CompletionChunk{}, ErrLiteLLMChat)
+			fail(ErrLiteLLMChat)
 			return
 		}
 
@@ -320,7 +327,7 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 				var err error
 				reasoning, err = translated.observe(ctx, choice.Delta.RawJSON(), reasoning, true)
 				if err != nil {
-					yield(llm.CompletionChunk{}, err)
+					fail(err)
 					return
 				}
 			}
@@ -393,12 +400,12 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 				finishReason = choice.FinishReason
 				if p.liteLLMChat {
 					if len(translated.blocks) != 0 && !liteLLMSignedFinish(finishReason) {
-						yield(llm.CompletionChunk{}, ErrLiteLLMChat)
+						fail(ErrLiteLLMChat)
 						return
 					}
 					items, err := translated.complete(ctx, p.liteLLMScope())
 					if err != nil {
-						yield(llm.CompletionChunk{}, err)
+						fail(err)
 						return
 					}
 					completedItems = items
@@ -409,41 +416,35 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 		// Usage rides on a trailing chunk with choices=[] under the
 		// stream_options.include_usage extension. Some providers also
 		// attach it to the final choice-bearing chunk; capture
-		// whichever shape arrives. Any non-zero token field counts as
-		// "real usage data" — zero across all three means the server
-		// either didn't honour include_usage or hasn't emitted it yet.
+		// whichever shape arrives. An explicit zero object is a report;
+		// absent and null usage must not replace the latest snapshot.
 		if reportedJSONUsage(evt.RawJSON()) {
-			finalUsage = evt.Usage
+			metadata.Usage = p.nativeChatUsage(evt.Usage)
+			metadata.UsageReported = true
 			if p.liteLLMChat {
 				translated.observeUsage(evt.RawJSON())
+				translated.applyUsage(&metadata)
 			}
-			usageSeen = true
 		}
 	}
 
 	if err := stream.Err(); err != nil {
-		yield(llm.CompletionChunk{}, fmt.Errorf("stream: %w", normalizeContextError(ctx, userFacingAPIError(err))))
+		fail(fmt.Errorf("stream: %w", normalizeContextError(ctx, userFacingAPIError(err))))
 		return
 	}
 
 	if p.liteLLMChat {
 		if cause := contextError(ctx); cause != nil {
-			yield(llm.CompletionChunk{}, cause)
+			fail(cause)
 			return
 		}
 	}
 	if p.liteLLMChat && !translated.finished && (len(translated.blocks) != 0 || len(translated.calls) != 0) {
-		yield(llm.CompletionChunk{}, ErrLiteLLMChat)
+		fail(ErrLiteLLMChat)
 		return
 	}
-	metadata := llm.CompletionChunk{FinishReason: semanticFinishReason(finishReason), CompletedItems: completedItems}
-	if usageSeen {
-		metadata.Usage = p.nativeChatUsage(finalUsage)
-		metadata.UsageReported = true
-		if p.liteLLMChat {
-			translated.applyUsage(&metadata)
-		}
-	}
+	metadata.FinishReason = semanticFinishReason(finishReason)
+	metadata.CompletedItems = completedItems
 	if metadata.FinishReason != llm.FinishReasons.UNKNOWN || metadata.UsageReported || len(metadata.CompletedItems) != 0 {
 		yield(metadata, nil)
 	}

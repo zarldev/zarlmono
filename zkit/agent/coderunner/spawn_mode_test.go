@@ -30,8 +30,6 @@ func TestSpawnModePolicy(t *testing.T) {
 		{spawn.SpawnModeExplore, code.ToolNameEdit, false},
 		{spawn.SpawnModeExplore, code.ToolNameBash, false},
 		{spawn.SpawnModeVerify, code.ToolNameBash, true},
-		{spawn.SpawnModeVerify, code.ToolNameRead, true},
-		{spawn.SpawnModeVerify, code.ToolNameEdit, false},
 		{spawn.SpawnModeImplement, code.ToolNameEdit, true},
 		{spawn.SpawnModeImplement, code.ToolNameBash, true},
 		{"", code.ToolNameEdit, true},
@@ -44,6 +42,24 @@ func TestSpawnModePolicy(t *testing.T) {
 		}
 		if got := policy(tc.mode, registered.Definition()); got != tc.allow {
 			t.Errorf("policy(%q, %q) = %v, want %v", tc.mode, tc.toolName, got, tc.allow)
+		}
+	}
+}
+
+func TestRestrictedProcessManifests(t *testing.T) {
+	for _, mode := range []spawn.SpawnMode{spawn.SpawnModeExplore, spawn.SpawnModeVerify} {
+		for _, spec := range []tools.ToolSpec{
+			{Name: "innocent_binary", Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.PROCESS)},
+			{Name: code.ToolNameBash, Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.PROCESS, tools.ToolKinds.SHELL)},
+			{Name: "read_binary", Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.PROCESS, tools.ToolKinds.INSPECTION)},
+			{Name: "facet_only_write", Manifest: tools.DirectManifest(tools.ToolKinds.MUTATION)},
+			{Name: "authority_change", Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.ORCHESTRATION)},
+		} {
+			got := coderunner.SpawnModePolicy()(mode, spec)
+			want := mode == spawn.SpawnModeVerify && spec.Name == "facet_only_write"
+			if got != want {
+				t.Errorf("%s policy(%s) = %v, want %v", mode, spec.Name, got, want)
+			}
 		}
 	}
 }

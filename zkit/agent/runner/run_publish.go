@@ -138,13 +138,22 @@ func (r *Runner) publishThinkingChunk(ctx context.Context, spec TaskSpec, thinki
 	r.sink.OnThinking(ctx, Thinking{TaskID: spec.ID, Depth: spec.Depth, Delta: thinking})
 }
 
-func (r *Runner) publishToolStarted(ctx context.Context, spec TaskSpec, call tools.ToolCall) {
+func readSignature(definitions []tools.ToolSpec, call tools.ToolCall) string {
+	for _, def := range definitions {
+		if def.Name == call.ToolName && def.Manifest.TracksRead() && !def.ChangesWorkspace() {
+			return tools.CallSignature(call)
+		}
+	}
+	return ""
+}
+
+func (r *Runner) publishToolStarted(ctx context.Context, spec TaskSpec, call tools.ToolCall, signature string) {
 	r.sink.OnToolStarted(ctx, ToolStarted{
-		TaskID:       spec.ID,
-		Depth:        spec.Depth,
-		ExecutionID:  call.ExecutionID,
-		ToolID:       call.ID.String(),
-		ToolName:     call.ToolName.String(),
+		TaskID:      spec.ID,
+		Depth:       spec.Depth,
+		ExecutionID: call.ExecutionID,
+		ToolID:      call.ID.String(),
+		ToolName:    call.ToolName.String(), ReadSignature: signature,
 		Parameters:   tools.CloneParameters(call.Arguments),
 		RawArguments: call.RawArguments,
 	})
@@ -154,6 +163,7 @@ type nestedToolPublisher struct {
 	r                 *Runner
 	spec              TaskSpec
 	parentExecutionID string
+	definitions       []tools.ToolSpec
 	mu                sync.Mutex
 	nested            map[nestedExecutionKey][]nestedExecution
 	captureErr        error
@@ -190,7 +200,7 @@ func (p *nestedToolPublisher) OnNestedToolStarted(ctx context.Context, e tools.N
 	p.mu.Lock()
 	p.nested[key] = append(p.nested[key], nestedExecution{executionID: executionID, output: output})
 	p.mu.Unlock()
-	p.r.publishNestedToolStarted(ctx, p.spec, e, executionID, p.parentExecutionID)
+	p.r.publishNestedToolStarted(ctx, p.spec, e, executionID, p.parentExecutionID, readSignature(p.definitions, call))
 }
 
 // BindNestedToolCall binds the exact execution allocated by the preceding
@@ -280,11 +290,11 @@ func (p *nestedToolPublisher) executionForWait(call tools.WorkspaceWaitCall) str
 	return ""
 }
 
-func (r *Runner) publishNestedToolStarted(ctx context.Context, spec TaskSpec, e tools.NestedToolCall, executionID, parentExecutionID string) {
+func (r *Runner) publishNestedToolStarted(ctx context.Context, spec TaskSpec, e tools.NestedToolCall, executionID, parentExecutionID, signature string) {
 	r.sink.OnToolStarted(ctx, ToolStarted{
 		ExecutionID: executionID, TaskID: spec.ID, Depth: spec.Depth,
 		ToolID: e.ChildID.String(), ToolName: e.Call.ToolName.String(), Parameters: tools.CloneParameters(e.Call.Arguments),
-		RawArguments: e.Call.RawArguments,
+		RawArguments: e.Call.RawArguments, ReadSignature: signature,
 		ParentToolID: e.ParentID.String(), ParentExecutionID: parentExecutionID, Sequence: e.Sequence,
 	})
 }

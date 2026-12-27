@@ -102,8 +102,9 @@ func (s *Store) GarbageCollectHistory(ctx context.Context) (HistoryGCResult, err
 }
 
 type historyReachability struct {
-	nodes  map[string]bool
-	values map[string]bool
+	nodes    map[string]bool
+	values   map[string]bool
+	progress *CheckpointProgress
 }
 
 func (m *historyReachability) value(ctx context.Context, s *Store, id string) error {
@@ -129,7 +130,7 @@ func (m *historyReachability) chain(ctx context.Context, s *Store, head string) 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		page, err := s.q.ListHistoryChainPage(ctx, head)
+		page, err := s.q.ListHistoryChainPage(ctx, gen.ListHistoryChainPageParams{Head: head, VerifiedHead: s.verifiedPrefix})
 		if err != nil {
 			return fmt.Errorf("read history links: %w", err)
 		}
@@ -139,7 +140,7 @@ func (m *historyReachability) chain(ctx context.Context, s *Store, head string) 
 		}
 		for _, link := range page {
 			if m.nodes[head] {
-				break // already checked this shared prefix in the same transaction
+				break // verified shared prefix
 			}
 			if visiting[head] || link.ID != head || link.ValueID == "" || historyDigest([]byte(link.ParentID+":"+link.ValueID)) != head {
 				return ErrCheckpointCorrupt
@@ -147,13 +148,31 @@ func (m *historyReachability) chain(ctx context.Context, s *Store, head string) 
 			if link.Missing != 0 {
 				return ErrCheckpointUnavailable
 			}
-			if !m.values[link.ValueID] && historyDigest(link.Payload) != link.ValueID {
-				return ErrCheckpointCorrupt
+			if !m.values[link.ValueID] {
+				size := len(link.Payload)
+				if link.Payload == nil {
+					data, err := s.historyValue(ctx, link.ValueID)
+					if err != nil {
+						return err
+					}
+					size = len(data)
+				} else if historyDigest(link.Payload) != link.ValueID {
+					return ErrCheckpointCorrupt
+				}
+				if m.progress != nil {
+					m.progress.bytes.Add(int64(size))
+				}
+			}
+			if m.progress != nil {
+				m.progress.links.Add(1)
 			}
 			visiting[head] = true
 			m.values[link.ValueID] = true
 			head = link.ParentID
 		}
+	}
+	if m.progress != nil && head != "" && head == s.verifiedPrefix {
+		m.progress.reused.Store(true)
 	}
 	for id := range visiting {
 		m.nodes[id] = true

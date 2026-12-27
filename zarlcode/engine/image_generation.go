@@ -52,6 +52,7 @@ type ImageGenerationResult struct {
 // Definition describes the image generation operation to the model.
 func (t *ImageGenerationTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.GENERATION, tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION),
 		Name:            ToolNameImageGenerate,
 		Description:     "Generate an image using the active OpenAI Codex account. Saves a new PNG under the workspace as generated-image-<id>.png. Optionally provide a workspace-relative reference image to edit. Image generation uses Codex usage limits.",
 		Parameters:      tools.SchemaFor[imageGenerationArgs](),

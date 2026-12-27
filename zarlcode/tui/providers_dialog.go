@@ -48,6 +48,8 @@ type providersDialog struct {
 	modelsProvider string // provider awaiting/ascribing an async model fetch
 	modelPicker    *listPicker
 	pendingTarget  *prefs.ModelSelection
+	routeProtocol  *routeProtocolEditor
+	routeCache     *routeCacheEditor
 }
 
 func (d *providersDialog) summary() string {
@@ -58,7 +60,9 @@ var providerAddLabels = [6]string{"name", "base url", "default model", "reasonin
 
 // inSubMode reports whether the panel owns Esc rather than returning focus to
 // settings navigation.
-func (d *providersDialog) inSubMode() bool { return d.editing || d.adding || d.oauthBusy }
+func (d *providersDialog) inSubMode() bool {
+	return d.editing || d.adding || d.oauthBusy || d.routeProtocol != nil || d.routeCache != nil
+}
 
 // isOAuthProvider reports whether a provider authenticates via OAuth (a
 // browser sign-in + token source) rather than a static API key.
@@ -104,6 +108,15 @@ func (d *providersDialog) onOAuthCancelled() {
 // footerHint is the key legend the host surface shows in its footer while the
 // providers pane is focused — sub-mode aware.
 func (d *providersDialog) footerHint() string {
+	if d.routeProtocol != nil {
+		return "enter save/read · tab next · esc cancel · pgup/pgdown scroll"
+	}
+	if d.routeCache != nil {
+		return "enter save/read · tab next · esc cancel · pgup/pgdown scroll"
+	}
+	if d.cur().AdapterType == backends.AdapterTypes.LITELLM {
+		return "c cache markers · r route protocol · enter key · a active · m models · n new · e edit · x delete · esc back"
+	}
 	switch {
 	case d.modelPicker != nil:
 		return keyLegend(keyHint{"↵", "select"}, keyHint{"esc", "cancel"})
@@ -117,6 +130,8 @@ func (d *providersDialog) footerHint() string {
 		return keyLegend(keyHint{label: "waiting for the browser callback…"}, keyHint{"esc", "cancel"})
 	case d.cur().Name == backends.NameClaudeCode.String():
 		return keyLegend(keyHint{"enter", "runs `claude setup-token`"}, keyHint{"a", "active"}, keyHint{"m", "models"}, keyHint{"esc", "back"})
+	case d.cur().AdapterType == backends.AdapterTypes.ANTHROPICCOMPATIBLE:
+		return "c cache markers · enter key · a active · m models · n new · e edit · x delete · esc back"
 	default:
 		return keyLegend(keyHint{"↵", "key/sign-in"}, keyHint{"a", "active"}, keyHint{"m", "models"},
 			keyHint{"n", "new"}, keyHint{"e", "edit"}, keyHint{"x", "delete"}, keyHint{"esc", "back"})
@@ -177,6 +192,12 @@ func (d *providersDialog) handleKey(msg tea.KeyPressMsg) action {
 }
 
 func (d *providersDialog) handleKeyInner(msg tea.KeyPressMsg) action {
+	if d.routeProtocol != nil {
+		return d.handleRouteProtocolKey(msg)
+	}
+	if d.routeCache != nil {
+		return d.handleRouteCacheKey(msg)
+	}
 	if d.oauthBusy {
 		if msg.String() == "esc" {
 			return actionCancelOAuthLogin{}
@@ -212,6 +233,14 @@ func (d *providersDialog) handleKeyInner(msg tea.KeyPressMsg) action {
 			return d.startSignIn()
 		}
 		d.startKeyEdit()
+	case "r":
+		if d.cur().AdapterType == backends.AdapterTypes.LITELLM {
+			return actionEditRouteProtocol{}
+		}
+	case "c":
+		if d.cur().AdapterType == backends.AdapterTypes.LITELLM || d.cur().AdapterType == backends.AdapterTypes.ANTHROPICCOMPATIBLE {
+			return actionEditRouteCache{}
+		}
 	case "e":
 		if d.cursor < len(d.defs) {
 			d.startEditProvider()
@@ -456,6 +485,10 @@ func (d *providersDialog) handleKeyEdit(msg tea.KeyPressMsg) action {
 // text-entry sub-mode.
 func (d *providersDialog) handlePaste(content string) {
 	switch {
+	case d.routeProtocol != nil && !d.routeProtocol.choosing:
+		d.routeProtocol.alias.insert(content)
+	case d.routeCache != nil && !d.routeCache.choosing:
+		d.routeCache.alias.insert(content)
 	case d.editing:
 		d.editor.insert(content)
 	case d.adding && d.addIdx >= 0 && d.addIdx < len(d.addEds):
@@ -617,6 +650,12 @@ func (d *providersDialog) deleteCustom() {
 // active). It returns rows only — the surface owns the footer hint + the
 // status toast, so the list never grows its own.
 func (d *providersDialog) detailLines(width int) []string {
+	if d.routeProtocol != nil {
+		return d.routeProtocol.lines(width)
+	}
+	if d.routeCache != nil {
+		return d.routeCache.lines(width)
+	}
 	if d.modelPicker != nil {
 		return d.modelPickerLines(width)
 	}

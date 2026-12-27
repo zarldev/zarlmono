@@ -44,6 +44,7 @@ func NewFileMapTool(ws Workspace, opts ...ReadOption) *FileMapTool {
 // Definition advertises file_map as a read-only AST outline tool.
 func (t *FileMapTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.SEARCH),
 		Name:            ToolNameFileMap,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Build a deterministic syntax-aware map of source files so the model can understand code structure without reading full bodies. " +

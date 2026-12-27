@@ -54,7 +54,8 @@ func NewWriteAppendTool(ws Workspace) *WriteAppendTool { return &WriteAppendTool
 // and parent directories when missing.
 func (t *WriteAppendTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
-		Name: ToolNameWriteAppend,
+		Manifest: tools.DirectManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION),
+		Name:     ToolNameWriteAppend,
 		Description: "Append content to a file in the workspace; creates the file (and parent directories) if missing. " +
 			"Use this for files larger than the write cap (256KB by default): scaffold with write(path, \"\"), then " +
 			"call write_append repeatedly with chunks under the cap. No chunk indices or finalize step — each call " +

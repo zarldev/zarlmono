@@ -28,7 +28,8 @@ go tool task zarlcode
 go run ./zarlcode/cmd
 ```
 
-> Note: `go install github.com/zarldev/zarlmono/zarlcode/cmd@latest` currently
+> Note: source builds require Go 1.27.5 (see the repository's `go.mod`).
+> `go install github.com/zarldev/zarlmono/zarlcode/cmd@latest` currently
 > builds a binary named `cmd` because the CLI package directory is `cmd`. Use
 > Homebrew, GitHub release archives, or `go tool task zarlcode` from a checkout
 > until the public Go-install path is renamed or wrapped.
@@ -41,9 +42,10 @@ zarlcode
 ```
 
 On first run, press `Ctrl+S` to configure a provider or `Enter` to accept a usable
-selection. Sessions open in Build mode; press `Shift+Tab` to investigate in read-only
-Plan mode, then press it again when you want the agent to build. You do not need
-`zarlcode init`, `keys`, or a headless flag to begin.
+selection. Sessions open in Build mode; press `Shift+Tab` to switch to Plan for
+an inspect-only investigation. For an authorized implementation, the agent may
+also switch workflows when `set_mode` is available. A mode switch never grants
+new authority. You do not need `zarlcode init`, `keys`, or a headless flag to begin.
 
 - [**First run and onboarding**](/zarlmono/zarlcode-onboarding/) — install, choose a
   local or hosted model, and understand first-run vault setup.
@@ -68,8 +70,8 @@ visible record after compaction.
   resume, and export.
 - [**Providers and credentials**](/zarlmono/zarlcode-providers/) covers settings, models,
   OAuth, API keys, and the local credential vault.
-- [**Safety and workspace access**](/zarlmono/zarlcode-safety/) explains Plan mode, Build
-  mode, shell policy, sandboxing, and external tools.
+- [**Safety and workspace access**](/zarlmono/zarlcode-safety/) explains Plan and Build
+  authority, shell policy, sandboxing, and external tools.
 
 ## Build with confidence
 

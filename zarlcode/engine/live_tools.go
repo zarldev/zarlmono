@@ -12,6 +12,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
+	"github.com/zarldev/zarlmono/zkit/agent/policy"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/agent/sandbox"
 	"github.com/zarldev/zarlmono/zkit/agent/sourcechain"
@@ -41,7 +42,7 @@ func (l *LiveRunner) guardrailDepsFor(ctx context.Context, headless bool) guardr
 	return l.scopedGuardrailDeps(ctx, headless, inference.Scope{}, nil)
 }
 
-func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.Deps {
+func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, scope inference.Scope, auxiliary auxiliaryProviderFactory, observed ...*auxiliaryCollector) guardrails.Deps {
 	var testEdit guardrails.Guardrail
 	switch {
 	case headless:
@@ -61,7 +62,7 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 	// when the decompose_judge setting is on; nil keeps the deterministic path.
 	deps := coderunner.StandardGuardrailDeps(l.ws.Root(), testEdit)
 	deps.SkillLookup = l.catalog
-	deps.DecomposeJudge = l.decomposeJudge(ctx, scope, auxiliary)
+	deps.DecomposeJudge = l.decomposeJudge(ctx, scope, auxiliary, observed...)
 	deps.DecomposeIgnoredTools = append(deps.DecomposeIgnoredTools,
 		spawn.ToolNameAgentSpawn,
 		spawn.ToolNameAgentAwait,
@@ -132,21 +133,22 @@ func (l *LiveRunner) scopedGuardrailDeps(ctx context.Context, headless bool, sco
 // takes effect on the next turn without a restart. nil — judge off, no
 // settings handle, or no provider to run it on — keeps the guardrail's
 // deterministic advisory path.
-func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, auxiliary auxiliaryProviderFactory) guardrails.VerdictJudge {
-	l.mu.Lock()
+func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, auxiliary auxiliaryProviderFactory, observed ...*auxiliaryCollector) guardrails.VerdictJudge {
 	settings := l.settings
-	active := l.target.Provider
-	spec := l.target.Spec
-	spec.Model = l.target.Model
-	l.mu.Unlock()
 	if settings == nil {
 		return nil
 	}
-	judge := settings.decomposeJudgeTarget(ctx, active, spec)
+	judge := settings.decomposeJudgeTarget(ctx, l.RunTarget())
 	if judge.provider == nil {
 		return nil
 	}
-	return guardrails.NewLLMVerdictJudge(auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEJUDGE, judge), guardrails.WithVerdictInferenceScope(scope, judge.model))
+	opts := []guardrails.LLMVerdictJudgeOption{guardrails.WithVerdictInferenceScope(scope, judge.model)}
+	if len(observed) != 0 && observed[0] != nil {
+		opts = append(opts, guardrails.WithVerdictObservationSink(func(ctx context.Context, o guardrails.VerdictObservation) {
+			observed[0].observe(ctx, AuxiliaryObservation{Kind: AuxiliaryKinds.JUDGE, Inference: o.Inference, ResponseValid: o.Valid})
+		}))
+	}
+	return guardrails.NewLLMVerdictJudge(auxiliary.bind(AuxiliaryAccountingPurposes.PURPOSEJUDGE, judge), opts...)
 }
 
 // source registers the standard tools and arms the production guardrail
@@ -158,7 +160,10 @@ func (l *LiveRunner) decomposeJudge(ctx context.Context, scope inference.Scope, 
 // late-registers the spawn tool onto the registry after building the runner
 // (the registry enumerates lazily, so it's visible to the turn's schema).
 func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution turnExecution, exposure *dynamic.MCPExposure) (tools.Source, *tools.Registry, error) {
-	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary)
+	deps := l.scopedGuardrailDeps(ctx, execution.headless, execution.scope, execution.bound.auxiliary, execution.auxiliary)
+	// The admitted request owns planning requirements for the whole turn.
+	deps.PlanFirst = execution.request.Planning == policy.PlanningRequired
+	deps.PlanTool = code.ToolNameUpdatePlan
 	reg := tools.NewRegistry()
 	l.mu.Lock()
 	toolEnv := cloneStringMap(l.toolEnv)
@@ -171,6 +176,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 	// bash_output/stop_process/list_processes trio is omitted (pm = nil).
 	enableWeb, enableMCP, enableBackground, enableProgrammatic := true, true, true, true
 	enableComputer, enableOutputRecovery := true, false
+	foregroundBash := l.programForegroundBash
+	anchorEdit := false
 	programParallel := 0
 	if l.settings != nil {
 		sctx := ctx
@@ -180,6 +187,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		enableProgrammatic = l.settings.ProgrammaticTools(sctx)
 		enableComputer = l.settings.EnableComputer(sctx)
 		enableOutputRecovery = l.settings.ProgramOutputRecovery(sctx)
+		foregroundBash = foregroundBash || l.settings.ProgramForegroundBash(sctx)
+		anchorEdit = l.settings.ProgramEdit(sctx)
 		programParallel = l.settings.ProgrammaticParallelCalls(sctx)
 	}
 	pmArg := l.pm
@@ -196,6 +205,12 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		_ = reg.Register(NewImageGenerationTool(l.ws, generator))
 	}
 
+	durable := enableProgrammatic && l.programResults != nil && l.toolOutputSink != nil && !execution.headless
+	if durable {
+		if err := reg.Register(NewResultGetTool(l.toolOutputSink.Store, l.resultScope)); err != nil {
+			return nil, nil, fmt.Errorf("register result reader: %w", err)
+		}
+	}
 	if enableProgrammatic && enableOutputRecovery {
 		_ = reg.Register(programtools.NewOutputReadTool(programOutputs))
 	}
@@ -280,7 +295,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 			return nil, nil, err
 		}
 	}
-	base := tools.Source(reg)
+	requestPolicy := func() policy.RequestPolicy { return requestPolicyForMode(execution.request, l.isPlan()) }
+	base := tools.Source(NewApprovedPolicyToolSource(reg, requestPolicy, l.approval))
 	if enableMCP && deferred && exposure != nil {
 		reserved := append([]tools.ToolName(nil), semanticHostToolNames()...)
 		for tool := range reg.Tools(ctx) {
@@ -292,30 +308,38 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 				return nil, nil, fmt.Errorf("register MCP selection tool: %w", err)
 			}
 		}
-		remote := newReservedRemoteSource(exposure.Source())
+		remote := NewApprovedPolicyToolSource(newReservedRemoteSource(exposure.Source()), requestPolicy, l.approval)
 		base = &mcpSelectionScope{Source: ComposeSources(base, remote)}
 	} else if enableMCP && l.mcpHost != nil {
-		base = ComposeSources(base, newReservedRemoteSource(l.mcpHost))
+		base = ComposeSources(base, NewApprovedPolicyToolSource(newReservedRemoteSource(l.mcpHost), requestPolicy, l.approval))
 	}
 	base = newGuidanceSource(base, execution.view.nestedSnapshot())
-	// Enforce the live workflow and immutable authority ceiling on nested
-	// dispatch too, before program constructs its read-only inner surface.
-	base = NewModeFilteredSource(base, l.isPlan)
-
 	// User-defined command hooks ride the same chain as the production
 	// guardrails, appended last so they only see calls the production set
 	// already admitted. Compiled fresh per turn from the catalog snapshot, so
 	// editing a hook file takes effect on the next turn like skills do.
+	// Tool-specific retry policy comes from the trusted local manifest. Remote
+	// descriptions cannot opt themselves out of guardrail accounting.
+	for _, spec := range tools.SnapshotToolSpecs(ctx, reg) {
+		if spec.Manifest.Guardrails.Ignores(guardrails.NameDecompose) {
+			deps.DecomposeIgnoredTools = append(deps.DecomposeIgnoredTools, spec.Name)
+		}
+	}
+
 	if hg, err := hooks.NewGuardrail(l.ws.Root(), execution.view.hooks); err != nil {
 		return nil, nil, fmt.Errorf("compile hooks: %w", err)
 	} else if !hg.Empty() {
 		deps.Extra = append(deps.Extra, hg)
 	}
 
-	guarded, _, err := coderunner.GuardedSource(base, deps, pipeline, ToolNameListSkills, ToolNameListAgents, ToolNameListInstructions, ToolNameLoadInstruction)
+	guarded, _, err := coderunner.GuardedSource(base, deps, pipeline)
 	if err != nil {
 		return nil, nil, fmt.Errorf("guarded tool source: %w", err)
 	}
+	// Check workflow admission before any inner pre/post hooks, just as for
+	// direct calls. The outer guard cannot authorize an inner operation.
+	guarded = newRequestPolicySource(guarded, requestPolicy)
+	guarded = NewModeFilteredSource(guarded, l.isPlan)
 	if enableProgrammatic {
 		programLimits := programtools.Limits{}
 		if programParallel > 0 {
@@ -324,8 +348,10 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 				programLimits.MaxToolCalls = programParallel
 			}
 		}
+		root := !execution.headless && !execution.delegated
+		manifest := programtools.NewManifest(ctx, reg, programtools.Features{ForegroundBash: root && foregroundBash, AnchorEdit: root && anchorEdit, ResultGet: root && durable})
 		programSource, err := programtools.NewSource(guarded,
-			programtools.WithPolicy(coderunner.ProgrammaticReadPolicy()),
+			programtools.WithManifest(manifest),
 			programtools.WithLimits(programLimits),
 		)
 		if err != nil {
@@ -337,11 +363,17 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		// Program is synthetic and was added after the ordinary source was
 		// guarded. Guard only its outer boundary with a fresh chain; direct tools
 		// keep using the original chain, while nested program calls re-enter it.
-		programBoundary, err := sourcechain.New(programSource, deps)
+		// The synthetic wrapper reserves exclusive access when shell is enabled,
+		// but only the inner chain sees update_plan and the actual bash command.
+		// Enforce plan-first there, not against an unrelated empty plan ledger.
+		boundaryDeps := deps
+		boundaryDeps.PlanFirst = false
+		programBoundary, err := sourcechain.New(programSource, boundaryDeps)
 		if err != nil {
 			return nil, nil, fmt.Errorf("program boundary guardrails: %w", err)
 		}
-		guarded = RouteToolBoundary(programSource, programBoundary.Source, programtools.ToolName)
+		approvedProgramBoundary := newApprovalBoundarySource(programBoundary.Source, requestPolicy, l.approval, programtools.ToolName)
+		guarded = RouteToolBoundary(programSource, approvedProgramBoundary, programtools.ToolName)
 	}
 	return guarded, reg, nil
 }
@@ -366,7 +398,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 	// Snapshot every re-pointable target field atomically. PLAN deliberately stays
 	// live through l.isPlan so a mode change gates the next dispatch in this turn.
 	l.mu.Lock()
-	target := l.target
+	target := l.target.Clone()
 	settings := l.settings
 	thinking := l.thinkingEnabledForLocked(target)
 	l.mu.Unlock()
@@ -376,7 +408,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 		settings:      settings,
 		thinking:      thinking,
 		compactEngine: agentcompact.EngineTiered,
-		compactTarget: helperTarget(target.Provider, target.Spec.Name, target.Model),
+		compactTarget: auxiliaryTargetFromRun(target),
 		maxIterations: target.MaxIter,
 		reserve:       target.Reserve,
 		autoCompact:   true,
@@ -419,6 +451,7 @@ func (l *LiveRunner) resolveTurnPolicy(ctx context.Context) turnPolicy {
 // turn owns the root runner and every delegated task for one top-level run.
 // Its close must finish before the LiveRunner marks that turn drained.
 type turn struct {
+	auxiliary       *auxiliaryCollector
 	runner          *runner.Runner
 	thinking        bool
 	group           *spawn.Group
@@ -440,19 +473,30 @@ func (t *turn) close(ctx context.Context) {
 // Every runner in a turn inherits the same authority and accounting scope,
 // but constructs fresh, stateful guardrails for its own tools.
 type turnExecution struct {
+	request   policy.RequestPolicy
 	recording turnOptionsFactory
 	bound     turnRecordingOptions
 	headless  bool
+	delegated bool
 	scope     inference.Scope
 	view      discoveryView
 	profiles  profileLimits
+	auxiliary *auxiliaryCollector
 }
 
-func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
+func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
+	request, err := l.resolveRequestPolicy(ctx, spec.Prompt)
+	if err != nil {
+		return nil, fmt.Errorf("resolve request policy: %w", err)
+	}
+	execution.request = request
 	if collaboration != nil {
 		execution.scope = collaboration.activation.InferenceScope()
 	}
 	scope := execution.scope
+	if execution.auxiliary == nil {
+		execution.auxiliary = &auxiliaryCollector{forward: l.forwardAuxiliaryObservation}
+	}
 	policy := l.resolveTurnPolicy(ctx)
 	if execution.recording != nil {
 		execution.bound = execution.recording(policy.target)
@@ -480,8 +524,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		ContextWindow: policy.target.Window,
 		StreamIdle:    policy.streamIdle,
 	})
-	var visible tools.Source
-	automaticCompletion := receivesAutomaticCompletion(policy.target.Provider)
+	delivery := completionDeliveryFor(policy.target.Provider)
 	opts = append(opts,
 		runner.WithInferenceScope(scope),
 		runner.WithSteerer(l.queue),
@@ -489,6 +532,9 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		runner.WithTemperature(policy.temperature),
 		runner.WithModelOptions(policy.modelOptions),
 	)
+	if policy.target.RateCard != nil {
+		opts = append(opts, runner.WithRateCard(*policy.target.RateCard))
+	}
 	if scope.Account != nil {
 		opts = append(opts, runner.WithModelIdentity(policy.target.Provider.Name(), policy.target.Model))
 	}
@@ -500,7 +546,11 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 		opts = append(opts, runner.WithSink(l.sink))
 	}
 	if l.toolOutputSink != nil {
-		opts = append(opts, runner.WithToolOutputSink(l.toolOutputSink))
+		var sink runner.ToolOutputSink = l.toolOutputSink
+		if l.programResults != nil && !execution.headless && (l.settings == nil || l.settings.ProgrammaticTools(ctx)) {
+			sink = programResultSink{ToolOutputSink: l.toolOutputSink, live: l}
+		}
+		opts = append(opts, runner.WithToolOutputSink(sink))
 	}
 
 	src, reg, err := l.source(ctx, policy.target.WebSearch, execution, l.mcpExposure)
@@ -529,16 +579,13 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	}
 	src = coderunner.CoordinateWorkspace(src, coordinator)
 	transition := &modeTransition{live: l, group: group}
-	visible = newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
-	iterationPrompt := transition.prompt(l.promptFunc(view, func() tools.Source { return visible }))
-	if automaticCompletion {
-		iterationPrompt = automaticCompletionPrompt(iterationPrompt)
-	}
-	opts = append(opts, runner.WithIterationPrompt(iterationPrompt))
+	visible := newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
+	opts = append(opts, runner.WithBeforeCatalogue(transition.beforeCatalogue),
+		runner.WithCataloguePrompt(l.promptFunc(view, delivery, execution.request)))
 	opts = append(opts, extraOpts...)
 	opts = append(opts, execution.bound.root...)
-	quality := newPlanAwareTurnQuality(l.planStore, l.isPlan, evidence)
-	if automaticCompletion {
+	quality := newRequestTurnQuality(l.planStore, l.isPlan, evidence, execution.request)
+	if delivery.Automatic() {
 		opts = append(opts, runner.WithInputSource(group), runner.WithTurnQuality(quality))
 	} else {
 		opts = append(opts, runner.WithTurnQuality(NewAgentAwareTurnQuality(quality, group)))
@@ -553,6 +600,6 @@ func (l *LiveRunner) buildTurn(ctx context.Context, execution turnExecution, col
 	// Late-register spawn onto the base registry now that the parent runner exists
 	// (the registry enumerates lazily, so it is visible to this turn's schema).
 	l.registerSpawnTools(ctx, reg, r, group, coordinator, policy.target.SpawnDepth, policy.target.SpawnMaxIter, execution, boardAccess...)
-	return &turn{runner: r, thinking: policy.thinking, group: group, coordinator: coordinator,
+	return &turn{auxiliary: execution.auxiliary, runner: r, thinking: policy.thinking, group: group, coordinator: coordinator,
 		ownsCoordinator: collaboration == nil, inputs: inputs}, nil
 }

@@ -219,17 +219,16 @@ func (tl *timeline) restoreThread(thread transcript.Thread) map[string]item {
 			topAgents.children = append(topAgents.children, it)
 			items[entry.ID] = it
 			subagents[entry.ID] = it
-		case transcript.EntryKinds.ENTRYINPUTADMISSION, transcript.EntryKinds.ENTRYINPUTWAIT:
-			// Historical facts render without rebuilding live wait/task state.
-			if entry.Kind == transcript.EntryKinds.ENTRYINPUTADMISSION && payload.InputAdmission.Namespace == "spawn.completion" {
+		case transcript.EntryKinds.ENTRYINPUTADMISSION:
+			if payload.InputAdmission.Namespace == "spawn.completion" {
 				tl.appendAgentAdmission(payload.InputAdmission.ID, payload.Text)
 				continue
 			}
 			it := &noticeItem{text: payload.Text}
 			appendProjectedItem(tl, entry.ParentID, it, subagents, &topTools, &topEdits)
 			items[entry.ID] = it
-		case transcript.EntryKinds.ENTRYCONTROLCHANGE:
-			// Control observations are audit records, not chat messages.
+		case transcript.EntryKinds.ENTRYINPUTWAIT, transcript.EntryKinds.ENTRYCONTROLCHANGE:
+			// Wait transitions and control observations are audit records, not chat messages.
 			continue
 		case transcript.EntryKinds.ENTRYNOTICE:
 			if mode, ok := restoredModeNotice(payload.Text); ok {

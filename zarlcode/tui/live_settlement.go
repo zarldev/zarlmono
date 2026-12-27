@@ -33,8 +33,10 @@ type liveTurnOperation struct {
 	completed      bool
 	saving         bool
 	promotingExact bool
+	interrupted    bool               // shutdown joined a recorded BEFORE without applying its marker
 	source         *sourceObservation // trusted BEFORE receipt retained through model execution
 	swarmSettle    chan error
+	swarmOffer     *swarmActivationOffer
 }
 
 type settledLiveTurnMsg struct {
@@ -281,8 +283,9 @@ func (m *UI) failLiveSettlement(err error) tea.Cmd {
 	// head, but release UI turn ownership so the next prompt can run in memory.
 	m.resolveSwarmSettle(op, err)
 	m.liveOperation = nil
+	route := m.deferModeTargetQueueLaunch(false)
 	m.session.SetErrorToast("Not saved — " + m.sessionSaveFailureSummary() + "; you can continue in memory, but restart loses unsaved turns. Ctrl+q: recovery.")
-	return nil // persistent warning; queued input remains explicitly dispatchable
+	return route // preserve the warning and require explicit queue dispatch
 }
 
 // settlementNotice carries persistent status severity from its state owner.

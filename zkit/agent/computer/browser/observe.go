@@ -5,22 +5,59 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
 	"github.com/zarldev/zarlmono/zkit/agent/computer"
+	"github.com/zarldev/zarlmono/zkit/agent/computer/render"
 )
 
 // Observe returns the current browser surface state, including optional visible
 // text, target descriptors, screenshot, and backend raw metadata requested by
 // req.
 func (s *Session) Observe(ctx context.Context, req computer.ObserveRequest) (computer.Observation, error) {
-	state, err := runValue(s, ctx, chromedp.Evaluate[pageState](observeScript(req.IncludeTargets, req.IncludeRaw)))
+	capture, err := s.ObserveSemantic(ctx, SemanticRequest{
+		IncludeTargets: req.IncludeTargets,
+		IncludeText:    req.IncludeText,
+		IncludeRaw:     req.IncludeRaw,
+	})
 	if err != nil {
-		return computer.Observation{}, fmt.Errorf("observe browser surface: %w", err)
+		return computer.Observation{}, err
+	}
+	semantic := capture.Value
+	obs := computer.Observation{
+		Surface:       semantic.Surface,
+		FocusedTarget: semantic.FocusedTarget,
+		Targets:       semantic.Targets,
+		VisibleText:   semantic.VisibleText,
+		Raw:           semantic.Raw,
+	}
+	if req.IncludeScreenshot {
+		png, err := runValue(s, ctx, chromedp.FullScreenshot(100))
+		if err != nil {
+			return computer.Observation{}, fmt.Errorf("capture browser screenshot: %w", err)
+		}
+		obs.Screenshot = &computer.ObservationImage{
+			MIMEType: "image/png",
+			DataURI:  "data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
+		}
+	}
+	return obs, nil
+}
+
+// ObserveSemantic captures only semantic browser state with session provenance.
+func (s *Session) ObserveSemantic(ctx context.Context, req SemanticRequest) (render.Capture[SemanticObservation], error) {
+	// CDP does not provide a DOM sample timestamp. Use the start of the
+	// request so transport and decoding cannot make an old result look new.
+	sequence := s.sequence.Add(1)
+	at := time.Now()
+	state, err := runValue(s, ctx, chromedp.Evaluate[pageState](observeScript(req.IncludeTargets, req.IncludeText, req.IncludeRaw)))
+	if err != nil {
+		return render.Capture[SemanticObservation]{}, fmt.Errorf("observe browser surface: %w", err)
 	}
 
-	obs := computer.Observation{
+	obs := SemanticObservation{
 		Surface: computer.SurfaceInfo{
 			Kind:   computer.SurfaceKinds.BROWSER,
 			Title:  state.Title,
@@ -37,21 +74,14 @@ func (s *Session) Observe(ctx context.Context, req computer.ObserveRequest) (com
 		obs.Targets = convertTargets(state.Targets)
 	}
 	if req.IncludeRaw {
-		obs.Raw = map[string]any{
-			"ready_state": state.ReadyState,
-		}
+		obs.Raw = map[string]any{"ready_state": state.ReadyState}
 	}
-	if req.IncludeScreenshot {
-		png, err := runValue(s, ctx, chromedp.FullScreenshot(100))
-		if err != nil {
-			return computer.Observation{}, fmt.Errorf("capture browser screenshot: %w", err)
-		}
-		obs.Screenshot = &computer.ObservationImage{
-			MIMEType: "image/png",
-			DataURI:  "data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
-		}
-	}
-	return obs, nil
+	return render.Capture[SemanticObservation]{
+		Value:      obs,
+		Source:     s.source,
+		Sequence:   sequence,
+		CapturedAt: at,
+	}, nil
 }
 
 type pageState struct {
@@ -120,7 +150,7 @@ func convertTargetValue(target jsTarget) computer.TargetDescriptor {
 	}
 }
 
-func observeScript(includeTargets, includeRaw bool) string {
+func observeScript(includeTargets, includeText, includeRaw bool) string {
 	return fmt.Sprintf(`(() => {
 %s
 const focused = describeTarget(document.activeElement, 0);
@@ -130,10 +160,10 @@ return {
   url: window.location.href || '',
   width: window.innerWidth || 0,
   height: window.innerHeight || 0,
-  visible_text: document.body ? document.body.innerText || '' : '',
+  visible_text: %t && document.body ? document.body.innerText || '' : '',
   ready_state: %t ? document.readyState || '' : '',
   focused_target: focused,
   targets: targets,
 };
-})()`, browserJSLibrary(), includeTargets, includeRaw)
+})()`, browserJSLibrary(), includeTargets, includeText, includeRaw)
 }

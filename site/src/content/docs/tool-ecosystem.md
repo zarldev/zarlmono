@@ -9,6 +9,8 @@ the rest of what an agent reaches for: building tools (at author time
 *and* at runtime), connecting to other tool servers, and reaching the
 web.
 
+Keep the schema and [tool manifest](/zarlmono/tools/#tool-manifests) separate: a remote description can specify inputs, but cannot opt a tool into local `program` calls. MCP and dynamically registered tools remain direct, even when they share a name with a local inspection tool.
+
 ## New — in-process tools
 
 Use `tools.New` for tools registered directly with a runner. Define argument

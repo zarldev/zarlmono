@@ -65,8 +65,18 @@ func (c *RuntimeCatalog) refreshProfiles(ctx context.Context, limits profileLimi
 	}
 	// Deleting a workspace override must not silently select a lower-priority
 	// definition or run the parent. A new turn can admit a different source.
+	if !seen {
+		limit.source = agent.Source
+	}
 	if !found || agent.Source != limit.source {
 		return discoveryView{}, "", errors.New("agent profile unavailable")
 	}
-	return view, limit.mode, nil
+	// Recompute the effective ceiling from the current registration on every
+	// dispatch. The retained limit prevents a profile from widening a task, while
+	// the current mode lets an explicit catalogue refresh narrow it immediately.
+	mode := limit.mode.Restrict(spawn.SpawnMode(agent.Mode))
+	if !mode.Valid() {
+		mode = spawn.SpawnMode(agent.Mode)
+	}
+	return view, mode, nil
 }

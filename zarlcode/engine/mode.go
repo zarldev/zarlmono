@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"iter"
 
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
@@ -76,8 +75,16 @@ func PlanAllows(name tools.ToolName) bool {
 // even when their optional local implementation is disabled for this turn.
 func semanticHostToolNames() []tools.ToolName {
 	names := append([]tools.ToolName(nil), planAllowedToolNames[:]...)
-	return append(names, computertools.ToolNameComputerAct)
+	return append(names, computertools.ToolNameComputerAct, ToolNameResultGet, dynamic.ToolNameNewTool, "register_tool")
 }
+
+var reservedHostNames = func() map[tools.ToolName]struct{} {
+	names := make(map[tools.ToolName]struct{})
+	for _, name := range semanticHostToolNames() {
+		names[name] = struct{}{}
+	}
+	return names
+}()
 
 // modeFilteredSource keeps the advertised tool surface stable while enforcing
 // workflow authority at dispatch. The live closure applies mode changes to the
@@ -103,9 +110,7 @@ func (s *modeFilteredSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 // silently retrying.
 func (s *modeFilteredSource) Execute(ctx context.Context, c tools.ToolCall) (*tools.ToolResult, error) {
 	if s.plan() && !PlanAllows(c.ToolName) {
-		return nil, fmt.Errorf(
-			"%q is not callable in PLAN mode — use set_mode to enter Build only for an authorized implementation task",
-			c.ToolName)
+		return nil, tools.Permission(c.ToolName.String(), "tool is not callable in PLAN mode — use set_mode to enter Build only for an authorized implementation task")
 	}
 	return s.inner.Execute(ctx, c)
 }
@@ -130,7 +135,8 @@ func newReservedRemoteSource(inner tools.Source) tools.Source {
 func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	return func(yield func(tools.Tool) bool) {
 		for tool := range s.inner.Tools(ctx) {
-			if PlanAllows(tool.Definition().Name) || tool.Definition().Name == computertools.ToolNameComputerAct {
+			name := tool.Definition().Name
+			if _, reserved := reservedHostNames[name]; reserved {
 				continue
 			}
 			if !yield(tool) {
@@ -140,8 +146,20 @@ func (s *reservedRemoteSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	}
 }
 
+func (s *reservedRemoteSource) ToolRegistration(name tools.ToolName) (tools.Tool, uint64, bool) {
+	if _, reserved := reservedHostNames[name]; reserved {
+		return nil, 0, false
+	}
+	if registry, ok := s.inner.(interface {
+		ToolRegistration(tools.ToolName) (tools.Tool, uint64, bool)
+	}); ok {
+		return registry.ToolRegistration(name)
+	}
+	return nil, 0, false
+}
+
 func (s *reservedRemoteSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
-	if PlanAllows(call.ToolName) || call.ToolName == computertools.ToolNameComputerAct {
+	if _, reserved := reservedHostNames[call.ToolName]; reserved {
 		return nil, tools.Permission(call.ToolName.String(), "tool name is reserved by the host")
 	}
 	return s.inner.Execute(ctx, call)

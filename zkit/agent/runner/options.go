@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/agent/compact"
@@ -42,6 +43,17 @@ func WithModelIdentity(provider, model string) options.Option[Runner] {
 	}
 }
 
+// WithRateCard installs an owned frozen pricing basis for this runner's own
+// provider attempts. The host selects the card; the runner only transports it,
+// without estimating prices or inheriting it into descendants. Omit this option
+// when no card is selected. New clones the card, including its cache-write rates.
+func WithRateCard(card llm.RateCard) options.Option[Runner] {
+	return func(r *Runner) {
+		owned := card.Clone()
+		r.rateCard = &owned
+	}
+}
+
 // WithConversationLock installs the cooperative yield mutex. When set,
 // the runner waits for the lock to become inactive before each
 // iteration so a real-time conversation gets LLM priority.
@@ -72,7 +84,7 @@ func WithTools(source ToolSource) options.Option[Runner] {
 //
 // For the common case of a fixed prompt string, use [WithPromptText].
 func WithPrompt(p PromptSource) options.Option[Runner] {
-	return func(r *Runner) { r.prompt = p }
+	return func(r *Runner) { r.prompt, r.cataloguePrompt, r.iterationPrompt = p, nil, false }
 }
 
 // WithIterationPrompt installs a system prompt source refreshed before every
@@ -81,7 +93,19 @@ func WithPrompt(p PromptSource) options.Option[Runner] {
 // empty prompt, so replay-history indices remain stable. Errors end the same Run;
 // task identity, history and budgets are never reset by a refresh.
 func WithIterationPrompt(p PromptSource) options.Option[Runner] {
-	return func(r *Runner) { r.prompt = p; r.iterationPrompt = true }
+	return func(r *Runner) { r.prompt, r.cataloguePrompt, r.iterationPrompt = p, nil, true }
+}
+
+// WithCataloguePrompt renders the system slot against the actual post-gate
+// tool catalogue before each request, including after dynamic tool changes.
+func WithCataloguePrompt(p CataloguePrompt) options.Option[Runner] {
+	return func(r *Runner) { r.prompt, r.cataloguePrompt, r.iterationPrompt = nil, p, true }
+}
+
+// WithBeforeCatalogue settles pending workflow transitions before the next
+// catalogue is captured. The callback may wait for delegated work to finish.
+func WithBeforeCatalogue(settle func(context.Context) error) options.Option[Runner] {
+	return func(r *Runner) { r.beforeCatalogue = settle }
 }
 
 // WithPromptText is a shorthand for [WithPrompt]([StaticPrompt](prompt)).

@@ -75,6 +75,44 @@ func (p *toolNameCapturingProvider) offeredOnFirstCall() []string {
 	return p.seen[0]
 }
 
+func TestCatalogueMatchesRequestAfterGateAndTransition(t *testing.T) {
+	t.Parallel()
+	reg := tools.NewRegistry(&countingTool{name: "lookup"}, &countingTool{name: "blocked", mutates: true})
+	provider := &toolNameCapturingProvider{turns: [][]llm.CompletionChunk{
+		{chunkToolCall("call", "lookup", `{}`)}, {chunkText("done")},
+	}}
+	var rendered [][]string
+	iteration := 0
+	r := runner.New(runner.ClientFromProvider(provider), runner.WithTools(reg),
+		runner.WithBeforeCatalogue(func(context.Context) error {
+			iteration++
+			if iteration == 2 {
+				return reg.Register(&countingTool{name: "late"})
+			}
+			return nil
+		}),
+		runner.WithCataloguePrompt(func(_ context.Context, _ runner.PromptVars, c tools.Catalogue) (string, error) {
+			var names []string
+			for _, spec := range c.Direct {
+				names = append(names, spec.Name.String())
+			}
+			rendered = append(rendered, names)
+			return "current tools", nil
+		}))
+	ctx := runner.WithToolGate(t.Context(), func(spec tools.ToolSpec) bool { return !spec.Mutates })
+	if res := r.Run(ctx, runner.TaskSpec{Prompt: "go"}); res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if len(rendered) != 2 || len(provider.seen) != 2 {
+		t.Fatalf("prompts=%v requests=%v", rendered, provider.seen)
+	}
+	for i, names := range rendered {
+		if !slices.Equal(names, provider.seen[i]) || !slices.Contains(names, "lookup") || slices.Contains(names, "blocked") || slices.Contains(names, "late") != (i == 1) {
+			t.Fatalf("iteration %d prompt=%v request=%v", i, names, provider.seen[i])
+		}
+	}
+}
+
 // TestRun_ToolGateHidesAndRefuses covers the spawn-mode enforcement
 // mechanism: with a gate planted on the Run ctx, a disallowed tool is
 // hidden from the LLM tool list AND refused (not executed) if the model

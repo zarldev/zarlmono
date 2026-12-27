@@ -35,6 +35,7 @@ func TestAutomaticDeliveryEnabledByDefault(t *testing.T) {
 	}))
 	defer server.Close()
 	live := automaticFixtureRunner(t, server.URL)
+	live.SetLimits(0, 0, 0, 1) // Match the default application spawn depth.
 	if err := live.RunTurn(t.Context(), "Describe the available information; no changes requested."); err != nil {
 		t.Fatal(err)
 	}

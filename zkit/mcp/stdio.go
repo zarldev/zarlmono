@@ -482,8 +482,12 @@ func (t *stdioTransport) Close() error {
 		t.lifeM.Unlock()
 		// Give the process a chance to exit on its own. If it doesn't
 		// exit within a short window we kill it.
-		exited := make(chan error, 1)
-		go func() { exited <- t.cmd.Wait() }()
+		exited := make(chan struct{})
+		go func() {
+			// Shutdown may kill the server. Join it regardless of exit status.
+			_ = t.cmd.Wait()
+			close(exited)
+		}()
 		select {
 		case <-exited:
 		case <-time.After(2 * time.Second):

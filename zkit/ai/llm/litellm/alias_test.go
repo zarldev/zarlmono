@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -14,13 +15,17 @@ import (
 func TestOpaqueAliasesDoNotSelectProtocols(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range fixtures() {
-		for _, model := range []string{"gpt-5.6", "claude-opus-4-7", "Gemini/Case-Sensitive Alias", "models/Team-A", "tunedModels/Team-B", "Company/x?y&z#v%1", "Company/../Other", "Company/v1beta/Other"} {
+		for _, model := range []string{"gpt-5.6", "claude-opus-4-7", "Gemini/Case-Sensitive Alias", "models/Team-A", "tunedModels/Team-B", "Company/x?y&z#v%1", "Company/../Other", "Company/v1beta/Other", "Team:generateContent"} {
 			t.Run(fixture.protocol.String()+"/"+model, func(t *testing.T) {
 				t.Parallel()
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					wantPath := "/proxy" + fixture.path
 					if fixture.protocol == llm.ModelProtocols.PROTOCOLGENERATECONTENT {
 						wantPath = "/proxy/v1beta/models/" + model + ":streamGenerateContent"
+						segment := strings.TrimSuffix(strings.TrimPrefix(r.URL.EscapedPath(), "/proxy/v1beta/models/"), ":streamGenerateContent")
+						if strings.ContainsAny(segment, "/:?#") || segment == "." || segment == ".." {
+							t.Errorf("alias must occupy one escaped path segment: %q", segment)
+						}
 					}
 					if r.URL.Path != wantPath {
 						t.Errorf("alias path = %q, want %q", r.URL.Path, wantPath)

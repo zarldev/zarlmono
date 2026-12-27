@@ -42,6 +42,9 @@ var inspectorTabNames = []string{"tools", "prompt", "runtime", "processes", "mcp
 type InspectorSnapshot struct {
 	// Tools is the tool roster that would be registered for the next turn.
 	Tools []tools.ToolSpec
+	// Manifest includes nested-only declarations omitted from the direct roster.
+	Manifest    tools.Surface
+	RosterBytes int
 	// PlanMode is whether the runner is in PLAN mode.
 	PlanMode bool
 	// PromptSystem is the rendered system prompt for the current mode.
@@ -78,11 +81,13 @@ type InspectorSnapshot struct {
 
 type inspector struct {
 	*inspectionView
-	cursor        int // sidebar cursor; index into inspectorTabNames
-	processCursor int
-	status        string
-	scroll        int
-	height        int
+	cursor         int // sidebar cursor; index into inspectorTabNames
+	processCursor  int
+	manifestView   bool
+	manifestFilter int
+	status         string
+	scroll         int
+	height         int
 }
 
 func inspectorSummary(s InspectorSnapshot) string {
@@ -99,6 +104,19 @@ func (d *inspector) handleKey(msg tea.KeyPressMsg) action {
 	if msg.String() == "r" {
 		d.inspectionView = &inspectionView{}
 		return actionNone{}
+	}
+	if inspectorTab(d.cursor) == inspectorTabTools && len(d.snapshot.Manifest.Entries) > 0 {
+		switch msg.String() {
+		case "m":
+			d.manifestView = !d.manifestView
+			d.scroll = 0
+			return actionNone{}
+		case "f":
+			d.manifestView = true
+			d.manifestFilter = (d.manifestFilter + 1) % len(manifestFilters)
+			d.scroll = 0
+			return actionNone{}
+		}
 	}
 	if inspectorTab(d.cursor) == inspectorTabProcesses {
 		switch msg.String() {
@@ -241,7 +259,10 @@ func (d *inspector) contentLines(width int) []string {
 }
 
 func (d *inspector) toolLines(width int) []string {
-	specs := d.snapshot.Tools
+	if d.manifestView {
+		return d.manifestLines(width)
+	}
+	specs := slices.Clone(d.snapshot.Tools)
 	if len(specs) == 0 {
 		return append(d.errorLines(), palette.Muted.On(" no tools registered"))
 	}
@@ -250,16 +271,20 @@ func (d *inspector) toolLines(width int) []string {
 	if d.snapshot.PlanMode {
 		mode = "PLAN"
 	}
-	total := 0
+	blocked := 0
 	for _, spec := range specs {
 		if mode == "PLAN" && !engine.PlanAllows(spec.Name) {
-			continue // blocked in PLAN mode — not part of this turn's surface
+			blocked++
 		}
-		total++
 	}
 	lines := []string{
-		headerLine(fmt.Sprintf("tools · %s mode · %d available", mode, total), width, palette.Primary.On),
+		headerLine(fmt.Sprintf("tools · %s mode · %d advertised · %d Plan blocked", mode, len(specs), blocked), width, palette.Primary.On),
 		"",
+	}
+	if len(d.snapshot.Manifest.Entries) > 0 {
+		lines = append(lines, "  m manifest · f filter by usage and kind",
+			fmt.Sprintf("  preview roster JSON: %d B (before provider conversion)", d.snapshot.RosterBytes),
+			"  Advertised is not permission. Guards still apply.", "")
 	}
 	if surface := d.snapshot.ToolSurface; surface.Fingerprint != "" {
 		state := "stable"
@@ -267,25 +292,29 @@ func (d *inspector) toolLines(width int) []string {
 			state = "changed"
 		}
 		lines = append(lines,
-			fmt.Sprintf("  surface: %d tools · %d bytes · %s", surface.Count, surface.JSONBytes, state),
+			fmt.Sprintf("  last request: %d tools · %d JSON bytes · %s", surface.Count, surface.JSONBytes, state),
 			fmt.Sprintf("  fingerprint: %s", surface.Fingerprint[:min(12, len(surface.Fingerprint))]),
 			"",
 		)
+	} else {
+		lines = append(lines, "  last request: none recorded", "")
 	}
 	lines = append(lines, d.errorLines()...)
 	if len(d.snapshot.Errors) > 0 {
 		lines = append(lines, "")
 	}
+	resolved := make(map[tools.ToolName]tools.SurfaceEntry, len(d.snapshot.Manifest.Entries))
+	for _, entry := range d.snapshot.Manifest.Entries {
+		resolved[entry.Name] = entry
+	}
 	for _, spec := range specs {
-		visible := true
-		if mode == "PLAN" && !engine.PlanAllows(spec.Name) {
-			visible = false
+		labels := "direct advertised"
+		if entry, ok := resolved[spec.Name]; ok {
+			labels = surfaceEntryLabels(entry, d.snapshot.PlanMode)
+		} else if d.snapshot.PlanMode && !engine.PlanAllows(spec.Name) {
+			labels += ", Plan blocked"
 		}
-		marker := ""
-		if !visible {
-			marker = palette.Muted.On(" (hidden)")
-		}
-		lines = append(lines, fmt.Sprintf("  %s%s", palette.Info.On(string(spec.Name)), marker))
+		lines = append(lines, fmt.Sprintf("  %s · %s", palette.Info.On(string(spec.Name)), labels))
 		lines = append(lines, fmt.Sprintf("    %s", palette.Muted.On(spec.Description)))
 	}
 	return lines
@@ -542,6 +571,8 @@ func BuildInspectorSnapshot(ctx context.Context, session *Session, live *engine.
 		s.Processes = ins.Processes
 		s.Errors = ins.Errors
 		s.Tools = ins.Tools
+		s.Manifest = ins.Surface
+		s.RosterBytes = ins.RosterBytes
 		s.Guardrails = guardrailSummary(ins.Guardrails)
 		s.PromptStack = ins.PromptStack
 		s.PromptSource = ins.PromptSource

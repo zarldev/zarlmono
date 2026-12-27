@@ -100,6 +100,9 @@ type UI struct {
 	// maybeRepoint compares them to detect an edit and rebuild.
 	appliedReasoning llm.ReasoningHistory
 	appliedWindow    int
+	// routeProtocols is owned by the serial UI loop, not provider build commands.
+	routeProtocols map[routeProtocolKey]routeProtocolChange
+	routeCaches    map[routeProtocolKey]routeCacheChange
 	// widthMethod is how we measure grapheme width when laying out the
 	// canvas. It mirrors bubbletea's renderer: WcWidth by default, switched
 	// to GraphemeWidth once the terminal reports mode 2027 (Unicode core)
@@ -156,6 +159,8 @@ type UI struct {
 	sessionPersistQueue          []sessionPersistOp
 	sessionPersistRunning        bool
 	sessionPersistCurrent        *sessionPersistOp
+	beforeProcessing             time.Duration // exponentially weighted, session-local, excluding writer wait
+	persistenceClosed            bool
 }
 
 type contextViewTab int
@@ -215,6 +220,25 @@ func (s *contextViewState) nextTab() { s.setTab((s.tab + 1) % contextViewTabCoun
 
 func (s *contextViewState) prevTab() {
 	s.setTab((s.tab + contextViewTabCount - 1) % contextViewTabCount)
+}
+
+// New constructs the v2 UI model. The cockpit gauge defaults to the live
+// runner's context window so the fill fraction is meaningful from the first
+// turn even before the consumer overrides it.
+func New() *UI {
+	s := NewSession("", "", "")
+	m := &UI{
+		ctx:        context.Background(),
+		timeline:   newTimeline(),
+		session:    s,
+		headerPane: newHeaderPane(s),
+		statusPane: newStatusPane(s, nil),
+	}
+	m.startupReady = true
+	m.statusPane.input = m.composer.text
+	m.statusPane.settlement = m.liveSettlementStatus
+	s.Run = RunState{window: engine.LiveContextWindow}
+	return m
 }
 
 // SetRunFn wires the live-run launcher invoked when the user submits a
@@ -390,25 +414,6 @@ func (m *UI) SetContextWindow(tokens int) {
 // show "compact at ~Xk". Pass window=0 to hide the pressure indicator.
 func (m *UI) SetPressureConfig(window, reserve int) {
 	m.session.SetPressureConfig(window, reserve)
-}
-
-// New constructs the v2 UI model. The cockpit gauge defaults to the live
-// runner's context window so the fill fraction is meaningful from the first
-// turn even before the consumer overrides it.
-func New() *UI {
-	s := NewSession("", "", "")
-	m := &UI{
-		ctx:        context.Background(),
-		timeline:   newTimeline(),
-		session:    s,
-		headerPane: newHeaderPane(s),
-		statusPane: newStatusPane(s, nil),
-	}
-	m.startupReady = true
-	m.statusPane.input = m.composer.text
-	m.statusPane.settlement = m.liveSettlementStatus
-	s.Run = RunState{window: engine.LiveContextWindow}
-	return m
 }
 
 // Init implements tea.Model. Non-critical startup work runs as Bubble Tea

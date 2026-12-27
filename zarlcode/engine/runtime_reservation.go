@@ -259,9 +259,17 @@ func (r *RuntimeReservation) PlanSnapshot() (code.Plan, error) {
 	return r.owner.planStore.GetPlan(), nil
 }
 
-func checkpointTarget(target RunTarget) rewind.Target {
-	return rewind.Target{Provider: target.Spec.Name, Model: target.Model, Window: target.Window, Reserve: target.Reserve, PlanMode: target.Plan, CodexEffort: target.Spec.CodexEffort}
+// CheckpointTarget projects non-secret saved policy from the actual target.
+func CheckpointTarget(target RunTarget) rewind.Target {
+	saved := rewind.Target{Provider: target.Spec.Name, Model: target.Model, Window: target.Window, Reserve: target.Reserve, PlanMode: target.Plan, CodexEffort: target.Spec.CodexEffort,
+		CacheIntent: rewind.SavedCacheIntent(target.Spec.CachePolicy)}
+	if target.Facts != nil && target.Facts.CachePolicy != (backends.RouteCachePolicy{}) {
+		saved.CachePin = rewind.SavedCachePolicy(target.Spec.Name, target.Facts.CachePolicy)
+	}
+	return saved
 }
+
+func checkpointTarget(target RunTarget) rewind.Target { return CheckpointTarget(target) }
 
 // RunTurn converts this reservation into turn admission after target setup,
 // without an unreserved gap. The caller must first durably save recovery input
@@ -367,7 +375,7 @@ func (r *RuntimeReservation) restoreConversationState(messages []llm.Message, sa
 	r.owner.context.exact = true
 	r.owner.mu.Lock()
 	r.owner.rotateProgramOutputsLocked()
-	r.owner.target = target
+	r.owner.target = target.Clone()
 	r.owner.modeGeneration++
 	r.owner.mu.Unlock()
 	plan := r.owner.planStore

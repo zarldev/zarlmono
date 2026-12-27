@@ -48,6 +48,7 @@ func NewBashOutputTool(m *ProcessManager) *BashOutputTool { return &BashOutputTo
 // polling never mutates.
 func (*BashOutputTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.PROCESS, tools.ToolKinds.INSPECTION),
 		Name:            ToolNameBashOutput,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Poll a background process for new stdout/stderr lines since the last cursor. " +
@@ -162,8 +163,9 @@ func NewStopProcessTool(m *ProcessManager) *StopProcessTool { return &StopProces
 // SIGTERM-with-5s-grace default and idempotent exit-code semantics.
 func (*StopProcessTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
-		Name:    ToolNameStopProcess,
-		Mutates: true,
+		Manifest: tools.DirectManifest(tools.ToolKinds.PROCESS, tools.ToolKinds.ORCHESTRATION),
+		Name:     ToolNameStopProcess,
+		Mutates:  true,
 		Description: "Terminate a background process. SIGTERM with 5s grace before SIGKILL by default. " +
 			"Returns {process_id, exit_code, killed_at}. Idempotent — calling on an already-exited " +
 			"process succeeds and returns the recorded exit code.",
@@ -222,6 +224,7 @@ func NewListProcessesTool(m *ProcessManager) *ListProcessesTool { return &ListPr
 // labeled|json output enum; listing never mutates.
 func (*ListProcessesTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.DirectManifest(tools.ToolKinds.PROCESS, tools.ToolKinds.INSPECTION),
 		Name:            ToolNameListProcesses,
 		WorkspaceAccess: tools.WorkspaceAccesses.NONE,
 		Description: "List background processes started via bash(background=true). Returns labelled " +

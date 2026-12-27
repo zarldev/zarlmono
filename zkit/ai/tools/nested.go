@@ -60,3 +60,20 @@ func NestedToolObserverFromContext(ctx context.Context) NestedToolObserver {
 	obs, _ := ctx.Value(nestedToolObserverKey{}).(NestedToolObserver)
 	return obs
 }
+
+type toolUsageKey struct{}
+
+// ContextWithToolUsage marks the execution path selected by the host.
+func ContextWithToolUsage(ctx context.Context, usage ToolUsage) context.Context {
+	return context.WithValue(ctx, toolUsageKey{}, usage)
+}
+
+// ToolUsageFromContext returns the host-selected execution path, defaulting to
+// direct execution at the outer dispatch boundary.
+func ToolUsageFromContext(ctx context.Context) ToolUsage {
+	usage, _ := ctx.Value(toolUsageKey{}).(ToolUsage)
+	if usage == (ToolUsage{}) {
+		return ToolUsages.DIRECT
+	}
+	return usage
+}

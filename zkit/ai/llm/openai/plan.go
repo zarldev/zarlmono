@@ -59,7 +59,7 @@ func supportsCoreResponses(model string) bool {
 }
 
 func isGPT6(model string) bool {
-	return model == modelGPT63Astra || model == modelGPT61Sol || model == modelGPT6Astra || isGPT6SolOrLuna(model)
+	return model == modelGPT63Astra || model == modelGPT62Astra || model == modelGPT62Sol || model == modelGPT61Sol || model == modelGPT6Astra || isGPT6SolOrLuna(model)
 }
 
 func isGPT6SolOrLuna(model string) bool {

@@ -200,9 +200,7 @@ func (p *introPane) handleSessionKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 	case "enter":
-		if session, ok := p.selectedLocalSession(); ok {
-			return m.resumeIntroSession(session.ID)
-		}
+		return p.openSelection(m)
 	case "esc":
 		p.err = ""
 		p.focusPrompt()
@@ -298,9 +296,7 @@ func (p *introPane) handleSearchKey(m *UI, msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "ctrl+c":
 		p.endSearch()
 	case "enter":
-		if session, ok := p.selectedLocalSession(); ok {
-			return m.resumeIntroSession(session.ID)
-		}
+		return p.openSelection(m)
 	case "up":
 		p.selectMatch(p.cursor - 1)
 	case "down":
@@ -640,8 +636,22 @@ func (p *introPane) ownsSession(session sessionSummary) bool {
 	return session.Workspace != "" && session.Workspace == p.wsRoot
 }
 
-// Foreign sessions are visible for discovery, but the running application is
-// bound to its launch workspace. Never dispatch picker actions against another.
+func (p *introPane) openSelection(m *UI) tea.Cmd {
+	session, ok := p.selectedSession()
+	if !ok {
+		return nil
+	}
+	if session.Workspace == "" {
+		p.blockedID = session.ID
+		return nil
+	}
+	if p.ownsSession(session) {
+		return m.resumeIntroSession(session.ID)
+	}
+	return m.copyIntroSession(session)
+}
+
+// Management actions must never operate on another workspace's session.
 func (p *introPane) selectedLocalSession() (sessionSummary, bool) {
 	session, ok := p.selectedSession()
 	if !ok {
@@ -744,8 +754,8 @@ func (p *introPane) footer() string {
 		if selected && !local {
 			if session.Workspace == "" {
 				hints = append(hints, mut("Original workspace unknown"))
-			} else {
-				hints = append(hints, mut("Other workspace — open zarlcode there"))
+			} else if !enterBlocked {
+				hints = append(hints, hint("enter", "continue as a copy here"))
 			}
 		}
 		if len(p.matches) > 1 {

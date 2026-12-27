@@ -126,7 +126,7 @@ func WithAwaitMaxTimeout(timeout time.Duration) options.Option[AwaitTool] {
 
 // Definition advertises agent_await.
 func (*AwaitTool) Definition() tools.ToolSpec {
-	return tools.ToolSpec{Name: ToolNameAgentAwait, Description: "Explicitly wait for a sub-agent task and read its summary, including intentional rereads. Omit task_id when exactly one task is running, or no task is running and exactly one terminal result is unread; otherwise use list_agent_tasks. For a bound parent, omitted-ID selection considers only its direct children. Hosts with automatic delivery do not require await solely to receive a result.", Parameters: tools.SchemaFor[struct {
+	return tools.ToolSpec{Manifest: tools.DirectManifest(tools.ToolKinds.DELEGATION, tools.ToolKinds.ORCHESTRATION), Name: ToolNameAgentAwait, Description: "Explicitly wait for a sub-agent task and read its summary, including intentional rereads. Omit task_id when exactly one task is running, or no task is running and exactly one terminal result is unread; otherwise use list_agent_tasks. For a bound parent, omitted-ID selection considers only its direct children. Hosts with automatic delivery do not require await solely to receive a result.", Parameters: tools.SchemaFor[struct {
 		TaskID         string `json:"task_id,omitempty" doc:"Task receipt ID returned by agent_spawn. Omission selects a sole running or unread terminal task; bound parents consider only their direct children."`
 		TimeoutSeconds int    `json:"timeout_seconds,omitempty" doc:"Maximum seconds to wait before returning the latest RUNNING status. Must be non-negative. Zero uses the host-configured default; the host may enforce an upper bound."`
 	}]()}
@@ -204,7 +204,7 @@ func NewStatus(group *Group) *StatusTool { return &StatusTool{group: group} }
 
 // Definition advertises agent_status.
 func (*StatusTool) Definition() tools.ToolSpec {
-	return tools.ToolSpec{Name: ToolNameAgentStatus, Description: "Inspect task status and, by default, its terminal summary. Omit task_id only for a sole task in the caller's parent scope (whole group if unbound); otherwise use list_agent_tasks. Explicit IDs allow tree inspection.", Parameters: tools.SchemaFor[struct {
+	return tools.ToolSpec{Manifest: tools.DirectManifest(tools.ToolKinds.DELEGATION, tools.ToolKinds.INSPECTION), Name: ToolNameAgentStatus, Description: "Inspect task status and, by default, its terminal summary. Omit task_id only for a sole task in the caller's parent scope (whole group if unbound); otherwise use list_agent_tasks. Explicit IDs allow tree inspection.", Parameters: tools.SchemaFor[struct {
 		TaskID         string `json:"task_id,omitempty" doc:"Receipt ID from agent_spawn; omit for a sole task in scope."`
 		IncludeSummary bool   `json:"include_summary,omitempty" doc:"Defaults to true. False returns metadata only, without observing the summary or acknowledging automatic delivery."`
 	}]()}
@@ -251,7 +251,7 @@ func NewStop(group *Group) *StopTool { return &StopTool{group: group} }
 
 // Definition advertises agent_stop.
 func (*StopTool) Definition() tools.ToolSpec {
-	return tools.ToolSpec{Name: ToolNameAgentStop, Description: "Request cancellation of a sub-agent task and join it. Omit task_id only when one running task is eligible; bound parents consider only their direct children. Otherwise use list_agent_tasks to recover an explicit ID.", Parameters: tools.SchemaFor[struct {
+	return tools.ToolSpec{Manifest: tools.DirectManifest(tools.ToolKinds.DELEGATION, tools.ToolKinds.ORCHESTRATION), Name: ToolNameAgentStop, Description: "Request cancellation of a sub-agent task and join it. Omit task_id only when one running task is eligible; bound parents consider only their direct children. Otherwise use list_agent_tasks to recover an explicit ID.", Parameters: tools.SchemaFor[struct {
 		TaskID string `json:"task_id,omitempty" doc:"Task receipt ID returned by agent_spawn. May be omitted only when one running task is eligible in the caller's parent scope."`
 	}]()}
 }
@@ -283,7 +283,7 @@ func NewList(group *Group) *ListTool { return &ListTool{group: group} }
 
 // Definition advertises list_agent_tasks.
 func (*ListTool) Definition() tools.ToolSpec {
-	return tools.ToolSpec{Name: ToolNameListAgentTasks, Description: "List turn-owned asynchronous sub-agent receipts and lifecycle metadata without consuming results. Summaries are omitted; use agent_status or agent_await for an explicit read. Automatic delivery, when enabled by the host, remains scoped to each task's parent.", Parameters: tools.SchemaFor[struct{}]()}
+	return tools.ToolSpec{Manifest: tools.DirectManifest(tools.ToolKinds.DELEGATION, tools.ToolKinds.INSPECTION), Name: ToolNameListAgentTasks, Description: "List turn-owned asynchronous sub-agent receipts and lifecycle metadata without consuming results. Summaries are omitted; use agent_status or agent_await for an explicit read. Automatic delivery, when enabled by the host, remains scoped to each task's parent.", Parameters: tools.SchemaFor[struct{}]()}
 }
 
 // Execute returns retained task snapshots.

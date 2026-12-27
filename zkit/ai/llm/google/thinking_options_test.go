@@ -173,7 +173,11 @@ func TestThinkingOmissionAndExactModelRecognition(t *testing.T) {
 	} {
 		for _, enabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/enabled=%t", model, enabled), func(t *testing.T) {
-				runThinkingControlModes(t, thinkingControlCase{model: model, thinking: llm.ThinkingConfig{Enabled: enabled}})
+				tc := thinkingControlCase{model: model, thinking: llm.ThinkingConfig{Enabled: enabled}}
+				if model == " gemini-2.5-flash" || model == "gemini-2.5-flash " {
+					tc.wantErr = llm.ErrModelNotSupported
+				}
+				runThinkingControlModes(t, tc)
 			})
 		}
 	}

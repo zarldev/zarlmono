@@ -58,6 +58,7 @@ func WithBinaryTimeout(d time.Duration) BinaryToolOption {
 // instantiate catalog data; callers with a spec in hand may configure optional
 // policy through opts.
 func NewBinaryTool(spec tools.ToolSpec, binaryPath string, opts ...BinaryToolOption) *BinaryTool {
+	spec.Manifest = tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.PROCESS)
 	t := &BinaryTool{
 		spec:       spec,
 		binaryPath: binaryPath,

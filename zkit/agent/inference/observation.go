@@ -16,14 +16,19 @@ import (
 // stream consumption, not semantic response validity. No response text is retained.
 // A value copy borrows pointers; Clone returns an independent snapshot.
 type Observation struct {
-	Operation, Provider, Model string
-	TaskID                     taskscope.ID
-	Depth                      int
-	Usage                      *llm.Usage
-	PricingUsage               *llm.PricingUsage
-	Execution                  *llm.ExecutionObservation
-	Duration                   time.Duration
-	Outcome                    StreamOutcome
+	Operation    Operation
+	Provider     string
+	Model        string
+	Member       string
+	ParentID     taskscope.ID
+	RootID       taskscope.ID
+	TaskID       taskscope.ID
+	Depth        int
+	Usage        *llm.Usage
+	PricingUsage *llm.PricingUsage
+	Execution    *llm.ExecutionObservation
+	Duration     time.Duration
+	Outcome      StreamOutcome
 }
 
 // Clone returns an observation with independent usage and sidecar storage.
@@ -59,6 +64,15 @@ func (o Observation) Clone() Observation {
 // failed. Later cleanup cancellation never reinterprets normal EOF or an error.
 func (s Scope) InvokeObserved(ctx context.Context, call Call, source client, req llm.CompletionRequest, consume func(llm.CompletionStream), observed func(context.Context, Observation)) error {
 	var record Observation
+	if call.ParentID == "" {
+		call.ParentID = taskscope.ParentIDFrom(ctx)
+	}
+	if call.RootID == "" {
+		call.RootID = taskscope.RootIDFrom(ctx)
+		if call.RootID == "" {
+			call.RootID = taskscope.IDFrom(ctx)
+		}
+	}
 	present := false
 	defer func() {
 		if present {
@@ -67,7 +81,7 @@ func (s Scope) InvokeObserved(ctx context.Context, call Call, source client, req
 	}()
 	return s.invoke(ctx, call, func(account func(llm.CompletionStream) llm.CompletionStream) {
 		present = true
-		record = Observation{Operation: call.Operation, Provider: call.Provider, Model: call.Model, TaskID: taskscope.IDFrom(ctx), Depth: taskscope.DepthFrom(ctx)}
+		record = Observation{Operation: call.Operation, Provider: call.Provider, Model: call.Model, Member: s.Member, ParentID: call.ParentID, RootID: call.RootID, TaskID: taskscope.IDFrom(ctx), Depth: taskscope.DepthFrom(ctx)}
 		started := time.Now()
 		record.Outcome = StreamOutcomes.INTERRUPTED
 		finished := false
@@ -116,4 +130,18 @@ func streamFailure(ctx context.Context, err error) StreamOutcome {
 		return StreamOutcomes.CANCELLED
 	}
 	return StreamOutcomes.FAILED
+}
+
+// ResponseObservation pairs transport evidence with post-stream semantic validity.
+// It is used by application-owned auxiliary helpers, not main provider attempts.
+// Value copies borrow sidecars; Clone returns an independently owned snapshot.
+type ResponseObservation struct {
+	Inference Observation
+	Valid     bool
+}
+
+// Clone returns independently owned transport evidence.
+func (o ResponseObservation) Clone() ResponseObservation {
+	o.Inference = o.Inference.Clone()
+	return o
 }

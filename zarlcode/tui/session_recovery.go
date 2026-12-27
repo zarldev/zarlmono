@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -134,18 +135,36 @@ func (m *UI) sessionSaveFailureSummary() string {
 		return "checkpoint rejected"
 	case errors.Is(m.unsavedTurnError, rewind.ErrTarget):
 		return "saved target unavailable"
-	case errors.Is(m.unsavedTurnError, context.DeadlineExceeded):
+	case errors.Is(m.unsavedTurnError, context.DeadlineExceeded), strings.Contains(strings.ToLower(errorText(m.unsavedTurnError)), "deadline exceeded"):
 		return "save timed out"
-	case errors.Is(m.unsavedTurnError, context.Canceled):
+	case errors.Is(m.unsavedTurnError, context.Canceled), strings.Contains(strings.ToLower(errorText(m.unsavedTurnError)), "context canceled"), strings.Contains(strings.ToLower(errorText(m.unsavedTurnError)), "operation canceled"):
 		return "save cancelled"
+	case transientStorageError(m.unsavedTurnError):
+		return "session storage busy"
 	default:
 		return "save error (see log)"
 	}
 }
 
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func transientStorageError(err error) bool {
+	text := strings.ToLower(errorText(err))
+	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy") ||
+		strings.Contains(text, "sqlite_busy") || strings.Contains(text, "sqlite_locked")
+}
+
 func (m *UI) sessionSaveRetryReason() string {
 	if reason := m.sessionSaveRetryUnavailable(); reason != "" {
 		return reason
+	}
+	if transientStorageError(m.unsavedTurnError) {
+		return "Session storage is busy; retry save when the other writer has finished."
 	}
 	return "Retry save writes the completed conversation without invoking the model or tools."
 }
@@ -235,10 +254,11 @@ func (m *UI) finishSessionRetry(op *sessionPersistOp, msg sessionPersistedMsg) t
 	if m.completedBoundary != b || m.session.ID != b.sessionID {
 		return nil
 	}
+	route := m.deferModeTargetQueueLaunch(false)
 	if msg.err != nil {
 		m.unsavedTurnError = msg.err
 		m.session.SetErrorToast(m.sessionSaveRetryReason())
-		return nil
+		return route
 	}
 	m.unsavedTurnError = nil
 	m.completedBoundary = nil
@@ -247,9 +267,9 @@ func (m *UI) finishSessionRetry(op *sessionPersistOp, msg sessionPersistedMsg) t
 	m.session.SetSuccessToast("Completed conversation saved; no model or tools invoked. Composer retained.")
 	// A draft edited after capture remains dirty, and no queued prompt is sent.
 	if m.composer.text() != m.durableDraftText {
-		return m.scheduleDraftSave()
+		return tea.Batch(route, m.scheduleDraftSave())
 	}
-	return nil
+	return route
 }
 
 func (m *UI) observeCompletedSource() (sourceObservation, error) {

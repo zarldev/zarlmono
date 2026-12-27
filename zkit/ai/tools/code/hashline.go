@@ -64,6 +64,7 @@ func NewReadFileHLTool(ws Workspace, opts ...ReadOption) *ReadFileHLTool {
 // Definition advertises read with path, offset, limit, and hash_len.
 func (t *ReadFileHLTool) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:        tools.ReadManifest(tools.ToolKinds.FILESYSTEM, tools.ToolKinds.ANCHORED),
 		Name:            ToolNameRead,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Read a text file with stable line anchors for anchored edits. " +
@@ -148,7 +149,10 @@ func NewEditFileHLTool(ws Workspace) *EditFileHLTool { return &EditFileHLTool{ws
 
 // Definition advertises edit as a mutating line-anchor edit tool.
 func (t *EditFileHLTool) Definition() tools.ToolSpec {
+	manifest := tools.ExclusiveManifest(tools.EffectFile, tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION, tools.ToolKinds.ANCHORED)
+	manifest.Example = `Use call("edit", {"path":path,"edits":[{"start_line":line,"start_hash":hash,"new_string":text}]}) with fresh read anchors. Check ok before continuing.`
 	return tools.ToolSpec{
+		Manifest:       manifest,
 		Name:           ToolNameEdit,
 		Description:    "Atomically edit one workspace file with line/hash anchors from read. Supports replace/delete and insert before/after. Re-read after a stale-anchor error.",
 		WorkspaceScope: tools.WorkspaceScopeArgument("path"),

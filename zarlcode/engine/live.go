@@ -12,6 +12,8 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	agentcompact "github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/diffrecorder"
+	"github.com/zarldev/zarlmono/zkit/agent/hitl"
+	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	programtools "github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -61,15 +63,19 @@ var _ LiveSink = nopLiveSink{}
 // is advisory; headless/eval is strict). A context cache threads model messages across
 // turns, and a pressure-gated compactor keeps long chats inside the window.
 type LiveRunner struct {
-	ws        code.Workspace
-	sink      LiveSink
-	context   ContextCache
-	queue     *queueState
-	admission runtimeAdmission
+	ws                code.Workspace
+	sink              LiveSink
+	auxiliaryObserved func(context.Context, AuxiliaryObservation)
+	context           ContextCache
+	queue             *queueState
+	admission         runtimeAdmission
 	// publication excludes readers while a reserved restore publishes context,
 	// target, plan and operational state. Lock order: context.mu (when needed),
 	// publication, then component locks. Never hold it while waiting for a turn.
 	publication sync.Mutex
+	// inferenceMu guards bounded, redacted auxiliary metadata retained for inspection.
+	inferenceMu       sync.Mutex
+	inferenceMetadata []inference.InferenceMetadataSnapshot
 
 	// mu guards the hot-swappable run target. A turn snapshots target under the
 	// lock at start, so an update takes effect on the next turn.
@@ -102,10 +108,18 @@ type LiveRunner struct {
 	// its optional LLM provider/model) live at turn start. nil keeps the
 	// default tiered compactor.
 	settings *Settings
+	// approval is an optional host-owned exact-operation approval policy.
+	approval hitl.Policy
+	// unattended explicitly selects the power-user profile: mutations are
+	// authorized without per-operation confirmation, subject to all other
+	// manifest, scope, guardrail, and workflow restrictions.
+	unattended bool
 
 	// toolOutputSink persists full, untruncated tool results for the history
 	// viewer. nil disables capture.
-	toolOutputSink *ToolOutputSink
+	toolOutputSink        *ToolOutputSink
+	programForegroundBash bool
+	programResults        *programResults
 
 	// planStore is an engine-side adapter for update_plan: SetPlan pushes a
 	// PlanUpdatedMsg through the sink so the TUI writes the canonical Session.Plan,
@@ -178,6 +192,20 @@ func WithSettings(s *Settings) options.Option[LiveRunner] {
 	return func(l *LiveRunner) { l.settings = s }
 }
 
+// WithApprovalPolicy configures host approval for operations whose resolved
+// request policy requires confirmation. A nil policy preserves descriptive-only
+// confirmation for compatibility.
+func WithApprovalPolicy(approval hitl.Policy) options.Option[LiveRunner] {
+	return func(l *LiveRunner) { l.approval = approval }
+}
+
+// WithUnattendedExecution selects the explicit power-user execution profile.
+// It removes confirmation for otherwise-authorized mutations; it cannot widen
+// read-only tasks, PLAN mode, tool manifests, workspace scope, or guardrails.
+func WithUnattendedExecution() options.Option[LiveRunner] {
+	return func(l *LiveRunner) { l.unattended = true }
+}
+
 // WithToolOutputSink configures full tool-result capture to the session's
 // tool-output store. nil (the default) disables capture.
 func WithToolOutputSink(s *ToolOutputSink) options.Option[LiveRunner] {
@@ -238,14 +266,15 @@ func NewLiveRunner(prov llm.Provider, ws code.Workspace, model string, opts ...o
 			Model:    model,
 			Window:   LiveContextWindow,
 		},
-		promptProfile:  PromptProfiles.LEAN,
-		planStore:      newLivePlanStore(),
-		catalog:        &RuntimeCatalog{},
-		truncator:      &runner.SpillingTruncator{Prefix: "zarlcode-"},
-		operational:    newOperationalState(),
-		fetchTool:      fetch.New(),
-		sink:           nopLiveSink{},
-		programOutputs: programtools.NewOutputStore(),
+		promptProfile:     PromptProfiles.LEAN,
+		planStore:         newLivePlanStore(),
+		catalog:           &RuntimeCatalog{},
+		truncator:         &runner.SpillingTruncator{Prefix: "zarlcode-"},
+		operational:       newOperationalState(),
+		fetchTool:         fetch.New(),
+		sink:              nopLiveSink{},
+		auxiliaryObserved: ignoreAuxiliaryObservation,
+		programOutputs:    programtools.NewOutputStore(),
 	}
 	l.queue = newQueueState(&l.admission)
 	l.computer = &liveComputer{owner: l}
@@ -455,12 +484,21 @@ func (l *LiveRunner) SetPlanMode(on bool) {
 	l.mu.Unlock()
 }
 
-// isPlan reports the current PLAN-mode flag (read by the mode-filtered
-// source on each dispatch).
-func (l *LiveRunner) isPlan() bool {
+// workflowPhase reports the current host-owned workflow phase. It is kept
+// separate from tool manifests and delegated profile modes.
+func (l *LiveRunner) workflowPhase() WorkflowPhase {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.target.Plan || l.readOnly
+	if l.target.Plan || l.readOnly {
+		return WorkflowPlan
+	}
+	return WorkflowExecute
+}
+
+// isPlan reports whether the current workflow phase is PLAN (read by the
+// mode-filtered source on each dispatch).
+func (l *LiveRunner) isPlan() bool {
+	return l.workflowPhase().IsPlan()
 }
 
 // SetContextWindow overrides the compactor's context window (tokens) — set
@@ -474,6 +512,8 @@ func (l *LiveRunner) SetContextWindow(tokens int) {
 	if tokens > 0 {
 		l.mu.Lock()
 		l.target.Window = tokens
+		l.target.Facts = nil
+		l.target.RateCard = nil
 		l.mu.Unlock()
 	}
 }
@@ -551,6 +591,8 @@ func (l *LiveRunner) SetProvider(prov llm.Provider, model string) {
 	}
 	l.mu.Lock()
 	l.target.Provider = prov
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Model = model
 	l.target.Spec.Model = model
 	l.mu.Unlock()
@@ -569,6 +611,8 @@ func (l *LiveRunner) SetProviderSpec(prov llm.Provider, spec ProviderSpec) {
 	}
 	l.mu.Lock()
 	l.target.Provider = prov
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Model = spec.Model
 	l.target.Spec = spec
 	l.mu.Unlock()
@@ -585,6 +629,7 @@ func (l *LiveRunner) ApplyTarget(update TargetUpdate) {
 	}
 	l.mu.Lock()
 	l.target.Provider = update.Provider
+	l.target.Facts, l.target.RateCard = cloneTargetBasis(update.Facts, update.RateCard)
 	l.target.Model = update.Spec.Model
 	l.target.Spec = update.Spec
 	if update.Window > 0 {
@@ -603,6 +648,8 @@ func (l *LiveRunner) SetModel(name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.target.Model = name
+	l.target.Facts = nil
+	l.target.RateCard = nil
 	l.target.Spec.Model = name
 }
 

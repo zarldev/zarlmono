@@ -11,6 +11,8 @@ const (
 	keyID contextKey = iota
 	keyDepth
 	keyWorkMode
+	keyParentID
+	keyRootID
 )
 
 // WithID returns a context carrying the current task ID.
@@ -22,6 +24,28 @@ func WithID(ctx context.Context, id ID) context.Context {
 // is not inside a task-scoped runner/tool dispatch.
 func IDFrom(ctx context.Context) ID {
 	v, _ := ctx.Value(keyID).(ID)
+	return v
+}
+
+// WithParentID returns a context carrying the immediate parent task ID.
+func WithParentID(ctx context.Context, id ID) context.Context {
+	return context.WithValue(ctx, keyParentID, id)
+}
+
+// ParentIDFrom returns the immediate parent task ID, or the empty ID.
+func ParentIDFrom(ctx context.Context) ID {
+	v, _ := ctx.Value(keyParentID).(ID)
+	return v
+}
+
+// WithRootID returns a context carrying the root task ID for the lineage.
+func WithRootID(ctx context.Context, id ID) context.Context {
+	return context.WithValue(ctx, keyRootID, id)
+}
+
+// RootIDFrom returns the root task ID, or the empty ID outside a lineage.
+func RootIDFrom(ctx context.Context) ID {
+	v, _ := ctx.Value(keyRootID).(ID)
 	return v
 }
 

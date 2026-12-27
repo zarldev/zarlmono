@@ -34,10 +34,12 @@ type Data struct {
 	// it; the eval harness does not).
 	Planning bool
 
-	// ProgrammaticTools is true when the portable program tool is present. In
-	// that roster, read/search/catalogue tools are intentionally hidden behind
-	// program while mutating and shell tools remain direct.
+	// ProgrammaticTools places read/search/catalogue tools behind program.
+	// The actual roster determines nested foreground bash and edit eligibility.
 	ProgrammaticTools bool
+
+	// Subagents means agent_spawn is offered on this turn, not just configured.
+	Subagents bool
 
 	// UserPreferences is literal additive guidance loaded from
 	// ~/.zarlcode/preferences.md. Render appends it after the active prompt body
@@ -45,11 +47,34 @@ type Data struct {
 	UserPreferences string
 }
 
+// ProgramForegroundBash reports whether this roster advertises guarded shell
+// calls through program, independently of the direct bash tool.
+func (d Data) ProgramForegroundBash() bool {
+	for _, tool := range d.Tools {
+		if tool.Name == "program" {
+			return tool.ForegroundBash
+		}
+	}
+	return false
+}
+
+// ProgramEdit reports anchored single-call edit eligibility for this roster.
+func (d Data) ProgramEdit() bool {
+	for _, tool := range d.Tools {
+		if tool.Name == "program" {
+			return tool.AnchorEdit
+		}
+	}
+	return false
+}
+
 // ToolInfo is the name + description of a registered tool or skill as the
 // templates render it.
 type ToolInfo struct {
-	Name        string
-	Description string
+	Name           string
+	Description    string
+	ForegroundBash bool
+	AnchorEdit     bool
 }
 
 // AgentInfo is a named sub-agent as a prompt template renders it.

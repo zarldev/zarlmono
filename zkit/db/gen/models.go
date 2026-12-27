@@ -346,3 +346,11 @@ type ToolOutputHistory struct {
 	Sequence          int64
 	Dispatched        sql.NullInt64
 }
+
+type ToolResultHandle struct {
+	Handle    string
+	HistoryID int64
+	Identity  []byte
+	Digest    []byte
+	ExpiresAt int64
+}

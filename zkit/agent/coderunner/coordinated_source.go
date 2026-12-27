@@ -25,6 +25,13 @@ func (s coordinatedSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 	return s.inner.Tools(ctx)
 }
 
+// ForgetTask forwards lifecycle cleanup through the coordination wrapper.
+func (s coordinatedSource) ForgetTask(id taskscope.ID) {
+	if forgetter, ok := s.inner.(interface{ ForgetTask(taskscope.ID) }); ok {
+		forgetter.ForgetTask(id)
+	}
+}
+
 func (s coordinatedSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	var spec tools.ToolSpec
 	found := false

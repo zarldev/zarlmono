@@ -596,7 +596,8 @@ func NewMCPConnect(r *MCPRegistry) *MCPConnect { return &MCPConnect{reg: r} }
 // transport-specific command/args/env and base_url/auth_token fields.
 func (t *MCPConnect) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
-		Name: ToolNameMCPConnect,
+		Manifest: tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
+		Name:     ToolNameMCPConnect,
 		Description: "Connect to an MCP server and register its tools. " +
 			"Supports two transport types: 'stdio' (runs a local command as a subprocess) " +
 			"and 'http' (connects to a remote MCP server). After connecting, all discovered " +
@@ -772,6 +773,7 @@ func NewMCPDisconnect(r *MCPRegistry) *MCPDisconnect { return &MCPDisconnect{reg
 // parameter — the connection name given to mcp_connect.
 func (t *MCPDisconnect) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:         tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
 		Name:             ToolNameMCPDisconnect,
 		Description:      "Disconnect an MCP server and unregister all its tools. The connection name is the one you gave when calling mcp_connect.",
 		Parameters:       tools.SchemaFor[MCPDisconnectArgs](),
@@ -815,6 +817,7 @@ func NewMCPList(r *MCPRegistry) *MCPList { return &MCPList{reg: r} }
 // tool takes no arguments.
 func (t *MCPList) Definition() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.INSPECTION, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPList,
 		Description: "List all currently active MCP server connections. Shows the connection names that can be used with mcp_disconnect.",
 		Parameters:  tools.SchemaFor[struct{}](),

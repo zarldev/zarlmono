@@ -53,8 +53,8 @@ which changes are still **Unreleased**. For published binaries, see
 ### Models and tools
 
 - [LLM providers](/zarlmono/providers/) — adapters, backend registration, chat templates, recovery, and conformance tests.
-- [Tool system](/zarlmono/tools/) — interfaces, typed arguments, schemas, registry behavior, tool effects, and output formats.
-- [Code tools](/zarlmono/code-tools/) — workspace file operations, managed shell processes, planning, and web tools.
+- [Tool system](/zarlmono/tools/) — [tool manifests](/zarlmono/tools/#tool-manifests), typed arguments, schemas, registry behavior, effects and output formats.
+- [Code tools](/zarlmono/code-tools/) — workspace operations, [ordered foreground checks](/zarlmono/code-tools/#ordered-foreground-checks), managed processes, planning and web tools.
 - [Tool ecosystem](/zarlmono/tool-ecosystem/) — typed tool construction, runtime tools, MCP, fetching, and search.
 
 ### Runtime, state, and verification
@@ -68,7 +68,7 @@ which changes are still **Unreleased**. For published binaries, see
 
 ### Safety and package reference
 
-- [Guardrails](/zarlmono/guardrails/) — tool-dispatch middleware, schema repair, shell policy, and post-edit verification.
+- [Guardrails](/zarlmono/guardrails/) — schema validation, shell policy and optional post-edit verification.
 - [Sandboxing](/zarlmono/sandboxing/) — the distinction between static shell checks and kernel-enforced confinement, including platform limitations.
 - [Foundation packages](/zarlmono/foundation/) — supporting packages for configuration, credentials, infrastructure, and applications.
 
@@ -79,4 +79,4 @@ A library capability is not automatically enabled in every application. Consult 
 - [Feature coverage](/zarlmono/feature-coverage/) — find an example that exercises a particular capability.
 - [SWE-bench evaluation](/zarlmono/swebench-eval/) — the evaluation driver, its zkit dependencies, build commands, and re-drive telemetry.
 
-Use the documentation search for a command, package, or feature name. For CLI flags, `zarlcode --help` and the relevant subcommand's `--help` describe the version installed on your machine.
+Use the documentation search for a command, package or feature name. Run `zarlcode --help` for launch flags. See the [automation guide](/zarlmono/zarlcode-automation/) for subcommands, which do not all support `--help`.

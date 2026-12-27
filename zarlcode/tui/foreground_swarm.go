@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,8 +40,35 @@ var errSwarmBusy = errors.New("swarm activation rejected: session busy")
 type foregroundSwarmActivationMsg struct {
 	generation uint64
 	handle     *engine.RecordedSwarmActivation
-	settle     chan error
+	offer      *swarmActivationOffer
 }
+
+// swarmActivationOffer keeps callback-owned admission alive until the accepted
+// BEFORE operation has stopped using it, even if the goal is canceled.
+type swarmActivationOffer struct {
+	mu                  sync.Mutex
+	accepted, withdrawn bool
+	bound               bool // owned only by Update and shutdown drain
+	once                sync.Once
+	settled             chan error
+	done                chan struct{}
+}
+
+func newSwarmActivationOffer() *swarmActivationOffer {
+	return &swarmActivationOffer{settled: make(chan error, 1), done: make(chan struct{})}
+}
+
+func (o *swarmActivationOffer) accept() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.withdrawn || o.accepted {
+		return false
+	}
+	o.accepted = true
+	return true
+}
+
+func (o *swarmActivationOffer) complete() { o.once.Do(func() { close(o.done) }) }
 
 // foregroundSwarmStoppedMsg reports that a foreground goal has drained.
 type foregroundSwarmStoppedMsg struct {
@@ -65,7 +93,7 @@ func (m *UI) foregroundSwarmAdmissionError() error {
 		return errors.New("wait for the current turn to finish before starting a swarm")
 	case m.sessionRetry != nil, m.pendingTarget != nil, m.modeTarget.building, m.modeTarget.prepared != nil:
 		return errors.New("wait for the pending target change to settle")
-	case m.unsavedTurnError != nil, m.sourceConflict:
+	case m.unsavedTurnError != nil, m.sourceConflict, m.rewindRecovery != "":
 		return errors.New("save the pending session before starting a swarm")
 	case m.hasIdleQueuedTurn():
 		return errors.New("dispatch the queued input before starting a swarm")
@@ -129,14 +157,23 @@ func (o *foregroundSwarm) execute(ctx context.Context, a *engine.RecordedSwarmAc
 	if m.liveSink == nil {
 		return errors.New("swarm activation requires a live event sink")
 	}
-	settle := make(chan error, 1)
-	m.liveSink.AfterEvents(foregroundSwarmActivationMsg{generation: o.generation, handle: a, settle: settle})
+	offer := newSwarmActivationOffer()
+	m.liveSink.AfterEvents(foregroundSwarmActivationMsg{generation: o.generation, handle: a, offer: offer})
+	var result error
 	select {
-	case err := <-settle:
-		return err
+	case result = <-offer.settled:
 	case <-ctx.Done():
-		return ctx.Err()
+		offer.mu.Lock()
+		if !offer.accepted {
+			offer.withdrawn = true
+			offer.mu.Unlock()
+			return ctx.Err()
+		}
+		offer.mu.Unlock()
+		result = ctx.Err()
 	}
+	<-offer.done
+	return result
 }
 
 func (m *UI) stopForegroundSwarm() tea.Cmd {
@@ -171,6 +208,9 @@ func (m *UI) resolveSwarmSettle(op *liveTurnOperation, err error) {
 	}
 	op.swarmSettle <- err
 	op.swarmSettle = nil
+	if op.swarmOffer != nil && !op.swarmOffer.bound {
+		op.swarmOffer.complete()
+	}
 }
 
 // handleForegroundSwarmActivation turns one recorded activation into the shared
@@ -178,26 +218,39 @@ func (m *UI) resolveSwarmSettle(op *liveTurnOperation, err error) {
 // engine already holds handle.Reservation; this path must not reserve again.
 func (m *UI) handleForegroundSwarmActivation(msg foregroundSwarmActivationMsg) tea.Cmd {
 	if m.foreground == nil || m.foreground.generation != msg.generation {
-		msg.settle <- errors.New("stale swarm activation")
+		msg.offer.settled <- errors.New("stale swarm activation")
+		msg.offer.complete()
 		return nil
 	}
 	if m.liveOperation != nil {
-		msg.settle <- errSwarmBusy
+		msg.offer.settled <- errSwarmBusy
+		msg.offer.complete()
 		return nil
 	}
 	if msg.handle == nil || msg.handle.Reservation == nil {
-		msg.settle <- errors.New("swarm activation missing reservation")
+		msg.offer.settled <- errors.New("swarm activation missing reservation")
+		msg.offer.complete()
 		return nil
 	}
 
+	if !msg.offer.accept() {
+		return nil
+	}
+	// Eligibility can change while the activation waits for UI delivery. Reject
+	// through settlement before binding the borrowed admission to a BEFORE.
+	admissionErr := m.foregroundSwarmAdmissionError()
 	m.liveGeneration++
 	op := liveTurnOperation{
 		sessionID:   m.session.ID,
 		generation:  m.liveGeneration,
 		promptID:    uuid.NewString(),
-		swarmSettle: msg.settle,
+		swarmSettle: msg.offer.settled,
+		swarmOffer:  msg.offer,
 	}
 	m.liveOperation = &op
+	if admissionErr != nil {
+		return m.rejectSwarmBeforeTurn(op, msg.handle, admissionErr)
+	}
 	return m.enqueueSwarmBeforeTurn(op, msg.handle)
 }
 
@@ -245,6 +298,8 @@ func (m *UI) enqueueSwarmBeforeTurn(op liveTurnOperation, handle *engine.Recorde
 		swarm:          handle,
 	}
 	before.sourceWritten = new(atomic.Pointer[sourceWrite])
+	before.swarmOffer = m.liveOperation.swarmOffer
+	before.swarmOffer.bound = true
 	m.liveOperation.source = &sourceObservation{version: sourceVersion.version,
 		preceding: append(append([]*atomic.Pointer[sourceWrite](nil), sourceVersion.preceding...), before.sourceWritten)}
 

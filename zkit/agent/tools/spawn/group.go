@@ -667,6 +667,17 @@ func prepare(ctx context.Context, call tools.ToolCall, t *Tool, args Args) (invo
 	}
 	mode := t.effectiveMode(ctx, args, profile.Mode, explicitMode)
 	runCtx := ctx
+	parentID := taskscope.IDFrom(ctx)
+	rootID := taskscope.RootIDFrom(ctx)
+	if rootID == "" {
+		rootID = parentID
+	}
+	if parentID != "" {
+		runCtx = taskscope.WithParentID(runCtx, parentID)
+	}
+	if rootID != "" {
+		runCtx = taskscope.WithRootID(runCtx, rootID)
+	}
 	if mode != "" {
 		if wm, err := taskscope.ParseWorkMode(string(mode)); err == nil {
 			runCtx = taskscope.WithWorkMode(runCtx, wm)

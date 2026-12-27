@@ -47,7 +47,7 @@ func TestSavedSessionSearchAcceptsLetterP(t *testing.T) {
 	}
 }
 
-func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *testing.T) {
+func TestSessionPickerSearchesAllWorkspacesAndRestrictsManagement(t *testing.T) {
 	ctx := t.Context()
 	local := filepath.Join(t.TempDir(), "current-project")
 	foreign := filepath.Join(t.TempDir(), "other-project")
@@ -80,7 +80,7 @@ func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *test
 		t.Fatalf("picker did not show sessions and workspace across directories:\n%s", out)
 	}
 	ui.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-	if out := view(); !strings.Contains(out, "Other workspace — open zarlcode there") || strings.Contains(out, "enter resume") || strings.Contains(out, "inspect/recover") || strings.Contains(out, "ctrl+n rename") || strings.Contains(out, "p unpin") {
+	if out := view(); !strings.Contains(out, "enter continue as a copy here") || strings.Contains(out, "enter resume") || strings.Contains(out, "inspect/recover") || strings.Contains(out, "ctrl+n rename") || strings.Contains(out, "p unpin") {
 		t.Fatalf("foreign selection advertised local controls:\n%s", out)
 	}
 	ui.Update(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -103,12 +103,12 @@ func TestSessionPickerSearchesAllWorkspacesWithoutResumingForeignSession(t *test
 	if out := view(); strings.Contains(out, "Local review") || !strings.Contains(out, "Foreign review") {
 		t.Fatalf("search did not match by original workspace:\n%s", out)
 	}
-	if out := view(); !strings.Contains(out, "esc end search") || strings.Contains(out, "/ search") || strings.Contains(out, "enter resume") {
+	if out := view(); !strings.Contains(out, "enter continue as a copy here") || !strings.Contains(out, "esc end search") || strings.Contains(out, "/ search") || strings.Contains(out, "enter resume") {
 		t.Fatalf("foreign search result advertised unavailable controls:\n%s", out)
 	}
-	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if out := view(); cmd != nil || !strings.Contains(out, "Open zarlcode from") || !strings.Contains(out, "Foreign review") {
-		t.Fatalf("picker did not retain foreign selection with launch guidance:\n%s", out)
+	ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if out := view(); !strings.Contains(out, "session runtime is not ready") || !strings.Contains(out, "Foreign review") {
+		t.Fatalf("missing runtime lost the selection: %s", out)
 	}
 }
 

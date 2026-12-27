@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/genai"
@@ -30,11 +31,12 @@ const (
 
 // Provider implements the Google Gemini LLM provider using the official Go SDK.
 type Provider struct {
-	apiKey     string
-	client     *genai.Client
-	model      string
-	baseURL    string       // optional override for HTTPOptions.BaseURL (tests / private proxy)
-	httpClient *http.Client // optional, borrowed SDK transport policy
+	interactionsAPI bool
+	apiKey          string
+	client          *genai.Client
+	model           string
+	baseURL         string       // optional override for HTTPOptions.BaseURL (tests / private proxy)
+	httpClient      *http.Client // optional, borrowed SDK transport policy
 }
 
 // NewProvider creates a Generative Language API (AI Studio) provider
@@ -75,6 +77,9 @@ func NewProvider(apiKey string, opts ...options.Option[Provider]) (*Provider, er
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: provider.httpClient,
 	}
+	// Discovery, proxy routes and Interactions share the Gemini v1beta
+	// contract. Do not inherit an SDK default that changes the wire path.
+	cfg.HTTPOptions.APIVersion = "v1beta"
 	if provider.baseURL != "" {
 		cfg.HTTPOptions.BaseURL = provider.baseURL
 	}
@@ -145,6 +150,10 @@ func (p *Provider) Complete(ctx context.Context, req llm.CompletionRequest) llm.
 			yield(llm.CompletionChunk{}, cause)
 			return
 		}
+		if p.interactionsAPI {
+			p.streamInteractions(ctx, req, yield)
+			return
+		}
 		p.streamCompletion(ctx, req, yield)
 	}
 }
@@ -162,6 +171,12 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 	config := p.buildConfig(req)
 	if err := p.applyThinkingOptions(config, req); err != nil {
 		yield(llm.CompletionChunk{}, err)
+		return
+	}
+	// Reject whitespace before the SDK can include the supplied model in
+	// its path validation error. Never normalize an invalid model name.
+	if strings.ContainsAny(p.model, " \t\r\n") {
+		yield(llm.CompletionChunk{}, fmt.Errorf("google: invalid model path: %w", llm.ErrModelNotSupported))
 		return
 	}
 	sys, contents, err := convertMessages(ctx, expandedMessages)
@@ -689,4 +704,15 @@ func rateLimitError(err error, fallback error) error {
 		Message:    msg,
 		RetryAfter: backoffWithRetryAfter(err, 0),
 	}
+}
+
+// WithInteractionsAPI selects stateless Gemini v1beta Interactions instead of
+// GenerateContent. False (the default) retains GenerateContent. Selection is
+// validated against the actual client when the completion stream is iterated.
+// Requests explicitly disable storage and background execution and replay the
+// full supplied history. Host Affinity and prompt_cache_key hints do not select
+// a server session or guarantee routing. Explicit thinking budgets/levels and
+// local chat-template controls are unsupported; returned thoughts are retained.
+func WithInteractionsAPI(enabled bool) options.Option[Provider] {
+	return func(p *Provider) { p.interactionsAPI = enabled }
 }

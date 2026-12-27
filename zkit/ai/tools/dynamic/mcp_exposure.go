@@ -129,6 +129,7 @@ func (e *MCPExposure) ControlTools() []tools.Tool {
 // ToolSpecMCPSearch returns the stable agent-facing search definition.
 func ToolSpecMCPSearch() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.SEARCH, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPSearch,
 		Description: "Search metadata for tools already discovered from connected MCP servers. This performs no connection or network I/O.",
 		Parameters:  tools.SchemaFor[MCPSearchArgs](),
@@ -138,6 +139,7 @@ func ToolSpecMCPSearch() tools.ToolSpec {
 // ToolSpecMCPActivate returns the stable agent-facing activation definition.
 func ToolSpecMCPActivate() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPActivate,
 		Description: "Activate one exact MCP tool reference returned by tool_search for this session.",
 		Parameters:  tools.SchemaFor[MCPActivateArgs](),
@@ -147,6 +149,7 @@ func ToolSpecMCPActivate() tools.ToolSpec {
 // ToolSpecMCPDeactivate returns the stable agent-facing deactivation definition.
 func ToolSpecMCPDeactivate() tools.ToolSpec {
 	return tools.ToolSpec{
+		Manifest:    tools.DirectManifest(tools.ToolKinds.REMOTE, tools.ToolKinds.ORCHESTRATION, tools.ToolKinds.DYNAMIC),
 		Name:        ToolNameMCPDeactivate,
 		Description: "Deactivate one exact desired MCP tool reference for this session; dormant references can also be removed.",
 		Parameters:  tools.SchemaFor[MCPDeactivateArgs](),
@@ -196,6 +199,20 @@ func (s mcpExposureSource) Tools(context.Context) iter.Seq[tools.Tool] {
 	}
 }
 
+func (s mcpExposureSource) ToolRegistration(name tools.ToolName) (tools.Tool, uint64, bool) {
+	for _, tool := range s.exposure.visibleTools() {
+		if tool.Definition().Name != name {
+			continue
+		}
+		visible, ok := tool.(exposedMCPTool)
+		if !ok {
+			return nil, 0, false
+		}
+		return tool, visible.registrationID(), true
+	}
+	return nil, 0, false
+}
+
 func (s mcpExposureSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	for _, tool := range s.exposure.visibleTools() {
 		if tool.Definition().Name == call.ToolName {
@@ -206,6 +223,15 @@ func (s mcpExposureSource) Execute(ctx context.Context, call tools.ToolCall) (*t
 }
 
 func (t exposedMCPTool) Definition() tools.ToolSpec { return t.spec }
+
+func (t exposedMCPTool) registrationID() uint64 {
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%d", t.ref.Connection, t.ref.Name, t.ref.DefinitionHash, t.generation)))
+	var id uint64
+	for _, b := range hash[:8] {
+		id = id<<8 | uint64(b)
+	}
+	return id
+}
 
 func (t exposedMCPTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	return t.exposure.registry.executeRemoteWhen(
