@@ -80,7 +80,9 @@ instead of requesting a second summary.
 
 ## Export and deletion
 
-`/export [path]` renders the canonical transcript as Markdown. With no path, exports go under `.zarlcode/exports/` in the workspace. Export never depends on the current TUI projection and never overwrites an existing file.
+`/export [path]` renders the canonical transcript as Markdown, independently of the current TUI view. A relative path is resolved against the workspace. Without a path, exports go under `.zarlcode/exports/` and get a numbered suffix if necessary. An explicit path that already exists is rejected.
+
+Exports are **plain text**, not protected by the credential vault. On POSIX systems, zarlcode creates new export directories with mode `0700` and files with `0600`, subject to the process umask. It does not change existing directory permissions. Review the content before sharing or committing it.
 
 Deleting a session removes its transcript entries through SQLite foreign-key cascade along with the rest of that session's persisted state. The persistence queue uses a delete barrier so stale in-flight saves cannot recreate the deleted session.
 
@@ -107,7 +109,4 @@ provider.
 
 ### Upgrade and backup guidance
 
-Release upgrades can add SQLite schema and durable evidence fields. Back up
-`~/.zarlcode/state.db`, credential-vault files, and workspace exports before upgrading or
-downgrading. Migration 00045 adds durable tool-result handles. Older binaries should not be
-expected to understand every newer replay, accounting, or observation record.
+Stop zarlcode before copying `~/.zarlcode/state.db` and its SQLite sidecars, or use a consistent SQLite backup. Keep `master.kdf` with the database when credential protection is enabled. Back up workspace plans and exports separately. Migration 00045 adds durable tool-result handles; older binaries may not understand newer replay, accounting or observation records.

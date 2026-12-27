@@ -14,7 +14,7 @@ tool call" and "Go code ran". It is deliberately small.
 - `tools.ReadManifest` declares an inspection tool eligible for single calls and parallel read batches. Declare workspace access and scope separately.
 - `tools.ExclusiveManifest` describes an effect that needs an explicit host grant. A foreground shell command can participate in an [ordered group](/zarlmono/code-tools/#ordered-foreground-checks) without getting permission to run concurrently. Anchored edits remain single calls.
 
-The host narrows these declarations against the local registry, active mode and task scope. The runner renders its prompt and provider tools from the same filtered catalogue. Models receive direct definitions and the allowed inner signatures in `program`'s description, not the internal manifest itself. Check the current roster rather than relying on earlier turns.
+The host narrows these declarations against the local registry, active mode and task scope. Tool input schemas remain stable; policy changes which tools and nested calls are exposed or admitted, not their argument shapes. The runner renders its prompt and provider tools from the same filtered catalogue. Models receive direct definitions and the allowed inner signatures in `program`'s description, not the internal manifest itself. Check the current roster rather than relying on earlier turns.
 
 ## The interface
 
@@ -118,11 +118,7 @@ reject: literal newlines inside string values, trailing commas,
 single quotes, unquoted keys, and missing closers when `max_tokens`
 truncates mid-object — including mid-*string*, the most common cut.
 
-`zkit/ai/llm/repair` runs a cascade of fixes ordered least-invasive
-first, retrying the parse after each step. The first parseable
-result wins; total failure surfaces as a validation message telling
-the model exactly which fixes to apply, rather than an opaque error.
-The test corpus doubles as the regression set for cascade ordering.
+`zkit/ai/llm/repair` handles malformed raw JSON at the provider/decoder boundary with a least-invasive cascade; it is not the schema guardrail. Once arguments are decoded into a map, the [schema guardrail](/zarlmono/guardrails/#schema--validate-before-dispatch) validates them against `ToolSpec.Parameters` before dispatch, rejecting missing required fields, wrong types and invalid enum values rather than repairing field names. The test corpus covers repair ordering.
 
 ## Fallback extraction from text
 

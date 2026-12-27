@@ -120,14 +120,16 @@ the agent can see.
 
 ![The file viewer](/zarlmono/zarlcode-fileviewer.gif)
 
-## Plan and build mode
+## Plan and Build mode
 
-Press **`Shift+Tab`** to toggle between **build** mode (the default —
-full tool surface) and **plan** mode. In plan mode the UI tint shifts,
-the agent's tool surface goes read-only, and it produces a structured,
-reviewable plan instead of editing. Toggle back to build when the plan
-looks right. Open the **Plan browser** with `Ctrl+P` to review live and saved
-plans (the latter persist under `.zarlcode/plans/`).
+Press **`Shift+Tab`** to toggle between **Build** (the session default) and
+**Plan**. Plan tints the UI and allows inspection and dedicated plan artifacts,
+not shell execution or arbitrary edits; Build tools remain subject to the
+request's authority and policy. For an authorized implementation, the agent can
+also switch workflows with `set_mode` when available. Open the **Plan browser**
+with `Ctrl+P` to review live and saved plans (the latter persist under
+`.zarlcode/plans/`). See [Safety and workspace access](/zarlmono/zarlcode-safety/)
+for the dispatch boundary and transition rules.
 
 ![Plan mode](/zarlmono/zarlcode-planmode.gif)
 
@@ -140,9 +142,12 @@ plans (the latter persist under `.zarlcode/plans/`).
   help, settings, model and theme pickers, session naming, plan and tool-history panes,
   the file viewer, copying the latest assistant response, and Markdown session export.
 - **`Ctrl+N`** names or renames the active session; `/name <label>` does the same.
-- **`Ctrl+Shift+C`** copies the latest assistant response. `/export [path]` writes the
-  canonical transcript as Markdown; without a path it uses `.zarlcode/exports/` in the
-  current workspace and never overwrites an existing export.
+- **`Ctrl+Shift+C`** copies the latest assistant response. `/export [path]` is a
+  user-invoked TUI command that writes the canonical transcript as Markdown,
+  not a grant of agent workspace-write permission. Without a path it uses
+  `.zarlcode/exports/` in the current workspace; an explicit relative path is
+  relative to that workspace, and an absolute path may be outside it. Exports
+  never overwrite an existing file (default names get a suffix on collision).
 - **Settings → interface → notification sounds** controls terminal bells: `off`,
   `completion` (the default), or `all` to also ring as plan steps complete.
 - While a turn is active, zarlcode best-effort inhibits operating-system sleep on Linux

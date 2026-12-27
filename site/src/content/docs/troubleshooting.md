@@ -51,7 +51,9 @@ Older `master.key` credential data is unsupported; the application does not sile
 
 ## The agent plans but does not edit
 
-Check the current mode. **Plan mode is read-only**: it is for investigation and a proposal, not file edits or shell execution. Inspect the proposal with **`Ctrl+P`**. If you want it executed, switch to Build with **`Shift+Tab`** and give the task a clear scope.
+Check the mode in the TUI. `Ctrl+P` opens the progress checklist and saved plans; updating that checklist does not switch modes. Plan permits inspection and plan artifacts, but blocks general edits and shell execution even if those tools are visible.
+
+If you asked for a review or plan only, explicitly request implementation when ready. The root agent can request Build with `set_mode` when available, or you can press `Shift+Tab` yourself. An automatic change takes effect on the next model request. Neither route can lift an inherited read-only restriction.
 
 If a Build-mode tool is refused, read the reported policy reason. Narrow the requested operation or use an allowed workflow rather than trying to evade the guardrail. Build mode still runs with your user privileges; it is not blanket permission to modify unrelated files or external systems.
 

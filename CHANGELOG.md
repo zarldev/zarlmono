@@ -9,10 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add a policy-aware execution surface built from typed tool manifests, capabilities, usage classifications, and explicit request policy. Plan mode remains read-only; Build mode now exposes only the tools and operations admitted by the active policy.
-- Add ordered `call_many` batches for permitted foreground shell work, with tracked processes, bounded output, task ownership, and fair admission for overlapping workspace operations.
-- Add durable route and protocol editors, model-target preparation, rate-card launch policy, and inspection surfaces for provider, inference, compaction, auxiliary, and child-task observations.
-- Add quick-action, quick-ask, home, lab, proposal, scene, and task CLI workflows alongside the TUI.
+- Use typed tool manifests and request policy to check calls at dispatch. Plan and Build can show the same tools. Plan permits inspection, bounded collaboration and saved plan artifacts, but blocks general edits and shell execution.
+- Let the root agent switch between Plan and Build during an authorized task. A mode change cannot lift a read-only restriction. `Shift+Tab` remains the manual override.
+- Group independent foreground shell checks and related reads in one `call_many` when **program foreground bash** is enabled. A shell entry makes the entire group run in order, not in parallel.
+- Configure LiteLLM route protocols and cache markers in the provider editor. Use `--protocol` and `--rate-card` for the initial target without changing saved settings.
+- Add `zarlcode quick-ask` for newline-delimited JSON clients. `--capabilities` reports the protocol version; local actions require `--allow-actions`.
 - Add durable replay verification, paged transcript append, tool-result handles, cache-policy persistence, session-copy support, and migration 00045.
 - Add first-class headless, child, auxiliary, compaction, and independent inference accounting with retry snapshots, recorded evidence, and validation diagnostics.
 - Add Google Interactions streaming and continuation support, OpenAI/Codex input-fidelity handling, provider observations, and interrupted-usage capture.
@@ -25,8 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep canonical session transcripts separate from compactable provider context while preserving drafts, interruptions, plans, diffs, tool results, usage, and lifecycle evidence across resume and compaction.
 - Align prompts, agent guidance, and workflow documentation with the policy surface, bounded orchestration, ordered batches, and visible verification workflow.
 - Extend provider routing and pricing metadata for model capabilities, cache policies, reasoning controls, protocol selection, and child targets.
-
-- Update the documentation site to Astro 7.5.3 with patched transitive dependencies; site builds, browser checks, and the high-severity npm audit now pass without vulnerabilities.
+- Update the documentation site to Astro 7.5.3 and Starlight 0.43.3.
 
 ### Fixed
 
@@ -34,12 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent stale replay links, stale admissions, duplicate provider accounting, and recovery paths from inventing successful work.
 - Bound checkpoint and transcript work by session size and avoid recursive replay-blob copies through SQLite.
 - Preserve structured Codex inputs and reject unsupported input parts before credentials are requested.
+- Create session exports, logs and files recreated from checkpoints with owner-only permissions on POSIX systems. Existing workspace files retain their modes.
+- Attribute judge requests to the model resolved by the provider registry, including its default when no model was supplied or inherited.
 
 ### Upgrade notes
 
 - Back up `~/.zarlcode/state.db`, credential-vault files, and workspace session data before upgrading or downgrading. This release adds SQLite migration 00045 and new durable replay, accounting, and observation fields.
-- Consumers of zkit should upgrade the matching zkit release together with zarlcode; the runner, tool, provider, and accounting contracts have expanded.
-- Review the updated [safety and workspace access guide](/zarlmono/zarlcode-safety/), [sessions and transcripts guide](/zarlmono/sessions-transcripts/), and [provider guide](/zarlmono/providers/) before enabling new execution or routing policies.
+- Build from source with Go 1.27.5 or later. Binary installations do not require a Go toolchain.
+- Review the [safety and workspace access guide](https://zarldev.github.io/zarlmono/zarlcode-safety/), [sessions and transcripts guide](https://zarldev.github.io/zarlmono/sessions-transcripts/), and [provider setup guide](https://zarldev.github.io/zarlmono/zarlcode-providers/) before enabling new execution or routing policies.
 
 ## [zkit/v0.27.0] — 2026-12-27
 
@@ -55,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
-- Upgrade zkit and zarlcode together when using the workspace application. Source consumers should review runner event, provider observation, tool-manifest, and accounting interfaces before upgrading.
+- zkit v0.27.0 requires Go 1.27.5 or later. Review the [tool manifest](https://zarldev.github.io/zarlmono/tools/#tool-manifests) and [provider](https://zarldev.github.io/zarlmono/providers/) contracts when updating a host. Applications using an injected Gemini client for Interactions must select `v1beta` explicitly.
 
 ## [Unreleased]
 

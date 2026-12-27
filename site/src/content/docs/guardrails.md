@@ -5,10 +5,10 @@ description: Middleware on tool dispatch — each one targets a failure mode obs
 
 The runner consumes tools through a `ToolSource`.
 `guardrails.NewGuardedSource(inner, guards...)` wraps the source so
-every dispatch flows through a middleware chain. A guardrail can
-repair arguments before dispatch, reject a call with a corrective
-message, or annotate the result with an advisory the model sees next
-turn.
+every dispatch flows through a middleware chain. A guardrail can reject
+an invalid call before dispatch or annotate its result with an advisory
+for the model's next turn. JSON repair happens separately, before schema
+validation.
 
 Two principles:
 
@@ -19,21 +19,14 @@ Two principles:
 - **Per-task state, no globals.** Stateful guardrails key their
   buckets by task ID from ctx and drop them when the task ends.
 
-Guardrails run in registration order; later ones see the output of
-earlier ones. Seven guardrails ship in the production chain, in a
-fixed order assembled by `coderunner`. Each one either inspects and
-rejects *before* dispatch, annotates the result *after*, or both.
+The production chain is composed by `sourcechain.New` through `coderunner.GuardedSource`: schema first, optional plan-first, then `guardrails.PostSchemaGuardrails(deps)` in its fixed order. Optional read-before-write and test-edit slots, configured verifiers, and consumer-supplied extras change the roster. Guards run in registration order; later ones see the output of earlier ones. A guard may reject *before* dispatch, annotate a result *after*, or both.
 
-[Tool manifests](/zarlmono/tools/#tool-manifests) limit what `program` can request. They do not replace dispatch checks. An [ordered shell group](/zarlmono/code-tools/#ordered-foreground-checks) is preflighted before execution, then each command passes through the guarded tool. This is not a transaction: a later denial does not undo earlier effects.
+[Tool manifests](/zarlmono/tools/#tool-manifests) limit what `program` can request; they do not replace dispatch checks. An [ordered shell group](/zarlmono/code-tools/#ordered-foreground-checks) is preflighted before execution, then each command passes through the guarded tool. This is not a transaction: a later denial does not undo earlier effects.
 
 ## The roster
-### Schema — repair, then name the field
+### Schema — validate before dispatch
 
-Validates tool-call args against the tool's JSON Schema. On
-mismatch it tries cheap repairs first (snake_case↔camelCase key
-renames, string→int coercion); what can't be repaired comes back as
-a validation error naming the failing field — "expected `path`, got
-`file_path`" beats "args invalid" by a full retry.
+The schema guardrail validates decoded tool-call arguments against the tool's current `ToolSpec.Parameters` before dispatch. Missing required fields, wrong types and out-of-enum values produce validation errors. It does **not** rename keys or coerce strings to integers. [Raw JSON repair](/zarlmono/tools/#json-repair) happens separately at the provider/decoder boundary; a decoded but schema-invalid call is rejected.
 
 ### Shell policy — don't erase the world
 
@@ -69,73 +62,30 @@ so the cap can't be brute-forced. The spawn budget exists because
 large models discover fan-out and immediately rate-limit themselves
 into the ground.
 
-### Test edit — a note, not a wall
+### Test edit — advisory or strict
 
-Editing a test file appends an advisory to the result. Interactive
-sessions treat it as information (you might *want* the test
-changed); headless eval runs pair it with a system-prompt rule
-against test edits, making the guardrail a safety belt. Pick the
-slot at construction: `NewTestEditAdvisory` only annotates;
-`NewTestEditStrict` rejects the edit outright.
+Editing a test file can append an advisory or be refused, depending on
+which optional slot the host configures. `NewTestEditAdvisory` only
+annotates; `NewTestEditStrict` rejects the edit outright. Interactive
+and headless consumers can select different policies.
 
-### Improvement — verifiers after every edit
+### Improvement — configured verifiers after edits
 
-After a code-modifying call (`edit`, `write`), run
-language verifiers against the **packages the agent actually
-touched** — never the whole module:
-
-- a vet-level check, always on: sub-second, catches syntax and
-  obvious semantic errors before the model builds on top of them
-- a test verifier, opt-in (auto-enabled headless): slower, catches
-  regressions
-
-Failures surface as validation results the model reacts to on its
-next iteration — the feedback loop that turns "compiles in the
-model's imagination" into "compiles".
-
-Scoping to touched packages is load-bearing: full-module verification
-on a big repo sends the model chasing pre-existing, unrelated
-failures it didn't cause and can't fix.
-
-The improvement guardrail doesn't know any language itself — it
-delegates to whatever `Verifier` values you hand it. Two ship in the
-box, and both are plain struct values you pass into the constructor:
-
-- **`&guardrails.GoVerifier{}`** — runs `go vet` against only the
-  packages the agent touched. Sub-second, catches syntax and obvious
-  semantic errors.
-- **`&guardrails.GoTestVerifier{}`** — runs `go test` against the
-  touched packages. Slower but catches regressions. Auto-enabled in
-  headless eval runs; opt-in interactively.
-
-Both surface failures as validation results the model reacts to on
-its next iteration — the feedback loop that turns "compiles in the
-model's imagination" into "compiles on disk." Implement the
-`Verifier` interface (`Extensions`, `Verify`) to add a language.
+The improvement guardrail checks touched packages after code-modifying calls when the host supplies language `Verifier` values. Standard guardrail dependencies do **not** enable a language verifier by default. A caller may configure `&guardrails.GoVerifier{}` for `go vet` and `&guardrails.GoTestVerifier{}` for `go test`; neither is implied by a read manifest or the chain itself. Failures return validation results the model can act on. Verification is scoped to touched packages rather than the whole module. Implement `Verifier` (`Extensions`, `Verify`) to add a language.
 
 ## The chain, assembled
 
-The production chain in its canonical order. `coderunner` builds this
-for you — `guardrails.PostSchemaGuardrails(deps)` returns the
-post-schema set, and `coderunner.GuardedSource` wires it over a tool
-source. The explicit form is shown here so the order and arguments
-are visible:
+`coderunner.GuardedSource` composes `sourcechain.New` over the supplied pipeline and base source. Schema validation is always first; optional plan-first follows, then shell policy, skill hint, decompose, fan-out, optional read-before-write, optional test edit, improvement, and configured extras. A host chooses the optional slots and verifiers through `guardrails.Deps`:
 
 ```go
-import "github.com/zarldev/zarlmono/zkit/ai/tools/code"
-
-source := guardrails.NewGuardedSource(registry,
-    guardrails.NewSchemaGuardrail(registry),               // repair malformed args
-    guardrails.NewShellGuardrail(code.ToolNameBash),       // reject destructive patterns
-    guardrails.NewSkillHintGuardrail(skillLookup),         // nudge to read skills
-    guardrails.NewDecomposeGuardrail(0),                   // break repetition loops
-    guardrails.NewFanoutGuardrail(limits),                 // cap exploration budgets
-    guardrails.NewTestEditAdvisory(),                      // note test-file edits (or …Strict)
-    guardrails.NewImprovementGuardrail(workspaceRoot, nil, // verify after every edit
-        &guardrails.GoVerifier{},                          // go vet on touched packages
-        &guardrails.GoTestVerifier{},                      // go test on touched packages
-    ),
-)
+deps := coderunner.StandardGuardrailDeps(workspaceRoot, guardrails.NewTestEditAdvisory())
+deps.SkillLookup = skillLookup
+deps.Verifiers = []guardrails.Verifier{&guardrails.GoVerifier{}} // opt in to Go vet
+source, names, err := coderunner.GuardedSource(registry, deps, sourcechain.Pipeline{})
+if err != nil {
+    return err
+}
+_ = names // guardrail names for observability
 r := runner.New(client, runner.WithTools(source))
 ```
 

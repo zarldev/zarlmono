@@ -3,10 +3,7 @@ title: Architecture
 description: The layered package map, the dependency direction, and where the seams are.
 ---
 
-zkit is the substrate beneath the applications in this repo.
-Everything here runs in real sessions daily; nothing is speculative
-API design. The packages are layered — each one is usable without the
-ones above it, and dependencies only ever point **downward**.
+zkit supplies the agent runtime, provider adapters and infrastructure shared by the applications. The diagram groups packages by responsibility; a host can use individual packages without adopting the entire stack.
 
 ## The stack
 
@@ -32,6 +29,8 @@ ones above it, and dependencies only ever point **downward**.
     <a class="arch-cell" href="/zarlmono/guardrails/">guardrails<small>dispatch middleware</small></a>
     <a class="arch-cell" href="/zarlmono/compaction/">compact<small>history shrinking</small></a>
     <a class="arch-cell" href="/zarlmono/spawn/">tools/spawn<small>sub-agents</small></a>
+    <a class="arch-cell" href="/zarlmono/code-tools/#ordered-foreground-checks">tools/program<small>bounded tool calls</small></a>
+    <a class="arch-cell" href="/zarlmono/tools/#tool-manifests">policy<small>request limits</small></a>
     <a class="arch-cell" href="/zarlmono/sandboxing/">sandbox<small>Landlock + netns</small></a>
     <a class="arch-cell" href="/zarlmono/sandboxing/">shellpolicy<small>command vetting</small></a>
     <a class="arch-cell" href="/zarlmono/foundation/">profile<small>persona presets</small></a>
@@ -86,17 +85,19 @@ ones above it, and dependencies only ever point **downward**.
 
 </div>
 
-The runner never imports an application; `zkit/ai/*` never imports
-`zkit/agent/*`. Take any horizontal slice and it stands alone — if
-you only want the tool system, take the tool system.
+The runner does not import the application. A host such as zarlcode combines the registry, [tool manifests](/zarlmono/tools/#tool-manifests) and request policy. The catalogue describes available calls; the host checks permission at dispatch. A tool can stay visible across a workflow change even when the new mode blocks its use.
+
+The [computer packages](https://github.com/zarldev/zarlmono/tree/main/zkit/agent/computer) support typed browser observations and latest-frame control. A host can bind an authorized window on a controlled X11 display. This does not give a model access to the user's desktop.
 
 ## Putting it together
 
-A production agent is the runner plus whichever layers you opt into.
-Each is one option on `runner.New`:
+This example takes an existing workspace and a verification function. The caller owns the workspace and supplies the context. Passing `nil` for the process manager keeps shell commands in the foreground. The sample guardrails are not a sandbox; use an isolated workspace and an appropriate [shell sandbox](/zarlmono/sandboxing/) before running model-selected commands.
 
 ```go
+package example
+
 import (
+	"context"
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
@@ -109,45 +110,34 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
-provider := anthropic.NewProvider(apiKey)
-
-// the standard coding toolset: read, write, edit, bash, grep, ls, plan
-ws, _ := code.NewWorkspace(root)
-reg := tools.NewRegistry()
-coderunner.RegisterStandardTools(reg, ws, code.NewProcessManager(ws))
-
-// guardrails wrap the registry — a GuardedSource is itself a ToolSource
-guarded := guardrails.NewGuardedSource(reg,
-	guardrails.NewSchemaGuardrail(reg),                                  // repair malformed args
-	guardrails.NewShellGuardrail(code.ToolNameBash),                    // reject destructive shell
-	guardrails.NewFanoutGuardrail(map[tools.ToolName]int{               // cap exploration
-		code.ToolNameRead: 30, code.ToolNameGrep: 30,
-	}),
-)
-
-r := runner.New(runner.ClientFromProvider(provider),
-	runner.WithTools(guarded),
-	runner.WithPromptText(systemPrompt),
-	runner.WithCompactor(compact.NewTiered(ctxWindow)),      // shrink history under pressure
-	runner.WithMaxIterations(40),
-	runner.WithToolTimeout(60*time.Second),
-)
-
-// drive it to a verified outcome instead of trusting "done"
-goal, watcher := pursue.Until(testsPass, "tests still failing — read the output and fix")
-out, _ := pursue.Drive(ctx,
-	pursue.NewRequest(r.Run, runner.TaskSpec{Prompt: task},
-		pursue.WithGoal(goal), pursue.WithWatcher(watcher)),
-	pursue.WithMaxAttempts(4),
-)
+func Run(ctx context.Context, ws code.Workspace, apiKey, task string, testsPass func() bool) pursue.Outcome {
+	provider := anthropic.NewProvider(apiKey)
+	reg := tools.NewRegistry()
+	coderunner.RegisterStandardTools(reg, ws, nil)
+	guarded := guardrails.NewGuardedSource(reg,
+		guardrails.NewSchemaGuardrail(reg),
+		guardrails.NewShellGuardrail(code.ToolNameBash),
+		guardrails.NewFanoutGuardrail(map[tools.ToolName]int{
+			code.ToolNameRead: 30, code.ToolNameGrep: 30,
+		}),
+	)
+	r := runner.New(runner.ClientFromProvider(provider),
+		runner.WithTools(guarded),
+		runner.WithPromptText("Make the requested change and verify it."),
+		runner.WithCompactor(compact.NewTiered(128_000)),
+		runner.WithMaxIterations(40),
+		runner.WithToolTimeout(60*time.Second),
+	)
+	goal, watcher := pursue.Until(testsPass, "Tests still failing. Inspect the output and fix the failure.")
+	return pursue.Drive(ctx,
+		pursue.NewRequest(r.Run, runner.TaskSpec{Prompt: task},
+			pursue.WithGoal(goal), pursue.WithWatcher(watcher)),
+		pursue.WithMaxAttempts(4),
+	)
+}
 ```
 
-Strip any line and it still runs — no guardrails, no compactor, no
-pursue is a valid agent, just a barer one. Each page in this section
-covers one of those layers in depth. For a coding agent specifically,
-`coderunner.GuardedSource` assembles the whole standard chain in one
-call — it's what zarlcode and the eval harness both use, so they
-can't drift.
+`pursue.Drive` returns a single outcome. Check `out.Status()` as well as `out.Err()`: a run can exhaust its attempts without an error. For the shared coding-agent policy chain, see `coderunner.GuardedSource` and the [guardrails guide](/zarlmono/guardrails/).
 
 ## Extending it
 

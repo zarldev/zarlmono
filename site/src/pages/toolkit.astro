@@ -11,7 +11,7 @@ if (!wiring) throw new Error('Quickstart runner excerpt not found; update the to
 const code = wiring.split('\n').map((line) => line.replace(/^\t/, '')).join('\n');
 const packages = [
   { name: 'runner', category: 'RUN LOOP', text: 'Calls the model, runs the tools it requests, and reports why the task stopped.', href: 'runner/' },
-  { name: 'tools', category: 'TOOL API', text: 'Defines the tools a model can call, their arguments, and the results returned to it.', href: 'tools/' },
+  { name: 'tools', category: 'TOOL API', text: 'Defines argument schemas, results and manifests for direct and nested tool calls.', href: 'tools/' },
   { name: 'providers', category: 'MODEL CLIENTS', text: 'Connects hosted and local model APIs to the runner.', href: 'providers/' },
   { name: 'guardrails', category: 'TOOL CHECKS', text: 'Checks tool arguments and shell commands, and sends errors or advice back to the model.', href: 'guardrails/' },
   { name: 'compact', category: 'CONTEXT', text: 'Summarizes or trims model history to keep requests within the context limit.', href: 'compaction/' },

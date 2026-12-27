@@ -15,9 +15,10 @@ cd /path/to/your/workspace
 zarlcode
 ```
 
-From a source checkout, use `go tool task zarlcode` or `go run ./zarlcode/cmd`.
-The `go install` package currently produces a binary named `cmd`, so use a release,
-Homebrew, or the task from a checkout instead.
+From a source checkout with Go 1.27.5 (the version in the root `go.mod`), use
+`go tool task zarlcode` or `go run ./zarlcode/cmd`. The `go install` package
+currently produces a binary named `cmd`, so use a release, Homebrew, or the
+task from a checkout instead.
 
 On an ordinary launch, zarlcode creates its local home and workspace state as needed.
 You do not need to run `zarlcode init` or set a credential with a CLI command before
@@ -62,10 +63,11 @@ unlock, and backup model.
 
 ![Saving a provider key through the TUI](/zarlmono/zarlcode-onboarding-provider.gif)
 
-After setup, type a task in the composer and press `Enter`. Sessions open in Build mode,
-so press **`Shift+Tab`** first when you want a read-only investigation and plan. Review the
-proposal, then press `Shift+Tab` again to let the agent build. The next page walks through
-that loop: [Your first workflow](/zarlmono/zarlcode-workflow/).
+After setup, type a task in the composer and press `Enter`. Sessions open in Build
+mode; use **`Shift+Tab`** before an inspect-only investigation or plan-only request.
+The agent may switch workflows for an authorized implementation when `set_mode`
+is available, without gaining new authority. See [Your first workflow](/zarlmono/zarlcode-workflow/)
+for the loop and [Safety and workspace access](/zarlmono/zarlcode-safety/) for mode rules.
 
 If you have already configured zarlcode, launch opens the usual intro screen: enter a
 new task or select a saved local session to resume. [Sessions and transcripts](/zarlmono/sessions-transcripts/)

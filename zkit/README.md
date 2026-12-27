@@ -30,7 +30,7 @@ zarlcode init
 zarlcode
 ```
 
-From a source checkout, use `go tool task zarlcode` to build and install the binary as `zarlcode`.
+Building v0.27.0 from source requires Go 1.27.5 or later. Run `go tool task zarlcode` from the monorepo root to build and install the terminal application.
 
 For the library, add zkit to your Go module:
 
@@ -216,6 +216,9 @@ because the local implementation is considered low quality.
 | `agent/guardrails` | Pre/post tool-call validation and policy: schema checks, shell policy, fan-out, decomposition, improvement loop, test-edit guidance, and related safeguards. |
 | `agent/compact` | Conversation compaction strategies: structural trimming, LLM summaries, adaptive pressure handling, and executive orchestration. |
 | `agent/coderunner` | Production code-agent toolset assembly shared by TUI, headless, and eval surfaces. |
+| [`agent/computer`](agent/computer/README.md) | Typed browser observations, latest-frame control and optional X11 capture and input for a host-selected window. The host owns the connection; the library does not grant desktop access to a model. |
+| `agent/policy` | Request policy and limits on permitted effects. Changing workflow cannot grant authority beyond the request. |
+| `agent/tools/program` | Bounded Starlark interpreter. [Tool manifests](https://zarldev.github.io/zarlmono/tools/#tool-manifests) and host settings determine which local calls can run inside it. Read-only groups may run concurrently; a permitted shell entry orders the whole group. |
 | `agent/mcp` | Bridge formatting MCP server-pushed notifications into the runner's inject queue. |
 | `agent/checkpoint` | Transport-neutral run checkpoints plus in-memory storage. |
 | `agent/hitl` | Human-in-the-loop review requests, decisions, risk levels, and approval policies. |
@@ -240,7 +243,8 @@ because the local implementation is considered low quality.
 | `ai/llm/backends` | Provider registry and backend config/build helpers. |
 | `ai/llm/openai` | OpenAI and OpenAI-compatible provider implementation. |
 | `ai/llm/anthropic` | Anthropic/Claude provider implementation. |
-| `ai/llm/google` | Gemini provider implementation. |
+| `ai/llm/google` | Gemini GenerateContent, Gemini Interactions and Vertex AI. Injected Gemini clients for Interactions must use `v1beta`. |
+| `ai/llm/litellm` | Gateway adapters with explicit protocol selection for opaque model aliases. |
 | `ai/llm/deepseek` | DeepSeek provider facade. |
 | `ai/llm/llamacpp` | llama.cpp OpenAI-compatible provider facade. |
 | `ai/llm/ollama` | Ollama OpenAI-compatible provider facade. |
@@ -250,7 +254,7 @@ because the local implementation is considered low quality.
 | `ai/llm/repair` | Tool-call JSON repair helpers. |
 | `ai/llm/templates` | Chat-template metadata and thinking-tag helpers. |
 | `ai/retrieval` | Dependency-light RAG primitives: documents, chunking, embedders, vector stores, retrievers, rerankers, in-memory search, and indexing pipeline. |
-| `ai/tools` | Tool registry, tool-call/result types, typed handlers, schemas, redaction, fallback, and MCP bridge. |
+| `ai/tools` | Tool registry, typed manifests, schemas, tool-call/result types, handlers, redaction, fallback and MCP bridge. |
 | `ai/tools/code` | Workspace-scoped file, patch, shell, process, and plan tools. |
 | `ai/tools/dynamic` | Runtime dynamic/binary tool registration and MCP connection tools. |
 | `ai/tools/fetch` | HTTP/browser-backed web fetch tool. |
@@ -356,6 +360,8 @@ submodule tag form:
 ```text
 zkit/vX.Y.Z
 ```
+
+Consumers use a plain version suffix such as `github.com/zarldev/zarlmono/zkit@v0.27.0` once that version is published. Maintainers [release zkit first](../CONTRIBUTING.md#maintainer-releases), verify the module through the Go proxy, then update and test the consumer pin with `GOWORK=off`. A working monorepo build alone does not verify that pin.
 
 Before `v1`, APIs may evolve. Stable-tier packages should avoid unnecessary
 breaking changes, and downstream migrations should happen in the same monorepo

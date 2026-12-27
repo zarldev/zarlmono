@@ -5,7 +5,7 @@
 **The Go-native agent monorepo — zarlcode / zkit**
 
 [![ci](https://github.com/zarldev/zarlmono/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zarldev/zarlmono/actions/workflows/ci.yml)
-[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8.svg)](https://go.dev/)
+[![Go 1.27.5](https://img.shields.io/badge/Go-1.27.5-00ADD8.svg)](https://go.dev/)
 [![license MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![docs](https://img.shields.io/badge/docs-zarldev.github.io%2Fzarlmono-8B5CF6)](https://zarldev.github.io/zarlmono)
 
@@ -32,24 +32,21 @@
 
 ## Try zarlcode
 
+Install with Homebrew, or build from the repository root with Go 1.27.5 or later:
+
 ```bash
-# Homebrew
 brew install zarldev/tap/zarlcode
-
-# or build from source
-cd zarlmono && go tool task zarlcode
-
-# first run
-zarlcode init
-zarlcode keys set anthropic "$ANTHROPIC_API_KEY"
-zarlcode
+# Alternatively, from the checkout:
+go tool task zarlcode
 ```
+
+Run `zarlcode` in the repository you want to work on. Use `Ctrl+S` to configure a provider. New sessions start in **Build**. For a review without implementation, press `Shift+Tab` to enter **Plan** and ask for a plan only. For an authorized implementation task, the agent can switch modes itself. [See the workflow and permission boundaries](https://zarldev.github.io/zarlmono/zarlcode-safety/).
 
 ```bash
 zarlcode                               # interactive TUI
 zarlcode -continue                     # try the workspace's active session first
 zarlcode --headless --prompt-file t.md # one-shot for scripts/CI
-zarlcode keys list                     # show provider keys (masked)
+zarlcode keys list                     # list providers with stored keys, not the values
 zarlcode doctor                        # check local readiness without changing state
 zarlcode upgrade                       # self-update from GitHub Releases
 ```
@@ -91,7 +88,7 @@ See the [interface tour](https://zarldev.github.io/zarlmono/zarlcode-interface/)
 go get github.com/zarldev/zarlmono/zkit@latest
 ```
 
-A minimal agent is just a provider, a tool registry, and the runner:
+The example below needs `ANTHROPIC_API_KEY` and network access to run. Unlike the zarlcode CLI, this standalone program reads the key directly from its environment. It combines a provider, a tool registry and the runner:
 
 <!-- quickstart:begin -->
 ```go
@@ -146,7 +143,7 @@ func main() {
 ```
 <!-- quickstart:end -->
 
-Swap `anthropic` for `openai`, `gemini`, `deepseek`, `ollama`, or `llamacpp` — the runner stays the same. To run without a key or network:
+For a different provider, use its [adapter and constructor](https://zarldev.github.io/zarlmono/providers/) (for example, `ai/llm/google` for Gemini). The runner stays the same. To try a scripted example without a provider key or model server:
 
 ```bash
 go run -C examples ./shared_infra
@@ -163,7 +160,7 @@ Add guardrails, compaction, sandboxing, retrieval, and verified completion as op
 |---|---|---|
 | Runner | [`zkit/agent/runner`](zkit/agent/runner/) | [Streaming tool-calling loop](https://zarldev.github.io/zarlmono/runner/) |
 | Tools | [`zkit/ai/tools`](zkit/ai/tools/) | [Registry, schemas, effects, MCP](https://zarldev.github.io/zarlmono/tools/) |
-| Guardrails | [`zkit/agent/guardrails`](zkit/agent/guardrails/) | [Schema repair, shell policy, caps, verifier feedback](https://zarldev.github.io/zarlmono/guardrails/) |
+| Guardrails | [`zkit/agent/guardrails`](zkit/agent/guardrails/) | [Schema validation, shell policy, caps, verifier feedback](https://zarldev.github.io/zarlmono/guardrails/) |
 | Compaction | [`zkit/agent/compact`](zkit/agent/compact/) | [Keeping long sessions inside context](https://zarldev.github.io/zarlmono/compaction/) |
 | MCP | [`zkit/mcp`](zkit/mcp/) | Model Context Protocol client/server |
 | Vault | [`zkit/vault`](zkit/vault/) | Encrypted credential storage |

@@ -46,9 +46,26 @@ prompt, or asks for a passphrase**. Configure a usable provider and any required
 before starting it. A task that requires a locked stored credential fails rather than
 waiting for input.
 
-Other headless controls include `--prompt-profile compact|standard`, `--report-file <path>`,
-`--pprof <address>`, and `--trace <path>`. Run `zarlcode --help` to see the options that
-apply to the installed version.
+`--prompt-profile compact|standard` selects the embedded Build prompt (compact is the
+default; full user overrides still win) for interactive or headless launch. Other launch
+controls include `--report-file <path>` (headless JSON report), `--pprof <address>`,
+and `--trace <path>`. Run `zarlcode --help` for the installed version's launch flags.
+
+## Runtime protocol and explicit pricing
+
+`--protocol` selects the initial LiteLLM target's protocol for this run. Accepted
+values are `chat_completions`, `responses`, `anthropic_messages`, and
+`generate_content`. Omit it to keep the adapter default. It is not a persisted
+provider setting or a flag for `quick-ask`/`keys`.
+
+`--rate-card <path>` reads an explicit local JSON estimate policy for the initial
+target only. The file must match the effective provider, model, exact base URL and
+actual selected protocol; it is not a gateway price discovery mechanism. Binding
+currently requires a proven LiteLLM selected protocol, so native providers with
+unknown actual protocols are rejected. It is not persisted or carried to later
+manual target switches. Paths are relative to the launch directory unless absolute;
+there is no `~` or environment-variable expansion. An explicitly empty path is an
+error. Treat the policy as an estimate, not proof of billing.
 
 ## Initialize without launching
 
@@ -56,9 +73,9 @@ apply to the installed version.
 zarlcode init
 ```
 
-`zarlcode init` idempotently materializes the same local home and workspace files as a
-normal launch, but does not open the TUI. It is useful for controlled automation; a normal
-interactive first run does this work automatically.
+`zarlcode init` creates missing `skills/`, `tools/` and `hooks/` directories under
+`~/.zarlcode/`. It does not initialize the current workspace, open the database or
+start the TUI. A normal launch prepares both home and workspace directories.
 
 ## Credentials outside the TUI
 
@@ -66,19 +83,36 @@ The `keys` subcommands are the advanced alternative to the Providers panel:
 
 ```bash
 zarlcode keys list
-zarlcode keys set <provider> <key>
-zarlcode keys oauth claude-code
-zarlcode keys oauth openai-codex
 zarlcode keys protect status
 ```
 
-Key values are global and `keys list` masks them. The first secret write sets up
-passphrase protection by default. `keys protect status`, `keys protect on`, and
-`keys protect off` manage the protection mode; `off` is an explicit plaintext-storage
-opt-out. Read [Providers and credentials](/zarlmono/zarlcode-providers/) first and keep
-backups of `state.db` and `master.kdf` when protection is enabled.
+`keys` also supports `set <provider> <key>`, `delete <provider>` (or `rm`),
+`oauth <provider>`, and `protect on|off`. Supply secrets through an appropriately
+protected interactive workflow; putting a key on a shell command line can expose it
+in shell history or process listings.
 
-Run `zarlcode keys --help` for the supported providers and protection operations.
+Key values are global; `keys list` displays provider names, not secret values. The
+first secret write sets up passphrase protection by default. `keys protect status`,
+`keys protect on`, and `keys protect off` manage protection; `off` is an explicit
+plaintext-storage opt-out. Read [Providers and credentials](/zarlmono/zarlcode-providers/)
+first and back up `state.db` with `master.kdf` when protection is enabled.
+
+`keys` has no `--help` handler: consult `zarlcode --help` for launch flags, or use
+the command forms above.
+
+## Quick ask for desktop integrations
+
+`zarlcode quick-ask --capabilities` prints `quick-zarl-v3` and exits without reading
+a request or opening a provider. `zarlcode quick-ask` reads one JSON object on the
+first stdin line with a nonempty `messages` array of `role`/`content` pairs (`user`
+or `assistant` roles with present string content), ending in a nonblank user message,
+and optional `preferences` (up to 2,000 UTF-8 bytes). It writes newline-delimited JSON
+strings, with object frames for activity or a work handoff. Only exit status zero
+means a complete answer. It uses the configured provider and is separate from the
+TUI/headless launch flags.
+
+Local actions are disabled by default; `zarlcode quick-ask --allow-actions` opts in
+to supported local actions for that invocation. Do not use it with untrusted requests.
 
 ## Diagnose and update
 
@@ -97,7 +131,7 @@ as a substitute for reviewing a source checkout's own update process.
 
 ## More detail
 
-Run `zarlcode --help` and a subcommand's `--help` for the authoritative flag and exit
-status behavior of your installed version. For normal interactive use, return to
+Run `zarlcode --help` for launch flags. Operational subcommands dispatch before
+launch flag parsing and do not necessarily accept `--help`. For interactive use, see
 [First run and onboarding](/zarlmono/zarlcode-onboarding/) or
 [Your first workflow](/zarlmono/zarlcode-workflow/).

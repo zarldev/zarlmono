@@ -11,20 +11,19 @@ tools", which is the model's *opinion*.
 `zkit/agent/pursue` separates the two questions. You define a
 **Goal** — a predicate over the real world: files on disk, tests
 passing, an HTTP endpoint returning 200 — and `pursue.Drive`
-re-drives attempts until the goal holds or the budget runs out. Each
-re-drive feeds the previous conversation plus your feedback back to
-the model, so it sees its own history and the correction.
+re-drives attempts until the goal holds or the budget runs out. By default,
+feedback becomes the next prompt without carrying over the previous conversation.
 
 ## The shape
 
 ```go
-import "github.com/zarldev/zarlmono/zkit/agent/pursue"
+// Given ctx, a runner r, a prompt, and a func() bool named worldIsFixed:
 
 // A goal over world state: done when the test file exists AND tests pass.
 goal, watcher := pursue.Until(worldIsFixed,
 	"tests still failing — read the failure output and try again")
 
-out, err := pursue.Drive(ctx,
+out := pursue.Drive(ctx,
 	pursue.NewRequest(r.Run,
 		runner.TaskSpec{ID: "fix-build", Prompt: prompt},
 		pursue.WithGoal(goal),
@@ -36,7 +35,7 @@ out, err := pursue.Drive(ctx,
 switch out.Status() {
 case pursue.Statuses.SUCCEEDED: // goal held — verified, not claimed
 case pursue.Statuses.GAVEUP:    // attempts exhausted
-case pursue.Statuses.ERRORED:   // an attempt failed hard
+case pursue.Statuses.ERRORED:   // inspect out.Err() for the cause
 }
 ```
 
@@ -87,12 +86,7 @@ hit a health endpoint), build the watcher yourself with
 
 ## Feedback is the steering wheel
 
-On a not-done verdict, the harness re-drives: the previous attempt's
-messages become the next attempt's context, and your feedback string
-becomes the prompt. Specific feedback dramatically outperforms
-generic — "the top post is not upvoted yet; if a login screen
-appeared, call hn_login then hn_upvote_top" gives the model its next
-move, "try again" gives it nothing.
+By default the next attempt sees only your feedback as its prompt. Include the task and the remaining failure, for example: “Fix the CSV importer. Empty fields still fail `TestEmptyField`.” To carry over prior messages as well, pass `pursue.WithContextThreader(pursue.ThreadFullTranscript())` to `Drive`.
 
 `pursue.WithOnAttempt(func(report pursue.AttemptReport) { … })`
 surfaces per-attempt progress (number, label, outcome) so a long
@@ -106,9 +100,4 @@ machinery without an oracle. Headless one-shots are exactly this.
 
 ## Why this matters in practice
 
-In SWE-bench-style evaluation, single-shot agent runs plateau well
-below what the same model achieves under verified re-drives — most
-"failures" are near-misses the model can fix when told *what* is
-still broken by something that actually checked. The harness is the
-difference between "the model thinks it fixed the bug" and "the
-fail-to-pass tests pass."
+For a [SWE-bench evaluation](/zarlmono/swebench-eval/), the goal can check the fail-to-pass tests rather than trusting the model's final message. Check `out.Verified` to distinguish a successful world-state check from a run that simply reached `TerminalCompleted`.
