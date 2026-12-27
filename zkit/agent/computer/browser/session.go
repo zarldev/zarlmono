@@ -10,11 +10,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/google/uuid"
 
 	"github.com/zarldev/zarlmono/zkit/agent/computer"
+	"github.com/zarldev/zarlmono/zkit/agent/computer/render"
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
@@ -48,6 +51,8 @@ type Session struct {
 	headless      bool
 	scratch       *scratchDirs
 	chromeOut     syncBuffer
+	source        render.SourceID
+	sequence      atomic.Uint64
 }
 
 var (
@@ -65,6 +70,7 @@ func New(ctx context.Context, opts ...Option) (*Session, error) {
 		width:         defaultWidth,
 		height:        defaultHeight,
 		headless:      true,
+		source:        render.SourceID(uuid.NewString()),
 	}
 	for _, opt := range opts {
 		opt(s)
