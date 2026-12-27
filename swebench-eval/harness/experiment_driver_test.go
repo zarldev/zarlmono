@@ -55,7 +55,7 @@ func TestExperimentDriverLoopback(t *testing.T) {
 				ablation.Name = "no-test-edit"
 			}
 			root := trialRepository(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var mu sync.Mutex
 			var prompts []string
@@ -106,7 +106,11 @@ func TestExperimentDriverLoopback(t *testing.T) {
 			driver := &harness.ZarlcodeDriver{Provider: "loopback-fixture", Model: "fixture-model", StateDB: state,
 				Trial: trial, Ablation: ablation, EvidenceDir: evidenceDir, ExperimentRunID: "fixture-run", MaxIter: 3}
 			t.Cleanup(driver.Close)
-			result := driver.Run(ctx, harness.Task{ID: "fixture-task", RepoPath: root, BaseCommit: "HEAD", Problem: "Create answer.txt."})
+			// Bound the scripted run, not fixture database migrations or driver setup.
+			result := driver.Run(ctx, harness.Task{
+				ID: "fixture-task", RepoPath: root, BaseCommit: "HEAD",
+				Problem: "Create answer.txt.", Timeout: 10 * time.Second,
+			})
 			if result.Err != nil {
 				t.Fatal(result.Err)
 			}
