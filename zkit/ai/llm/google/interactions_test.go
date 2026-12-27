@@ -45,6 +45,7 @@ func interactionSSE(steps []string, status, usage string) string {
 func interactionProvider(t *testing.T, transport http.RoundTripper, opts ...func(*genai.ClientConfig)) *google.Provider {
 	t.Helper()
 	config := &genai.ClientConfig{APIKey: "fake-only", Backend: genai.BackendGeminiAPI, HTTPClient: &http.Client{Transport: transport}}
+	config.HTTPOptions.APIVersion = "v1beta"
 	for _, opt := range opts {
 		opt(config)
 	}

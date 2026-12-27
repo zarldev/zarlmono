@@ -121,6 +121,14 @@ func (p *Provider) runInteractions(ctx context.Context, req llm.CompletionReques
 		if err != nil {
 			return err
 		}
+		// SDK versions can omit output_text from the decoded resource. The raw
+		// canonical field must not imply missing text steps either.
+		if len(steps) == 0 && len(raw["output_text"]) != 0 {
+			var text *string
+			if err := json.Unmarshal(raw["output_text"], &text); err != nil || (text != nil && *text != "") {
+				return ErrInteractionsProtocol
+			}
+		}
 		state.status = resource.Status
 		state.usage(resource.Usage)
 		for index, value := range steps {

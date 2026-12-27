@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
@@ -136,7 +135,7 @@ func (p *Provider) codec(client *http.Client) (llm.Provider, error) {
 		}
 		return anthropic.NewProvider(p.apiKey, opts...), nil
 	case llm.ModelProtocols.PROTOCOLGENERATECONTENT:
-		provider, err := google.NewProvider(p.apiKey, google.WithBaseURL(strings.TrimRight(p.baseURL, "/")+"/"), google.WithModel(geminiModelResource(p.model)), google.WithHTTPClient(client))
+		provider, err := google.NewProvider(p.apiKey, google.WithBaseURL(strings.TrimRight(p.baseURL, "/")+"/"), google.WithModel(geminiGatewayResource), google.WithHTTPClient(client))
 		if err != nil {
 			return nil, fmt.Errorf("litellm google codec: %w", err)
 		}
@@ -146,14 +145,9 @@ func (p *Provider) codec(client *http.Client) (llm.Provider, error) {
 	}
 }
 
-// The SDK accepts a full models/ resource as well as a short native name.
-// Supply the resource explicitly so aliases starting with models/ or
-// tunedModels/ are not mistaken for SDK namespaces. Escape the opaque alias
-// as one path component; escaping dots also avoids SDK traversal heuristics
-// and URL.JoinPath normalization changing a legitimate alias.
-func geminiModelResource(alias string) string {
-	return "models/" + strings.NewReplacer(".", "%2E", "&", "%26").Replace(url.PathEscape(alias))
-}
+// LiteLLM aliases are opaque, not Gemini model resources. Let the SDK own
+// the operation and query; the gateway transport owns the alias segment.
+const geminiGatewayResource = "models/litellm-alias"
 
 // WithBaseURL sets the gateway root, optionally including a reverse-proxy path
 // prefix, but excluding protocol/version suffixes such as /v1 or /v1beta.

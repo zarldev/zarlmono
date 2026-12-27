@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/genai"
@@ -76,6 +77,9 @@ func NewProvider(apiKey string, opts ...options.Option[Provider]) (*Provider, er
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: provider.httpClient,
 	}
+	// Discovery, proxy routes and Interactions share the Gemini v1beta
+	// contract. Do not inherit an SDK default that changes the wire path.
+	cfg.HTTPOptions.APIVersion = "v1beta"
 	if provider.baseURL != "" {
 		cfg.HTTPOptions.BaseURL = provider.baseURL
 	}
@@ -167,6 +171,12 @@ func (p *Provider) streamCompletion(ctx context.Context, req llm.CompletionReque
 	config := p.buildConfig(req)
 	if err := p.applyThinkingOptions(config, req); err != nil {
 		yield(llm.CompletionChunk{}, err)
+		return
+	}
+	// Reject whitespace before the SDK can include the supplied model in
+	// its path validation error. Never normalize an invalid model name.
+	if strings.ContainsAny(p.model, " \t\r\n") {
+		yield(llm.CompletionChunk{}, fmt.Errorf("google: invalid model path: %w", llm.ErrModelNotSupported))
 		return
 	}
 	sys, contents, err := convertMessages(ctx, expandedMessages)

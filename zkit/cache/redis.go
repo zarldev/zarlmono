@@ -204,8 +204,8 @@ func (c *RedisCache[K, V]) Clear(ctx context.Context) error {
 		return nil
 	}
 
-	for iter.Next(ctx) {
-		batch = append(batch, iter.Val())
+	for key := range iter.Vals(ctx) {
+		batch = append(batch, key)
 		if len(batch) >= clearBatchSize {
 			if err := flush(); err != nil {
 				return err
@@ -232,7 +232,7 @@ func (c *RedisCache[K, V]) Len(ctx context.Context) (int, error) {
 	iter := c.client.Scan(ctx, 0, pattern, 0).Iterator()
 	count := 0
 
-	for iter.Next(ctx) {
+	for range iter.Vals(ctx) {
 		count++
 	}
 
