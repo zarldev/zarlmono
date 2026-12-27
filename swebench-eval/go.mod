@@ -11,8 +11,8 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/parquet-go/parquet-go v0.34.0
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/zarldev/zarlmono/zarlcode v0.25.0
-	github.com/zarldev/zarlmono/zkit v0.25.0
+	github.com/zarldev/zarlmono/zarlcode v0.27.0
+	github.com/zarldev/zarlmono/zkit v0.27.0
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920
 	modernc.org/sqlite v1.62.0
 )
