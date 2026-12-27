@@ -95,7 +95,7 @@ func writeSessionExportCmd(directory, filename, content string, avoidCollision b
 }
 
 func writeSessionExport(directory, filename, content string, avoidCollision bool) (string, error) {
-	if err := os.MkdirAll(directory, filesystem.ModePublicDir); err != nil {
+	if err := os.MkdirAll(directory, filesystem.ModePrivateDir); err != nil {
 		return "", fmt.Errorf("create export directory: %w", err)
 	}
 
@@ -106,7 +106,7 @@ func writeSessionExport(directory, filename, content string, avoidCollision bool
 		if suffix > 1 {
 			candidate = filepath.Join(directory, fmt.Sprintf("%s-%d%s", base, suffix, ext))
 		}
-		file, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filesystem.ModePublicFile)
+		file, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filesystem.ModePrivateFile)
 		if errors.Is(err, os.ErrExist) && avoidCollision {
 			continue
 		}

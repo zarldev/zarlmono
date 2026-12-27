@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -160,8 +161,25 @@ func TestCatalog_AddRemovePersist(t *testing.T) {
 		Spec:       tools.ToolSpec{Name: "foo", Description: "demo", Parameters: llm.Schema{Type: "object"}},
 		BinaryPath: "/tmp/foo",
 	}
+	// An unrelated sibling must never be used as a staging file.
+	if err := os.WriteFile(path+".tmp", []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.AddContext(t.Context(), entry); err != nil {
 		t.Fatalf("Add: %v", err)
+	}
+
+	if data, err := os.ReadFile(path + ".tmp"); err != nil || string(data) != "keep" {
+		t.Fatalf("sibling changed: %q, %v", data, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("catalog mode = %04o, want owner-only", info.Mode().Perm())
+		}
 	}
 
 	// Re-read from disk.

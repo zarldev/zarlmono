@@ -18,7 +18,7 @@ func resolvePlanPath(ws Workspace, name string) (string, error) {
 		info, err := os.Lstat(dir)
 		switch {
 		case os.IsNotExist(err):
-			if err := os.Mkdir(dir, filesystem.ModePublicDir); err != nil {
+			if err := os.Mkdir(dir, filesystem.ModePublicDir); err != nil { // #nosec G301 -- shared workspace plans, not private session state.
 				return "", fmt.Errorf("create plan directory %q: %w", dir, err)
 			}
 		case err != nil:

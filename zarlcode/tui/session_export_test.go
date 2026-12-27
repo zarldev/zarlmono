@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -314,8 +315,66 @@ func TestSavedTranscriptRoundTripsLiveConversationIndependentlyOfContext(t *test
 	}
 }
 
+func TestMarkdownSessionExportDefaultPathKeepsExistingDirectoryMode(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, ".zarlcode")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := code.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = workspace.Close() })
+	live := engine.NewLiveRunner(nil, workspace, "test-model")
+	defer live.Close(t.Context())
+	ui := tui.New()
+	ui.SetLiveRunner(live)
+	ui.SetWorkspace(root, "test-model")
+	ui.SetSessionIdentity("permissions", "Private export", false, time.Now())
+	ui.AddTranscriptMessages([]llm.Message{{Role: llm.RoleUser, Content: "private conversation"}})
+	exportCmd := ui.Submit("/export")
+	if exportCmd == nil {
+		t.Fatal("default export returned no command")
+	}
+	ui.Update(exportCmd())
+	dir := filepath.Join(parent, "exports")
+	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("default exports = %v, err = %v; want one file", files, err)
+	}
+	body, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "private conversation") {
+		t.Fatalf("default export missing conversation: %s", body)
+	}
+	if runtime.GOOS != "windows" {
+		for _, check := range []struct {
+			path string
+			want os.FileMode
+		}{
+			{parent, 0o755},
+			{dir, 0o700},
+			{files[0], 0o600},
+		} {
+			info, err := os.Stat(check.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != check.want {
+				t.Fatalf("export path %q mode = %04o, want %04o", check.path, got, check.want)
+			}
+		}
+	}
+}
+
 func TestMarkdownSessionExportCompletesWithoutBlockingTheUI(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "session.md")
+	target := filepath.Join(t.TempDir(), "new", "session.md")
 	workspace, err := code.NewWorkspace(t.TempDir())
 	if err != nil {
 		t.Fatalf("new workspace: %v", err)
@@ -343,6 +402,23 @@ func TestMarkdownSessionExportCompletesWithoutBlockingTheUI(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "## Conversation") || !strings.Contains(string(body), "export me") {
 		t.Fatalf("export missing conversation Markdown:\n%s", body)
+	}
+	if runtime.GOOS != "windows" {
+		for _, check := range []struct {
+			path string
+			want os.FileMode
+		}{
+			{filepath.Dir(target), 0o700},
+			{target, 0o600},
+		} {
+			info, err := os.Stat(check.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != check.want {
+				t.Fatalf("export path %q mode = %04o, want %04o", check.path, got, check.want)
+			}
+		}
 	}
 	if out := ansi.Strip(model.View().Content); !strings.Contains(out, "exported") {
 		t.Fatalf("UI missing export confirmation:\n%s", out)

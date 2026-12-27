@@ -261,16 +261,6 @@ func TestResponsesNonstreamTerminalErrors(t *testing.T) {
 
 func nonstreamServer(t *testing.T, response string, status int) *openai.Provider {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/responses" {
-			t.Errorf("path = %q, want /responses", r.URL.Path)
-		}
-		w.Header().Set("Retry-After", "2")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, response)
-	}))
-	t.Cleanup(server.Close)
 	var closed atomic.Int64
 	t.Cleanup(func() {
 		if closed.Load() != 1 {
@@ -278,13 +268,20 @@ func nonstreamServer(t *testing.T, response string, status int) *openai.Provider
 		}
 	})
 	client := &http.Client{Transport: optionTransport(func(req *http.Request) (*http.Response, error) {
-		resp, err := http.DefaultTransport.RoundTrip(req)
-		if err == nil {
-			resp.Body = nonstreamCloseBody{ReadCloser: resp.Body, closed: &closed}
+		defer req.Body.Close()
+		if req.URL.Path != "/responses" {
+			t.Errorf("path = %q, want /responses", req.URL.Path)
 		}
-		return resp, err
+		// Exercise the decoder and body lifecycle even for empty responses:
+		// a loopback transport failure is not a terminal response error.
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Retry-After": {"2"}, "Content-Type": {"application/json"}},
+			Body:       nonstreamCloseBody{ReadCloser: io.NopCloser(strings.NewReader(response)), closed: &closed},
+			Request:    req,
+		}, nil
 	})}
-	return openai.NewProvider("test", openai.WithBaseURL(server.URL), openai.WithResponsesAPI(true), openai.WithModel("alias"), openai.WithHTTPClient(client))
+	return openai.NewProvider("test", openai.WithBaseURL("https://fixture.invalid"), openai.WithResponsesAPI(true), openai.WithModel("alias"), openai.WithHTTPClient(client))
 }
 
 func TestResponsesNonstreamLifecycle(t *testing.T) {

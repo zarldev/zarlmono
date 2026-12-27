@@ -126,7 +126,7 @@ func (t *NewToolTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.
 	}
 
 	dir := filepath.Join(t.wsRoot, "tools", name)
-	if err := os.MkdirAll(dir, filesystem.ModePublicDir); err != nil {
+	if err := os.MkdirAll(dir, filesystem.ModePublicDir); err != nil { // #nosec G301 -- generated workspace source package, not user configuration.
 		return failureResult(call.ID, fmt.Sprintf("new_tool: mkdir %s: %v", dir, err)), nil
 	}
 	mainPath := filepath.Join(dir, "main.go")
@@ -140,7 +140,7 @@ func (t *NewToolTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.
 					"(or read+edit+build_tool to keep manual changes)", mainPath)), nil
 		}
 	}
-	if err := os.WriteFile(mainPath, []byte(src), filesystem.ModePublicFile); err != nil {
+	if err := os.WriteFile(mainPath, []byte(src), filesystem.ModePublicFile); err != nil { // #nosec G306 -- Go source shares the workspace's readable file mode.
 		return failureResult(call.ID, fmt.Sprintf("new_tool: write %s: %v", mainPath, err)), nil
 	}
 

@@ -178,7 +178,7 @@ func hardenSQLitePath(path string) error {
 	if err := os.MkdirAll(dir, filesystem.ModePrivateDir); err != nil {
 		return fmt.Errorf("mkdir db dir: %w", err)
 	}
-	if err := os.Chmod(dir, filesystem.ModePrivateDir); err != nil {
+	if err := os.Chmod(dir, filesystem.ModePrivateDir); err != nil { // #nosec G302 -- owner traversal is required on the private database directory.
 		return fmt.Errorf("chmod db dir %q: %w", dir, err)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, filesystem.ModePrivateFile)

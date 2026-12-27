@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -14,6 +15,10 @@ func TestCheckpointsRestoreModifiedFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file.txt")
 	if err := os.WriteFile(path, []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	c := tui.NewCheckpoints(dir)
@@ -30,6 +35,15 @@ func TestCheckpointsRestoreModifiedFile(t *testing.T) {
 	}
 	if string(got) != "before\n" {
 		t.Fatalf("restored content = %q, want before", got)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := info.Mode().Perm(), before.Mode().Perm(); got != want {
+			t.Fatalf("existing file mode after restore = %04o, want %04o", got, want)
+		}
 	}
 }
 
@@ -54,10 +68,10 @@ func TestCheckpointsRestoreNewFileByDeletingIt(t *testing.T) {
 
 func TestCheckpointsRestoreDeletedFileByRecreatingIt(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "gone.txt")
+	path := filepath.Join(dir, "restored", "gone.txt")
 	c := tui.NewCheckpoints(dir)
 	c.StartTurn("turn-1", 1, time.Now())
-	c.RecordMutation(tui.WorkingSetMutation{Path: "gone.txt", TurnID: "turn-1", Deletions: 1}, []byte("old\n"), false, nil, true)
+	c.RecordMutation(tui.WorkingSetMutation{Path: filepath.Join("restored", "gone.txt"), TurnID: "turn-1", Deletions: 1}, []byte("old\n"), false, nil, true)
 	c.CompleteTurn("turn-1", time.Now())
 
 	if err := c.RestoreTurn("turn-1"); err != nil {
@@ -69,6 +83,22 @@ func TestCheckpointsRestoreDeletedFileByRecreatingIt(t *testing.T) {
 	}
 	if string(got) != "old\n" {
 		t.Fatalf("restored content = %q, want old", got)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("recreated file mode = %04o, want 0600", got)
+		}
+		parent, err := os.Stat(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := parent.Mode().Perm(); got != 0o700 {
+			t.Fatalf("created parent mode = %04o, want 0700", got)
+		}
 	}
 }
 

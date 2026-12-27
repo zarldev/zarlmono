@@ -222,6 +222,25 @@ func (s *contextViewState) prevTab() {
 	s.setTab((s.tab + contextViewTabCount - 1) % contextViewTabCount)
 }
 
+// New constructs the v2 UI model. The cockpit gauge defaults to the live
+// runner's context window so the fill fraction is meaningful from the first
+// turn even before the consumer overrides it.
+func New() *UI {
+	s := NewSession("", "", "")
+	m := &UI{
+		ctx:        context.Background(),
+		timeline:   newTimeline(),
+		session:    s,
+		headerPane: newHeaderPane(s),
+		statusPane: newStatusPane(s, nil),
+	}
+	m.startupReady = true
+	m.statusPane.input = m.composer.text
+	m.statusPane.settlement = m.liveSettlementStatus
+	s.Run = RunState{window: engine.LiveContextWindow}
+	return m
+}
+
 // SetRunFn wires the live-run launcher invoked when the user submits a
 // prompt. The standalone cmd sets this after building the runner factory.
 func (m *UI) SetRunFn(fn func(prompt string) tea.Cmd) { m.runFn = fn }
@@ -395,25 +414,6 @@ func (m *UI) SetContextWindow(tokens int) {
 // show "compact at ~Xk". Pass window=0 to hide the pressure indicator.
 func (m *UI) SetPressureConfig(window, reserve int) {
 	m.session.SetPressureConfig(window, reserve)
-}
-
-// New constructs the v2 UI model. The cockpit gauge defaults to the live
-// runner's context window so the fill fraction is meaningful from the first
-// turn even before the consumer overrides it.
-func New() *UI {
-	s := NewSession("", "", "")
-	m := &UI{
-		ctx:        context.Background(),
-		timeline:   newTimeline(),
-		session:    s,
-		headerPane: newHeaderPane(s),
-		statusPane: newStatusPane(s, nil),
-	}
-	m.startupReady = true
-	m.statusPane.input = m.composer.text
-	m.statusPane.settlement = m.liveSettlementStatus
-	s.Run = RunState{window: engine.LiveContextWindow}
-	return m
 }
 
 // Init implements tea.Model. Non-critical startup work runs as Bubble Tea

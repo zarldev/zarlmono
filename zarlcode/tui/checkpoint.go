@@ -263,10 +263,12 @@ func (c *Checkpoints) restoreImage(path string, image FileImage) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir); err != nil {
+	// Images have no permission metadata. Recreate missing paths privately;
+	// writing an existing file preserves its current mode.
+	if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePrivateDir); err != nil {
 		return fmt.Errorf("create parent directories: %w", err)
 	}
-	if err := os.WriteFile(abs, image.Content, filesystem.ModePublicFile); err != nil {
+	if err := os.WriteFile(abs, image.Content, filesystem.ModePrivateFile); err != nil {
 		return fmt.Errorf("write file: %w", err)
 	}
 	return nil

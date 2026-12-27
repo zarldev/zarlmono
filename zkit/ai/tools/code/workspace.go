@@ -149,7 +149,7 @@ func (w Workspace) WriteFileInRoot(abs string, data []byte, perm os.FileMode) er
 		// Zero-value Workspace — fall back to the unsafe path so test
 		// fixtures keep working. Production NewWorkspace always sets
 		// osRoot.
-		if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir); err != nil {
+		if err := w.MkdirParentInRoot(abs); err != nil {
 			return err
 		}
 		return os.WriteFile(abs, data, perm)
@@ -238,7 +238,7 @@ func (w Workspace) ReadDirInRoot(abs string) ([]os.DirEntry, error) {
 // into a directory that may not exist yet.
 func (w Workspace) MkdirParentInRoot(abs string) error {
 	if w.osRoot == nil {
-		return os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir)
+		return os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir) // #nosec G301 -- match rooted workspace source directory permissions.
 	}
 	rel, err := w.RelToRoot(abs)
 	if err != nil {

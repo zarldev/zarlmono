@@ -47,7 +47,7 @@ func Materialise() (Result, error) {
 		return Result{}, fmt.Errorf("home dir: %w", err)
 	}
 	res := Result{Dir: dir}
-	seeded, err := materialiseDirs(dir, []string{"skills", "tools", "hooks"})
+	seeded, err := materialiseDirs(dir, filesystem.ModePrivateDir, []string{"skills", "tools", "hooks"})
 	if err != nil {
 		return res, err
 	}
@@ -64,12 +64,12 @@ func MaterialiseWorkspace(workspaceRoot string) (Result, error) {
 	if dir == "" {
 		return Result{}, errors.New("workspace root is required")
 	}
-	return materialiseDirs(dir, []string{"agents", "skills", "tools", "hooks"})
+	return materialiseDirs(dir, filesystem.ModePublicDir, []string{"agents", "skills", "tools", "hooks"})
 }
 
-func materialiseDirs(dir string, subdirs []string) (Result, error) {
+func materialiseDirs(dir string, mode fs.FileMode, subdirs []string) (Result, error) {
 	res := Result{Dir: dir}
-	if err := os.MkdirAll(dir, filesystem.ModePublicDir); err != nil {
+	if err := os.MkdirAll(dir, mode); err != nil {
 		return res, fmt.Errorf("mkdir %q: %w", dir, err)
 	}
 	for _, sub := range subdirs {
@@ -80,7 +80,7 @@ func materialiseDirs(dir string, subdirs []string) (Result, error) {
 		case err == nil:
 			return res, fmt.Errorf("seed %q: path exists and is not a directory", path)
 		case errors.Is(err, fs.ErrNotExist):
-			if err := os.MkdirAll(path, filesystem.ModePublicDir); err != nil {
+			if err := os.MkdirAll(path, mode); err != nil {
 				return res, fmt.Errorf("mkdir %q: %w", path, err)
 			}
 			res.Created = append(res.Created, sub+"/")

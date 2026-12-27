@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -47,6 +50,64 @@ func TestSetupConfigRedirectsStdlibWhenEnabled(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "stdlib marker") {
 		t.Fatalf("log file body = %q, want stdlib marker", body)
+	}
+}
+
+func TestSetupCreatesPrivateLogDirAndFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not report POSIX permission bits")
+	}
+	dir := filepath.Join(t.TempDir(), "logs")
+	file, err := zlog.Setup(zlog.WithLogDir(dir), zlog.WithStdout(false))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	matches, err := filepath.Glob(filepath.Join(dir, "app_*.log"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("log files = %v, err = %v", matches, err)
+	}
+	for _, path := range []string{dir, matches[0]} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm() & 0o077; got != 0 {
+			t.Errorf("%s permissions = %04o, group/other bits = %04o", path, info.Mode().Perm(), got)
+		}
+	}
+}
+
+type recordingFS struct {
+	dirPerm  fs.FileMode
+	filePerm fs.FileMode
+}
+
+func (r *recordingFS) MkdirAll(path string, perm fs.FileMode) error {
+	r.dirPerm = perm
+	return os.MkdirAll(path, perm)
+}
+
+func (r *recordingFS) OpenFile(path string, flag int, perm fs.FileMode) (io.ReadWriteCloser, error) {
+	r.filePerm = perm
+	return os.OpenFile(path, flag, perm)
+}
+
+func TestSetupPassesPrivatePermissionsToInjectedFS(t *testing.T) {
+	fs := &recordingFS{}
+	file, err := zlog.Setup(
+		zlog.WithFS(fs),
+		zlog.WithLogDir(filepath.Join(t.TempDir(), "logs")),
+		zlog.WithStdout(false),
+	)
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close log file: %v", err)
+	}
+	if fs.dirPerm != 0o700 || fs.filePerm != 0o600 {
+		t.Fatalf("injected FS permissions: dir = %04o, file = %04o; want 0700/0600", fs.dirPerm, fs.filePerm)
 	}
 }
 

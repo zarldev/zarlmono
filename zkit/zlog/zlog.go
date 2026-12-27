@@ -192,19 +192,19 @@ func resolveFormats(config *Config) {
 func openLogFile(config Config) (io.ReadWriteCloser, error) {
 	logPath := filepath.Join(config.LogDir, fmt.Sprintf("%s_%s.log", config.FilePrefix, time.Now().Format("2006-01-02_15-04-05")))
 	if config.FS == nil {
-		if err := os.MkdirAll(config.LogDir, filesystem.ModePublicDir); err != nil {
+		if err := os.MkdirAll(config.LogDir, filesystem.ModePrivateDir); err != nil {
 			return nil, fmt.Errorf("create log directory: %w", err)
 		}
-		file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filesystem.ModePublicFile)
+		file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filesystem.ModePrivateFile)
 		if err != nil {
 			return nil, fmt.Errorf("open log file: %w", err)
 		}
 		return file, nil
 	}
-	if err := config.FS.MkdirAll(config.LogDir, filesystem.ModePublicDir); err != nil {
+	if err := config.FS.MkdirAll(config.LogDir, filesystem.ModePrivateDir); err != nil {
 		return nil, fmt.Errorf("create log directory: %w", err)
 	}
-	file, err := config.FS.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filesystem.ModePublicFile)
+	file, err := config.FS.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filesystem.ModePrivateFile)
 	if err != nil {
 		return nil, fmt.Errorf("open log file: %w", err)
 	}
