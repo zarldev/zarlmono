@@ -107,7 +107,7 @@ func TestHeadlessAuxiliaryAccountingCompactorTerminalOutcomes(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				cause := errors.New("synthetic custom cancellation cause canary")
-				provider := recordedAccountingProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+				provider := recordedAccountingProvider(func(streamCtx context.Context, req llm.CompletionRequest) llm.CompletionStream {
 					if len(req.Tools) == 0 {
 						return func(yield func(llm.CompletionChunk, error) bool) {
 							calls++
@@ -123,7 +123,9 @@ func TestHeadlessAuxiliaryAccountingCompactorTerminalOutcomes(t *testing.T) {
 							}
 							if outcome == "cause" {
 								cancel(cause)
-								yield(llm.CompletionChunk{}, context.Cause(ctx))
+								// The supervisor can cancel the attempt before the caller's
+								// custom cause reaches it. Report what the provider sees.
+								yield(llm.CompletionChunk{}, context.Cause(streamCtx))
 							}
 							if outcome == "panic" {
 								panic(cause)
