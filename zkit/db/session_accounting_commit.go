@@ -48,16 +48,7 @@ func (s *Store) commitVersionedTurn(ctx context.Context, record SessionRecord, u
 		if err := tx.updateCheckedTranscriptTx(ctx, update, &record, checkpoint, history); err != nil {
 			return err
 		}
-		if err := tx.saveSessionProviderAccounting(ctx, update.SessionID, accounting.Roots); err != nil {
-			return err
-		}
-		if err := tx.saveSessionChildProviderAccounting(ctx, update.SessionID, accounting.Children); err != nil {
-			return err
-		}
-		if err := tx.saveSessionAuxiliaryProviderAccounting(ctx, update.SessionID, accounting.Auxiliaries); err != nil {
-			return err
-		}
-		return tx.saveSessionManualProviderAccounting(ctx, update.SessionID, accounting.Manual)
+		return tx.saveTurnAccounting(ctx, update.SessionID, accounting)
 	})
 }
 
@@ -147,21 +138,46 @@ func (s *Store) commitTurnWithAccounting(ctx context.Context, record SessionReco
 		if err := tx.updateActiveTranscriptTx(ctx, update, &record, expected, history); err != nil {
 			return err
 		}
-		if err := tx.saveSessionProviderAccounting(ctx, update.SessionID, accounting.Roots); err != nil {
-			return err
-		}
-		if err := tx.saveSessionChildProviderAccounting(ctx, update.SessionID, accounting.Children); err != nil {
-			return err
-		}
-		if err := tx.saveSessionAuxiliaryProviderAccounting(ctx, update.SessionID, accounting.Auxiliaries); err != nil {
-			return err
-		}
-		return tx.saveSessionManualProviderAccounting(ctx, update.SessionID, accounting.Manual)
+		return tx.saveTurnAccounting(ctx, update.SessionID, accounting)
 	}
 	if s.inTx {
 		return commit(s)
 	}
 	return s.WithTx(ctx, commit)
+}
+
+// SaveInterruptedTurnAccounting commits evidence for already durable request
+// receipts without publishing an unapplied transcript, replay tail or context.
+// The protected session must still match the caller's last committed version.
+// Manual compaction has no request receipt and requires its owning full save.
+func (s *Store) SaveInterruptedTurnAccounting(ctx context.Context, sessionID string, expected SessionContentVersion, batch SessionAccountingBatch) error {
+	if expected == (SessionContentVersion{}) {
+		return ErrCheckpointConflict
+	}
+	if len(batch.Manual) != 0 {
+		return ErrManualProviderAccountingInvalidRequest
+	}
+	if err := validateTurnAccountingBatch(SessionRecord{ID: sessionID}, TranscriptUpdate{SessionID: sessionID}, batch); err != nil {
+		return err
+	}
+	batch = batch.clone()
+	_, err := s.writeSessionVersioned(ctx, sessionID, expected, func(tx *Store) error {
+		return tx.saveTurnAccounting(ctx, sessionID, batch)
+	})
+	return err
+}
+
+func (s *Store) saveTurnAccounting(ctx context.Context, sessionID string, batch SessionAccountingBatch) error {
+	if err := s.saveSessionProviderAccounting(ctx, sessionID, batch.Roots); err != nil {
+		return err
+	}
+	if err := s.saveSessionChildProviderAccounting(ctx, sessionID, batch.Children); err != nil {
+		return err
+	}
+	if err := s.saveSessionAuxiliaryProviderAccounting(ctx, sessionID, batch.Auxiliaries); err != nil {
+		return err
+	}
+	return s.saveSessionManualProviderAccounting(ctx, sessionID, batch.Manual)
 }
 
 // SessionAccountingBatch groups independent immutable root, child and auxiliary

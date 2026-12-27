@@ -147,3 +147,35 @@ Failure handling lives where the failure happens:
 ## Conformance testing
 
 `zkit/ai/llm/providertest` supplies shared scenarios and canonical assertions for full laziness, successful EOF and terminal errors, cancellation before and during iteration, downstream early stop, usage/finish metadata, and tool-call fragment accumulation. Each adapter runs the scenarios relevant to its wire protocol; provider-local tests cover transport-specific retry, parsing, and cleanup details. Adding an adapter means selecting the shared scenarios deliberately rather than inventing incompatible streaming semantics.
+
+
+## Observations, interruption, and accounting
+
+Provider usage is now treated as evidence with an explicit presence state rather than assuming
+that a missing usage field means zero. OpenAI, Anthropic, Google, and Codex paths preserve
+reported usage when a stream is interrupted, cancelled, or fails after partial output. The
+runner and zarlcode record the observation separately from settlement, so a failed request is
+not silently presented as a successful completion or charged twice during replay.
+
+Provider observations include finish state, usage, reasoning-token presence, cache activity,
+pricing inputs, and protocol details. They are available to the session timeline and durable
+transcript for review. Headless, child, auxiliary, and compaction inference each retain their
+own evidence and attribution while contributing to aggregate accounting without double-counting
+nested work.
+
+## Routing, protocols, and rate cards
+
+Model targets now carry explicit capability, context-window, protocol, cache-policy, and rate
+card facts. zarlcode exposes these through the provider and route editors, while zkit callers
+can prepare an exact target before dispatch. A saved route is restored with its session rather
+than inherited accidentally from an unrelated provider or workspace.
+
+For LiteLLM and other compatible gateways, an explicit protocol and cache policy take
+precedence over saved alias defaults. Rate-card estimates remain estimates for paid direct APIs;
+they are not billing quotes and do not apply automatically to subscriptions or provider-specific
+billing arrangements.
+
+When integrating zkit directly, treat provider observations and accounting records as part of
+the runtime contract: preserve them through adapters, forward terminal errors and cancellation,
+and distinguish reported zero from unavailable usage. Upgrade the matching zkit and zarlcode
+versions together when using the workspace application.

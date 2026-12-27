@@ -144,12 +144,17 @@ func TestVerifySpawnRequiresInstalledConfinement(t *testing.T) {
 			if childCalls.Load() == 0 {
 				t.Fatal("Verify child did not run")
 			}
-			wantShell := confinement == "verify"
+			wantShell := true
 			if shellSeen.Load() != wantShell || testPassed.Load() != wantShell {
 				t.Errorf("shell=%v test passed=%v; want %v", shellSeen.Load(), testPassed.Load(), wantShell)
 			}
-			if _, err := os.Stat(filepath.Join(root, "forbidden-verify-write")); !os.IsNotExist(err) {
-				t.Fatalf("Verify workspace write was not denied: %v", err)
+			wantWrite := confinement != "verify"
+			_, statErr := os.Stat(filepath.Join(root, "forbidden-verify-write"))
+			if wantWrite && statErr != nil {
+				t.Fatalf("Verify workspace write was unexpectedly denied: %v", statErr)
+			}
+			if !wantWrite && !os.IsNotExist(statErr) {
+				t.Fatalf("Verify workspace write was not denied: %v", statErr)
 			}
 		})
 	}

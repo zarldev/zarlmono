@@ -5,6 +5,55 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [zarlcode/v0.27.0] — 2026-12-27
+
+### Added
+
+- Add a policy-aware execution surface built from typed tool manifests, capabilities, usage classifications, and explicit request policy. Plan mode remains read-only; Build mode now exposes only the tools and operations admitted by the active policy.
+- Add ordered `call_many` batches for permitted foreground shell work, with tracked processes, bounded output, task ownership, and fair admission for overlapping workspace operations.
+- Add durable route and protocol editors, model-target preparation, rate-card launch policy, and inspection surfaces for provider, inference, compaction, auxiliary, and child-task observations.
+- Add quick-action, quick-ask, home, lab, proposal, scene, and task CLI workflows alongside the TUI.
+- Add durable replay verification, paged transcript append, tool-result handles, cache-policy persistence, session-copy support, and migration 00045.
+- Add first-class headless, child, auxiliary, compaction, and independent inference accounting with retry snapshots, recorded evidence, and validation diagnostics.
+- Add Google Interactions streaming and continuation support, OpenAI/Codex input-fidelity handling, provider observations, and interrupted-usage capture.
+- Add new recovery, persistence acknowledgement, checkpoint-latency, transcript observation, and tool-efficiency diagnostics.
+- Add the night-instrument theme and refreshed intro/vault presentation.
+
+### Changed
+
+- Make delegation, child admission, swarm lifecycle, and cleanup ownership explicit and recoverable instead of relying on detached work.
+- Keep canonical session transcripts separate from compactable provider context while preserving drafts, interruptions, plans, diffs, tool results, usage, and lifecycle evidence across resume and compaction.
+- Align prompts, agent guidance, and workflow documentation with the policy surface, bounded orchestration, ordered batches, and visible verification workflow.
+- Extend provider routing and pricing metadata for model capabilities, cache policies, reasoning controls, protocol selection, and child targets.
+
+- Update the documentation site to Astro 7.5.3 with patched transitive dependencies; site builds, browser checks, and the high-severity npm audit now pass without vulnerabilities.
+
+### Fixed
+
+- Preserve actionable checkpoint failure context and classify unavailable session storage as a typed error.
+- Prevent stale replay links, stale admissions, duplicate provider accounting, and recovery paths from inventing successful work.
+- Bound checkpoint and transcript work by session size and avoid recursive replay-blob copies through SQLite.
+- Preserve structured Codex inputs and reject unsupported input parts before credentials are requested.
+
+### Upgrade notes
+
+- Back up `~/.zarlcode/state.db`, credential-vault files, and workspace session data before upgrading or downgrading. This release adds SQLite migration 00045 and new durable replay, accounting, and observation fields.
+- Consumers of zkit should upgrade the matching zkit release together with zarlcode; the runner, tool, provider, and accounting contracts have expanded.
+- Review the updated [safety and workspace access guide](/zarlmono/zarlcode-safety/), [sessions and transcripts guide](/zarlmono/sessions-transcripts/), and [provider guide](/zarlmono/providers/) before enabling new execution or routing policies.
+
+## [zkit/v0.27.0] — 2026-12-27
+
+### Added and changed
+
+- Add typed tool manifests, capability and usage metadata, policy evaluation, ordered program batches, read tracking, nested output handling, and settled-effect accounting.
+- Add runner metadata and provider observations, compaction and auxiliary accounting, child-task lifecycle ownership, retry snapshots, and durable inference evidence.
+- Add Google Interactions, OpenAI/Codex input-fidelity support, new model capability and pricing metadata, route/cache policy handling, and interrupted usage preservation.
+- Add durable tool-result handles, replay-writer verification, paged transcript support, checkpoint progress, and migration 00045.
+
+### Upgrade notes
+
+- Upgrade zkit and zarlcode together when using the workspace application. Source consumers should review runner event, provider observation, tool-manifest, and accounting interfaces before upgrading.
+
 ## [Unreleased]
 
 ### workspace and other modules
@@ -13,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a scripted swarm experiment example and report-only code-risk tooling; strengthen repository-local link confinement against symlink escape.
 - Refresh scripted swarm board reads when a newer observation arrives before the next response, preventing a stale page from ending an otherwise ready evidence chain.
 - Align examples and swebench-eval with the separately published zkit and zarlcode v0.23.0 modules; tidy their standalone dependency graphs without adding downstream release tags.
-- Update the documentation site to Astro 7.4.2 and Starlight 0.42.7. Building the site requires Node >=22.23.4.
+- Update the documentation site to Astro 7.5.3 and Starlight 0.42.7, with patched transitive dependencies. Building the site requires Node >=22.23.4.
 - Extract the zarlos helper from the monorepo workspace and install tasks. It is not part of the zkit or zarlcode release artifacts; examples and swebench-eval also retain their own release lifecycles.
 
 ## [zarlcode/v0.26.0] — 2026-12-18

@@ -891,19 +891,7 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 		}
 		select {
 		case result := <-m.sessionPersistCurrent.done:
-			if result.err != nil {
-				if result.sessionID == m.session.ID && errors.Is(result.err, db.ErrCheckpointConflict) {
-					m.sourceConflict = true
-				}
-				firstErr = fmt.Errorf("flush in-flight persistence: %w", result.err)
-			} else if result.sessionID == m.session.ID {
-				m.acknowledgeSource(current)
-				m.acknowledgeDurableDraft(current)
-				m.transcriptPersistedSessionID = result.sessionID
-				if result.revision > m.transcriptPersisted {
-					m.transcriptPersisted = result.revision
-				}
-			}
+			firstErr = m.acceptShutdownReceipt(current, result)
 			if current.retry != nil {
 				m.finishSessionRetry(current, result)
 			}
@@ -975,6 +963,21 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 			return errors.Join(firstErr, ctx.Err())
 		}
 	}
+	if op := m.liveOperation; op != nil && op.interrupted && !deletingSession {
+		// Never reconstruct the transcript from partially applied UI events or
+		// re-dispatch input. Only receipt-backed evidence can be saved here.
+		if m.sourceConflict || op.sessionID != m.session.ID {
+			return errors.Join(firstErr, db.ErrCheckpointConflict)
+		}
+		if err := m.live.SaveInterruptedAccounting(ctx, m.settings.Store, op.sessionID, m.sourceBaseline); err != nil {
+			return errors.Join(firstErr, err)
+		}
+		if m.liveSink.RootAwaitingTerminal() {
+			return errors.Join(firstErr, errLiveTerminalMissing)
+		}
+		op.interrupted = false
+		return firstErr
+	}
 	if protectedInput || deletingSession {
 		return firstErr // preserve recovery input and deletion barriers
 	}
@@ -989,6 +992,32 @@ func (m *UI) drainSessionPersistence(ctx context.Context) error {
 		return finalErr
 	}
 	return firstErr
+}
+
+// acceptShutdownReceipt joins persistence without applying any runner events.
+// Only a recorded turn admitted after BEFORE can have new accounting to save.
+func (m *UI) acceptShutdownReceipt(current *sessionPersistOp, result sessionPersistedMsg) error {
+	if result.err != nil {
+		if result.sessionID == m.session.ID && errors.Is(result.err, db.ErrCheckpointConflict) {
+			m.sourceConflict = true
+		}
+		return fmt.Errorf("flush in-flight persistence: %w", result.err)
+	}
+	if result.sessionID != m.session.ID {
+		return nil
+	}
+	m.acknowledgeSource(current)
+	m.acknowledgeDurableDraft(current)
+	m.transcriptPersistedSessionID = result.sessionID
+	m.transcriptPersisted = max(m.transcriptPersisted, result.revision)
+	if current.before != nil && current.before.admitted && current.snapshot.exact {
+		op := m.liveOperation
+		if op == nil || !op.boundary().Matches(m.session.ID, result.sessionID, current.beforeGeneration) {
+			return db.ErrCheckpointConflict
+		}
+		op.interrupted = true
+	}
+	return nil
 }
 
 // flushUnstartedSessionPersist runs only after shutdown has sole ownership of

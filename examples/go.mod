@@ -1,6 +1,6 @@
 module github.com/zarldev/zarlmono/examples
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/chromedp/chromedp v0.21.0

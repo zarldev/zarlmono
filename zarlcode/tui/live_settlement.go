@@ -33,6 +33,7 @@ type liveTurnOperation struct {
 	completed      bool
 	saving         bool
 	promotingExact bool
+	interrupted    bool               // shutdown joined a recorded BEFORE without applying its marker
 	source         *sourceObservation // trusted BEFORE receipt retained through model execution
 	swarmSettle    chan error
 	swarmOffer     *swarmActivationOffer

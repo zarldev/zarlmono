@@ -4,7 +4,7 @@
 // of the root go.work, so it resolves sibling modules locally;
 module github.com/zarldev/zarlmono/swebench-eval
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/google/uuid v1.6.0

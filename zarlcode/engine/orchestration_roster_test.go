@@ -144,8 +144,8 @@ func assertOrchestrationRequest(t *testing.T, req llm.CompletionRequest, program
 func assertOrchestrationPrompt(t *testing.T, prompt string, program, spawn bool) {
 	t.Helper()
 	for phrase, want := range map[string]bool{
-		"Use `program` by default":     program,
-		"Use `agent_spawn` by default": spawn,
+		"Use `program` by default":                 program,
+		"Use `agent_spawn` for larger independent": spawn,
 	} {
 		if got := strings.Contains(prompt, phrase); got != want {
 			t.Errorf("live prompt contains %q = %v, want %v", phrase, got, want)

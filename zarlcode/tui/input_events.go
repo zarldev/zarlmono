@@ -23,14 +23,14 @@ func (m *UI) applyWaitingForInputs(event teasink.WaitingForInputsMsg) {
 	} else if subagent := m.timeline.subAgent(event.TaskID); subagent == nil || subagent.closed {
 		return
 	}
-	fact, change, err := m.timeline.thread.ApplyWaitingForInputs(runner.WaitingForInputs{
+	// Waits belong in live activity and canonical history, not chat notices.
+	_, change, err := m.timeline.thread.ApplyWaitingForInputs(runner.WaitingForInputs{
 		TaskID: taskscope.ID(event.TaskID), Depth: event.Depth, Waiting: event.Waiting,
 	})
 	if err != nil {
 		panic("apply controlled input wait: " + err.Error())
 	}
 	m.timeline.observeTranscriptChange(change)
-	m.timeline.appendNoticeForTurn(fact.TurnID, fact.Text)
 }
 
 func (m *UI) applyInputsAdmitted(event teasink.InputsAdmittedMsg) {

@@ -320,9 +320,9 @@ func userFacingProviderError(raw string) string {
 		return "provider request failed"
 	}
 	if parsed, ok := parseProviderJSONError(msg); ok {
-		return parsed
+		return sanitizeUIError(parsed)
 	}
-	return msg
+	return sanitizeUIError(msg)
 }
 
 // formatRateLimit renders a rate-limit error for the user directly from its

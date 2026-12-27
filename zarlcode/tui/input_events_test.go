@@ -108,6 +108,19 @@ func TestAcceptedRunnerInputsMatchPlainTranscript(t *testing.T) {
 	compare()
 }
 
+func TestChildWaitOnlyUpdatesLiveActivity(t *testing.T) {
+	ui := newActivityUI()
+	for range 2 {
+		ui.Update(teasink.WaitingForInputsMsg{TaskID: "turn", Waiting: true})
+		assertLiveActivity(t, ui, "waiting for agents")
+		ui.Update(teasink.WaitingForInputsMsg{TaskID: "turn", Waiting: false})
+		assertLiveActivity(t, ui, "working")
+	}
+	if out := ansi.Strip(ui.View().Content); strings.Contains(out, "Child-result wait") {
+		t.Fatalf("wait transitions leaked into chat:\n%s", out)
+	}
+}
+
 func TestInputEventsProjectOnlyCurrentRun(t *testing.T) {
 	ui := newActivityUI()
 	ui.Update(teasink.WaitingForInputsMsg{TaskID: "turn", Waiting: true})
@@ -143,7 +156,7 @@ func TestRestoredInputEventsDoNotReviveWaiting(t *testing.T) {
 	ui.RestoreCanonicalTranscript(r.Thread())
 	ui.Update(tea.WindowSizeMsg{Width: 240, Height: 60})
 	out := ansi.Strip(ui.View().Content)
-	if !strings.Contains(out, "Historical result admitted.") || containsBraille(out) {
+	if strings.Contains(out, "Child-result wait") || !strings.Contains(out, "Historical result admitted.") || containsBraille(out) {
 		t.Fatalf("historical input projection revived activity:\n%s", out)
 	}
 }

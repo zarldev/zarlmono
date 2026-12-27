@@ -21,6 +21,9 @@ func TestProgrammaticReadPolicy(t *testing.T) {
 		}
 	}
 	denied := []tools.ToolSpec{{Name: code.ToolNameWrite}, {Name: code.ToolNameBash}, {Name: programtools.ToolName}, {Name: code.ToolNameRead, Mutates: true}, {Name: code.ToolNameGrep, AffectsWorkspace: true}, {Name: "mcp_tool"}}
+	if !policy(tools.ToolSpec{Name: code.ToolNameBash, Manifest: code.BashManifest()}) {
+		t.Fatal("configured bash denied")
+	}
 	for _, spec := range denied {
 		if policy(spec) {
 			t.Fatalf("%+v allowed", spec)

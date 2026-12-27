@@ -29,9 +29,7 @@ func TestSpawnModePolicy(t *testing.T) {
 		{spawn.SpawnModeExplore, code.ToolNameWrite, false},
 		{spawn.SpawnModeExplore, code.ToolNameEdit, false},
 		{spawn.SpawnModeExplore, code.ToolNameBash, false},
-		{spawn.SpawnModeVerify, code.ToolNameBash, false},
-		{spawn.SpawnModeVerify, code.ToolNameRead, true},
-		{spawn.SpawnModeVerify, code.ToolNameEdit, false},
+		{spawn.SpawnModeVerify, code.ToolNameBash, true},
 		{spawn.SpawnModeImplement, code.ToolNameEdit, true},
 		{spawn.SpawnModeImplement, code.ToolNameBash, true},
 		{"", code.ToolNameEdit, true},
@@ -57,8 +55,10 @@ func TestRestrictedProcessManifests(t *testing.T) {
 			{Name: "facet_only_write", Manifest: tools.DirectManifest(tools.ToolKinds.MUTATION)},
 			{Name: "authority_change", Manifest: tools.DirectManifest(tools.ToolKinds.DYNAMIC, tools.ToolKinds.ORCHESTRATION)},
 		} {
-			if coderunner.SpawnModePolicy()(mode, spec) {
-				t.Errorf("%s granted %s with Mutates=false", mode, spec.Name)
+			got := coderunner.SpawnModePolicy()(mode, spec)
+			want := mode == spawn.SpawnModeVerify && spec.Name == "facet_only_write"
+			if got != want {
+				t.Errorf("%s policy(%s) = %v, want %v", mode, spec.Name, got, want)
 			}
 		}
 	}

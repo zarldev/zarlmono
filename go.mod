@@ -1,6 +1,6 @@
 module github.com/zarldev/zarlmono
 
-go 1.27.0
+go 1.27.5
 
 tool (
 	github.com/charmbracelet/vhs

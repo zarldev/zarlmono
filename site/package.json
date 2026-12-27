@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "0.42.7",
-    "astro": "7.4.2"
+    "astro": "7.5.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
@@ -21,6 +21,8 @@
   "overrides": {
     "postcss-nested@6.2.0": {
       "postcss-selector-parser": "7.1.6"
-    }
+    },
+    "css-what": "8.1.0",
+    "domutils": "4.1.2"
   }
 }

@@ -83,3 +83,31 @@ instead of requesting a second summary.
 `/export [path]` renders the canonical transcript as Markdown. With no path, exports go under `.zarlcode/exports/` in the workspace. Export never depends on the current TUI projection and never overwrites an existing file.
 
 Deleting a session removes its transcript entries through SQLite foreign-key cascade along with the rest of that session's persisted state. The persistence queue uses a delete barrier so stale in-flight saves cannot recreate the deleted session.
+
+
+## Replay integrity and recovery evidence
+
+Recent releases add more than a transcript checksum. On resume, zarlcode verifies transcript
+revisions in bounded pages, checks parent and lifecycle relationships, and validates only new
+replay links against a proven SQLite writer. Tool results may be stored through durable result
+handles rather than copied through recursive history queries. This keeps large sessions
+bounded while preserving the visible record.
+
+The canonical transcript also records provider observations, child and auxiliary lifecycle
+state, compaction evidence, interruption markers, usage and pricing observations, persistence
+acknowledgements, and recovery notices. These records let the TUI, Markdown export, and later
+resume distinguish an interrupted or failed operation from a completed one; they are not a
+claim that an external provider completed work.
+
+Session state now includes cache-policy and route information needed to restore an exact
+checkpoint. A failed checkpoint or unavailable store is surfaced as a typed recovery error,
+with the original prompt and actionable context retained. Retry the save or operation from the
+visible recovery notice rather than resending a request that may already have reached a
+provider.
+
+### Upgrade and backup guidance
+
+Release upgrades can add SQLite schema and durable evidence fields. Back up
+`~/.zarlcode/state.db`, credential-vault files, and workspace exports before upgrading or
+downgrading. Migration 00045 adds durable tool-result handles. Older binaries should not be
+expected to understand every newer replay, accounting, or observation record.

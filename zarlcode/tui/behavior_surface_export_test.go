@@ -192,6 +192,23 @@ func (m *UI) ToolHistorySelection() (string, int) {
 // SessionIdentity returns the current persisted session identity.
 func (m *UI) SessionIdentity() string { return m.session.ID }
 
+// SetTransientStorageFailureForTest seeds completed-turn recovery state for
+// external-package tests without exposing production recovery internals.
+func (m *UI) SetTransientStorageFailureForTest(sessionID, message string) {
+	m.session.ID = sessionID
+	m.unsavedTurnError = errors.New(message)
+	m.completedBoundary = &completedSessionBoundary{
+		sessionID: sessionID,
+		snapshot:  &sessionSnapshot{record: db.SessionRecord{ID: sessionID}},
+	}
+}
+
+// SessionSaveRetryReasonForTest reports the user-facing retry state.
+func (m *UI) SessionSaveRetryReasonForTest() string { return m.sessionSaveRetryReason() }
+
+// SessionSaveRetryAvailableForTest reports whether retry is currently offered.
+func (m *UI) SessionSaveRetryAvailableForTest() bool { return m.sessionSaveRetryUnavailable() == "" }
+
 // RenderSparkline renders the cockpit's uncoloured single-row sparkline.
 func RenderSparkline(vals []float64, width int, normMax float64) string {
 	return sparkline(vals, width, normMax, "", "", nil)

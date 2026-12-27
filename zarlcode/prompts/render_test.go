@@ -169,12 +169,12 @@ func TestOrchestrationCapabilities(t *testing.T) {
 					t.Error("shared call guidance contradicts the program roster")
 				}
 				if body == prompts.Plan {
-					if strings.Contains(out, "Use `agent_spawn` by default") || !strings.Contains(out, "Never write code") {
+					if strings.Contains(out, "Use `agent_spawn` for larger independent") || !strings.Contains(out, "Never write code") {
 						t.Error("Plan lost its read-only boundary")
 					}
 					continue
 				}
-				if strings.Contains(out, "Use `program` by default") != tc.program || strings.Contains(out, "Use `agent_spawn` by default") != tc.spawn {
+				if strings.Contains(out, "Use `program` by default") != tc.program || strings.Contains(out, "Use `agent_spawn` for larger independent") != tc.spawn {
 					t.Error("Build defaults differ from capabilities")
 				}
 			}

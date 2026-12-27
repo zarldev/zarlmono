@@ -46,3 +46,26 @@ can proceed concurrently.
 
 For the implementation detail behind these controls, see [The tool system](/zarlmono/tools/),
 [Guardrails](/zarlmono/guardrails/), and [Sandboxing](/zarlmono/sandboxing/).
+
+## Policy, manifests, and ordered execution
+
+Each exposed tool now carries a typed manifest describing its capabilities, intended usage,
+input surface, and whether it can mutate state, start processes, orchestrate work, or access
+external systems. The active request policy evaluates those facets before dispatch; a tool
+being registered does not by itself grant permission to use it.
+
+Plan mode remains restrictive: it can inspect and prepare a proposal but cannot edit files,
+run shell commands, or start orchestration. Build mode admits the operations allowed by the
+current policy. In particular, permitted foreground shell work may be submitted as an ordered
+`call_many` batch. Each command is still tracked, bounded, owned by the parent task, and
+subject to the same policy checks. Concurrent operations that touch overlapping workspace
+paths are admitted in fair arrival order.
+
+MCP connections, dynamic tools, and spawned agents use the same boundary. Their manifests and
+resolved targets are checked before a process, socket, or child task starts. The policy does
+not make the host safe from a trusted user's privileges; use a separate account or sandbox
+when working with untrusted repositories or models.
+
+The visible working set now includes policy-relevant tool activity, child ownership, tracked
+processes, and recovery evidence. Treat a denied operation as useful diagnostic information:
+change the policy or request a narrower operation rather than bypassing the tool surface.

@@ -128,11 +128,39 @@ func (l *LiveRunner) RecordedHistoryWithAccountingBatch(sessionID string) ([]db.
 	for i, row := range buffer.pending {
 		history[i] = row.Clone()
 	}
+	batch := buffer.requestAccountingLocked()
+	batch.Manual = make([]db.SessionManualProviderAccounting, len(buffer.manual))
+	for i, row := range buffer.manual {
+		batch.Manual[i] = row.Clone()
+	}
+	return history, batch, nil
+}
+
+// SaveInterruptedAccounting persists measured attempts after the recorded turn
+// and its children have drained, but before the UI applied its completion marker.
+// The request receipts already exist. Do not publish or acknowledge any replay
+// tail: the transcript and context still belong to the protected BEFORE head.
+func (l *LiveRunner) SaveInterruptedAccounting(ctx context.Context, store *db.Store, sessionID string, expected db.SessionContentVersion) error {
+	buffer := l.historyBuffer(sessionID)
+	buffer.mu.Lock()
+	if err := buffer.accountingErr; err != nil {
+		buffer.mu.Unlock()
+		return err
+	}
+	batch := buffer.requestAccountingLocked()
+	buffer.mu.Unlock()
+	if err := store.SaveInterruptedTurnAccounting(ctx, sessionID, expected, batch); err != nil {
+		return fmt.Errorf("save interrupted turn accounting: %w", err)
+	}
+	l.AcknowledgeRecordedHistoryWithAccountingBatch(sessionID, nil, batch)
+	return nil
+}
+
+func (buffer *sessionHistoryBuffer) requestAccountingLocked() db.SessionAccountingBatch {
 	batch := db.SessionAccountingBatch{
 		Roots:       make([]db.SessionProviderAccounting, len(buffer.accounting)),
 		Children:    make([]db.SessionChildProviderAccounting, len(buffer.children)),
 		Auxiliaries: make([]db.SessionAuxiliaryProviderAccounting, len(buffer.auxiliaries)),
-		Manual:      make([]db.SessionManualProviderAccounting, len(buffer.manual)),
 	}
 	for i, row := range buffer.accounting {
 		batch.Roots[i] = row.Clone()
@@ -143,14 +171,11 @@ func (l *LiveRunner) RecordedHistoryWithAccountingBatch(sessionID string) ([]db.
 	for i, row := range buffer.auxiliaries {
 		batch.Auxiliaries[i] = row.Clone()
 	}
-	for i, row := range buffer.manual {
-		batch.Manual[i] = row.Clone()
-	}
-	return history, batch, nil
+	return batch
 }
 
 // AcknowledgeRecordedHistoryWithAccountingBatch releases only the history and
-// exact evidence included in a successful atomic full save. Call only after
+// exact evidence included in an atomic save. Call only after
 // commit succeeds; late arrivals and changed or stale envelopes stay pending.
 // Legacy acknowledgment APIs never release auxiliary evidence.
 func (l *LiveRunner) AcknowledgeRecordedHistoryWithAccountingBatch(sessionID string, history []db.SessionHistoryBatch, accounting db.SessionAccountingBatch) {

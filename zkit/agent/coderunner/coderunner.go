@@ -30,7 +30,6 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/compact"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/runner"
-	"github.com/zarldev/zarlmono/zkit/agent/sandbox"
 	"github.com/zarldev/zarlmono/zkit/agent/sourcechain"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
@@ -41,9 +40,19 @@ import (
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-// ProgrammaticReadPolicy is the compatibility predicate for read-only scripts.
+// ProgrammaticReadPolicy is the compatibility predicate for nested scripts.
+// Read-only tools retain their manifest checks; foreground bash is admitted
+// when the host manifest explicitly exposes the shell/process capability.
 func ProgrammaticReadPolicy() program.Policy {
-	return func(spec tools.ToolSpec) bool { return ProgramExposure(spec).Call }
+	return func(spec tools.ToolSpec) bool {
+		if spec.Name == code.ToolNameBash {
+			return spec.Manifest.Nested && spec.Manifest.Call &&
+				spec.Manifest.Has(tools.ToolKinds.SHELL) &&
+				!spec.Manifest.Has(tools.ToolKinds.REMOTE) &&
+				!spec.Manifest.Has(tools.ToolKinds.DYNAMIC)
+		}
+		return ProgramExposure(spec).Call
+	}
 }
 
 // ProgramExposure evaluates a local declaration with all opt-ins disabled.
@@ -162,12 +171,11 @@ func SpawnModePolicy() func(spawn.SpawnMode, tools.ToolSpec) bool {
 	return SpawnModePolicyWithSandbox(nil)
 }
 
-// SpawnModePolicyWithSandbox permits the local shell in Verify only when the
-// host installed a WorkModeSandbox on its shell tools. A normal workspace-write
-// sandbox or a preference requesting confinement does not grant this authority.
-// Dynamic process tools never inherit shell confinement or trust from Mutates.
+// SpawnModePolicyWithSandbox permits non-mutating Verify tools, including the
+// local shell. The sandbox argument remains for API compatibility; Verify's
+// command-level guardrail is the intentional admission boundary.
 func SpawnModePolicyWithSandbox(sb code.Sandboxer) func(spawn.SpawnMode, tools.ToolSpec) bool {
-	_, verifyConfined := sb.(*sandbox.WorkModeSandbox)
+	_ = sb
 	return func(mode spawn.SpawnMode, spec tools.ToolSpec) bool {
 		if mode != spawn.SpawnModeExplore && mode != spawn.SpawnModeVerify {
 			return true
@@ -177,15 +185,15 @@ func SpawnModePolicyWithSandbox(sb code.Sandboxer) func(spawn.SpawnMode, tools.T
 			(manifest.Has(tools.ToolKinds.PROCESS) || manifest.Has(tools.ToolKinds.ORCHESTRATION)) {
 			return false
 		}
+		if mode == spawn.SpawnModeVerify {
+			return !spec.Mutates
+		}
 		if spec.Mutates {
 			return false
 		}
 		if manifest.Has(tools.ToolKinds.SHELL) ||
 			(manifest.Has(tools.ToolKinds.PROCESS) && !manifest.Has(tools.ToolKinds.INSPECTION)) {
-			return mode == spawn.SpawnModeVerify && verifyConfined &&
-				spec.Name == code.ToolNameBash && manifest.Has(tools.ToolKinds.SHELL) &&
-				manifest.Has(tools.ToolKinds.PROCESS) && !manifest.Has(tools.ToolKinds.DYNAMIC) &&
-				!manifest.Has(tools.ToolKinds.REMOTE)
+			return false
 		}
 		return !spec.ChangesWorkspace() && !manifest.Has(tools.ToolKinds.MUTATION)
 	}
