@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,6 +20,9 @@ import (
 
 func TestProgramMixedLookupExample(t *testing.T) {
 	t.Parallel()
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Skipf("ripgrep not installed: %v", err)
+	}
 	root := t.TempDir()
 	for name, text := range map[string]string{"main.go": "package main\n", "config.go": "package main\ntype Config struct{}\n"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {

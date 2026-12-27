@@ -957,3 +957,5 @@ mvdan.cc/sh/v3 v3.14.1 h1:bXkhQWNHCs0KZEChF8hYS6FC+T2N9mUZLbQv9blditI=
 mvdan.cc/sh/v3 v3.14.1/go.mod h1:syYCoFET8w9tvevxiXUtY8/ICrU+l26jHmhJDra3Vwo=
 mvdan.cc/unparam v0.0.0-20260818115549-3f964bcb5673 h1:dEE6li4OPIE54oojY2qaayFS1fSp17G14si0gXRxl0U=
 mvdan.cc/unparam v0.0.0-20260818115549-3f964bcb5673/go.mod h1:62roFV3D3nYOWIXv3PfGO4UYEKAotz2WgLywT87ONd8=
+github.com/golangci/golangci-lint/v2 v2.16.0 h1:Er6YTUyprObczJMwYGBKo1VGQQL8SkVxeDUWCXrGnl8=
+github.com/golangci/golangci-lint/v2 v2.16.0/go.mod h1:IRqvgt685qzRI0lG0/hcBwzTW9Ibzc1wrLU+Ea6k6e4=
