@@ -176,7 +176,7 @@ func TestRecordedAuxiliaryActualCompactorPurposesAndConstructionBinding(t *testi
 }
 
 func TestRecordedAuxiliaryJudgeActualReuseRebuildAndFallback(t *testing.T) {
-	for _, binding := range []string{"reuse", "model-only rebuild", "same-label rebuild", "fallback", "off"} {
+	for _, binding := range []string{"reuse", "model-only rebuild", "same-label rebuild", "registry default", "fallback", "off"} {
 		t.Run(binding, func(t *testing.T) {
 			store := recordedAccountingStore(t)
 			settings := recordedAuxiliarySettings(t, map[string]string{prefs.KeyDecomposeJudge: "on", prefs.KeyCompactionMode: "manual"})
@@ -187,11 +187,11 @@ func TestRecordedAuxiliaryJudgeActualReuseRebuildAndFallback(t *testing.T) {
 				fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"action\\\":\\\"smaller_scope\\\",\\\"rationale\\\":\\\"fixture\\\"}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 			}))
 			t.Cleanup(server.Close)
-			settings.Registry = backends.NewRegistry(backends.WithProviderDefinitions([]backends.ProviderDefinition{{Name: "actual-route", AdapterType: backends.AdapterTypes.OPENAICOMPATIBLE, BaseURL: server.URL, Enabled: true}}))
+			settings.Registry = backends.NewRegistry(backends.WithProviderDefinitions([]backends.ProviderDefinition{{Name: "actual-route", AdapterType: backends.AdapterTypes.OPENAICOMPATIBLE, BaseURL: server.URL, DefaultModel: "registry-model", Enabled: true}}))
 			switch binding {
 			case "model-only rebuild":
 				setRecordedAuxiliarySetting(t, settings, prefs.KeyJudgeModel, "judge-model")
-			case "same-label rebuild":
+			case "same-label rebuild", "registry default":
 				setRecordedAuxiliarySetting(t, settings, prefs.KeyJudgeProvider, "actual-route")
 			case "fallback":
 				setRecordedAuxiliarySetting(t, settings, prefs.KeyJudgeProvider, "missing-backend")
@@ -199,6 +199,9 @@ func TestRecordedAuxiliaryJudgeActualReuseRebuildAndFallback(t *testing.T) {
 				setRecordedAuxiliarySetting(t, settings, prefs.KeyDecomposeJudge, "off")
 			}
 			live := recordedAuxiliaryLive(t, settings, p)
+			if binding == "registry default" {
+				live.ApplyTarget(engine.TargetUpdate{Provider: p, Spec: engine.ProviderSpec{Name: "active"}, Window: 1024})
+			}
 			_ = live.RunRecordedTurn(t.Context(), "judge actual binding", nil, store, "session")
 			_, batch := auxiliaryBatch(t, live)
 			if binding == "off" {
@@ -214,12 +217,19 @@ func TestRecordedAuxiliaryJudgeActualReuseRebuildAndFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if binding == "model-only rebuild" || binding == "same-label rebuild" {
+			if binding == "model-only rebuild" || binding == "same-label rebuild" || binding == "registry default" {
 				if requests.Load() != 1 || got.RateCard != nil || got.ConfiguredEstimate != nil {
 					t.Fatal("rebuild inherited card")
 				}
-				if binding == "model-only rebuild" && got.Model != "judge-model" {
-					t.Fatal("wrong constructed model")
+				want := "actual-model"
+				switch binding {
+				case "model-only rebuild":
+					want = "judge-model"
+				case "registry default":
+					want = "registry-model"
+				}
+				if got.Model != want {
+					t.Fatalf("constructed judge model = %q, want %q", got.Model, want)
 				}
 			} else if !reflect.DeepEqual(got.RateCard, recordedAccountingFixture().RateCard) || got.Model != "actual-model" || got.Usage.PromptTokens != 1000 {
 				t.Fatal("reuse/fallback lost actual target")

@@ -3,6 +3,7 @@ package guardrails
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -97,22 +98,35 @@ func validateObject(schema llm.Schema, obj map[string]any, path string) error {
 }
 
 func enumMatches(allowed, value any) bool {
-	n, exact := value.(json.Number)
-	if !exact {
-		return allowed == value
+	_, allowedNumber := allowed.(json.Number)
+	_, valueNumber := value.(json.Number)
+	if !allowedNumber && !valueNumber {
+		if allowed == nil || value == nil {
+			return allowed == nil && value == nil
+		}
+		// An interface field can hold a slice even in a comparable struct.
+		return reflect.ValueOf(allowed).Comparable() && reflect.ValueOf(value).Comparable() && allowed == value
 	}
-	// Compare with the JSON spelling of the schema value. Strings remain
-	// quoted, so a numeric argument never satisfies a string enum.
-	raw, err := json.Marshal(allowed)
-	if err != nil {
-		return false
-	}
-	want, ok := argnum.Parse(string(raw))
+	want, ok := enumDecimal(allowed)
 	if !ok {
 		return false
 	}
-	got, ok := argnum.Parse(string(n))
+	got, ok := enumDecimal(value)
 	return ok && got.Equal(want)
+}
+
+func enumDecimal(value any) (argnum.Decimal, bool) {
+	switch n := value.(type) {
+	case json.Number:
+		return argnum.Parse(string(n))
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, uintptr, float32, float64:
+		// Use the JSON spelling of legacy numeric scalars; never coerce strings.
+		raw, err := json.Marshal(n)
+		if err == nil {
+			return argnum.Parse(string(raw))
+		}
+	}
+	return argnum.Decimal{}, false
 }
 
 func schemaArguments(schema llm.Schema) string {

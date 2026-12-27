@@ -238,13 +238,13 @@ func (s *Settings) decomposeJudgeTarget(ctx context.Context, active RunTarget) a
 	if jm == "" {
 		spec.Model = active.Model
 	}
-	prov, err := BuildProvider(ctx, s.Registry, s.Svc, spec)
-	if err != nil || prov == nil {
+	built, err := buildProviderResolved(ctx, s.Registry, s.Svc, spec, spec.CachePolicy)
+	if err != nil || built.Provider == nil {
 		slog.WarnContext(ctx, "decompose judge override unbuildable; reusing active provider",
 			"judge_provider", jp, "judge_model", jm, "err", err)
 		return auxiliaryTargetFromRun(active)
 	}
-	return helperTarget(prov, spec.Name, spec.Model)
+	return helperTarget(built.Provider, spec.Name, built.Model)
 }
 
 // VerifyLoop resolves the headless verified re-drive configuration: the
