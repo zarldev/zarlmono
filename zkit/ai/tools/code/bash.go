@@ -169,7 +169,7 @@ func (t *BashTool) Definition() tools.ToolSpec {
 func BashManifest() tools.ToolManifest {
 	m := tools.ExclusiveManifest(tools.EffectProcess, tools.ToolKinds.SHELL, tools.ToolKinds.PROCESS, tools.ToolKinds.MUTATION)
 	m.Signature = "command, timeout_seconds=0"
-	m.Example = "Guarded foreground only; no delegation. Require ok, final [exit 0] and no timeout in data. emit([bash('pwd'),bash('git status --short')]) or ordered batch. Example: emit(call_many([{'name':'bash','args':{'command':'pwd'}}]))"
+	m.Example = "Guarded foreground only; no delegation. Check each command: require ok, final [exit 0] and no timeout in data. For dependencies use separate bash(command) calls."
 	return m
 }
 

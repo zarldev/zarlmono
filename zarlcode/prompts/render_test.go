@@ -292,8 +292,15 @@ func TestProgramGuidanceFollowsWorkflowAndRoster(t *testing.T) {
 			if strings.Contains(out, "[exit 0]") != (tc.bash && !tc.plan) {
 				t.Error("shell status guidance disagrees with the active workflow or roster")
 			}
-			if strings.Contains(out, "runs the entire list in order") != (tc.bash && !tc.plan) {
-				t.Error("ordered shell guidance disagrees with the active workflow or roster")
+			for _, phrase := range []string{
+				"prefer one `call_many` for independent foreground checks",
+				"runs the entire list in order",
+				"Standalone or background commands stay direct",
+				"For dependencies use separate `bash(command)` calls",
+			} {
+				if strings.Contains(out, phrase) != (tc.bash && !tc.plan) {
+					t.Errorf("shell guidance %q disagrees with the active workflow or roster", phrase)
+				}
 			}
 			if strings.Contains(out, `call("edit", args)`) != (tc.edit && !tc.plan) {
 				t.Error("nested edit guidance disagrees with the active workflow or roster")

@@ -18,10 +18,6 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
-func inspectionRequestPolicy(plan bool) policy.RequestPolicy {
-	return policy.ResolveRequest(requestDefaults(plan, false, false), policy.RequestProposal{})
-}
-
 // measureSurface runs only on explicit inspection, after late registration.
 // Local read tools can be hidden by program; remote and control definitions
 // come from the final resolved roster, never from a second remote enumeration.
@@ -99,7 +95,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	defer l.admission.leave()
 	l.mu.Lock()
 	ins.PlanMode = l.target.Plan || l.readOnly
-	ins.RequestPolicy = inspectionRequestPolicy(ins.PlanMode)
+	readOnly, unattended := l.readOnly, l.unattended
 	provider := l.target.Provider
 	webSearch := l.target.WebSearch
 	ins.SpawnDepth = l.target.SpawnDepth
@@ -118,9 +114,9 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	ins.Errors = view.diagnostics()
 
 	ins.Guardrails = l.guardrailDeps(ctx)
-	if ins.Guardrails.PlanFirst {
-		ins.RequestPolicy.Planning = policy.PlanningRequired
-	}
+	defaults := requestDefaults(readOnly, ins.Guardrails.PlanFirst, unattended)
+	admitted := policy.ResolveRequest(defaults, policy.RequestProposal{})
+	ins.RequestPolicy = requestPolicyForMode(admitted, ins.PlanMode)
 	ins.MCPActive = mcp != nil
 	ins.Skills = slices.Clone(view.skills)
 	ins.InferenceMetadata = l.inspectionInferenceMetadata()
@@ -160,7 +156,8 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	if err != nil {
 		ins.Errors = append(ins.Errors, "prompt: "+err.Error())
 	} else {
-		prompt = withDeliveryNotice(withRequestPolicyNotice(prompt, ins.RequestPolicy), roster, completionDeliveryFor(provider).Automatic())
+		prompt = withRequestPolicyNotice(prompt, admitted, ins.PlanMode, roster)
+		prompt = withDeliveryNotice(prompt, roster, completionDeliveryFor(provider).Automatic())
 		ins.PromptSystem = prompt
 		ins.PromptStack = buildPromptStackWithSources(selection.Name, selection.Body, prompt, promptStackSources{
 			BodySource:            selection.BodySource,

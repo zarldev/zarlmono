@@ -36,14 +36,38 @@ func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
 
 func TestProgramShellExampleFollowsCapability(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		enabled bool
+		name              string
+		enabled, read     bool
+		budget, wantCalls int
 	}{
-		{"enabled", true},
-		{"disabled", false},
+		{name: "mixed", enabled: true, read: true, budget: 3, wantCalls: 3},
+		{name: "no read", enabled: true, budget: 3, wantCalls: 2},
+		{name: "two calls", enabled: true, read: true, budget: 2, wantCalls: 2},
+		{name: "one call", enabled: true, read: true, budget: 1},
+		{name: "disabled", read: true, budget: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src, _ := shellBatchSource(t, tc.enabled)
+			root := t.TempDir()
+			ws, err := code.NewWorkspace(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = ws.Close() })
+			reg := tools.NewRegistry(code.NewBashTool(ws))
+			if tc.read {
+				if err := reg.Register(code.NewReadTool(ws)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module fixture\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest := program.NewManifest(t.Context(), reg, program.Features{ForegroundBash: tc.enabled})
+			limits := program.Limits{MaxToolCalls: tc.budget, MaxParallelCalls: tc.budget}
+			src, err := program.NewSource(reg, program.WithManifest(manifest), program.WithLimits(limits))
+			if err != nil {
+				t.Fatal(err)
+			}
 			var description string
 			for tool := range src.Tools(t.Context()) {
 				if spec := tool.Definition(); spec.Name == program.ToolName {
@@ -53,27 +77,42 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 			if !strings.Contains(description, "results stay in input order") || !strings.Contains(description, "check ok") {
 				t.Fatal("missing result ordering or dependency guidance")
 			}
-			for _, phrase := range []string{"- bash(", "call_many runs the entire list in order", "[exit 0]", "no timeout", "'name':'bash'"} {
+			for _, phrase := range []string{"- bash(", "call_many runs the entire list in order", "[exit 0]", "no timeout"} {
 				if strings.Contains(description, phrase) != tc.enabled {
 					t.Fatalf("unexpected shell guidance for %s: %s", tc.name, description)
 				}
 			}
-			if !tc.enabled {
+			_, example, found := strings.Cut(description, "Ordered batch example:\n")
+			if found != (tc.wantCalls > 0) || strings.Contains(description, "'name':'bash'") != found {
+				t.Fatalf("example disagrees with roster or budget: %s", description)
+			}
+			if !found {
 				return
 			}
-			_, shell, _ := strings.Cut(description, "- bash(")
-			line, _, _ := strings.Cut(shell, "\n")
-			_, script, found := strings.Cut(line, "Example: ")
-			if !found {
-				t.Fatal("missing foreground shell example")
+			script, _, _ := strings.Cut(example, "\nMax ")
+			if strings.Count(script, "call_many(") != 1 || strings.Count(script, "'name':'bash'") != 2 {
+				t.Fatalf("want two shell checks in one batch: %s", script)
 			}
 			res, err := src.Execute(t.Context(), tools.ToolCall{ID: "example", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
 			if err != nil || !res.Success {
 				t.Fatalf("shell example: %v, %v", res, err)
 			}
-			output := res.Data.(program.Result).Output.([]any)
-			if len(output) != 1 || output[0].(map[string]any)["ok"] != true {
-				t.Fatalf("example command did not succeed: %v", output)
+			got := res.Data.(program.Result)
+			output := got.Output.([]any)
+			if len(output) != tc.wantCalls || got.Stats.ToolCalls != tc.wantCalls || got.Stats.ParallelBatches != 0 {
+				t.Fatalf("want %d ordered calls, got %+v", tc.wantCalls, got)
+			}
+			for _, index := range []int{0, len(output) - 1} {
+				text, ok := output[index].(string)
+				if !ok || !strings.HasSuffix(strings.TrimSpace(text), "[exit 0]") {
+					t.Fatalf("command %d: %v", index, output[index])
+				}
+			}
+			if tc.wantCalls == 3 {
+				read := output[1].(map[string]any)
+				if read["name"] != "read" || read["ok"] != true || !strings.Contains(read["data"].(string), "module fixture") {
+					t.Fatalf("missing interleaved read: %v", read)
+				}
 			}
 		})
 	}

@@ -24,6 +24,8 @@ earlier ones. Seven guardrails ship in the production chain, in a
 fixed order assembled by `coderunner`. Each one either inspects and
 rejects *before* dispatch, annotates the result *after*, or both.
 
+[Tool manifests](/zarlmono/tools/#tool-manifests) limit what `program` can request. They do not replace dispatch checks. An [ordered shell group](/zarlmono/code-tools/#ordered-foreground-checks) is preflighted before execution, then each command passes through the guarded tool. This is not a transaction: a later denial does not undo earlier effects.
+
 ## The roster
 ### Schema — repair, then name the field
 

@@ -66,12 +66,25 @@ An embedding host must separately register `engine.NewResultGetTool` behind its 
 Open **Ctrl+S → tools → Surface**. `program foreground bash` and `program edit` independently opt in to serial, guarded root Build calls. Both require programmatic tools. They apply next turn with ordinary workspace/global override rules. Write stays direct. Edits use the existing hashline tool and read-before-write policy; after an error, inspect actual effects before retrying. A sequence is not a transaction.
 
 ```python
-# The second command runs after the first, under the same guards as bash().
-emit(call_many([{'name': 'bash', 'args': {'command': 'pwd'}},
-                {'name': 'bash', 'args': {'command': 'git status --short'}}]))
+# Independent checks: one foreground command per entry, with related reads.
+rs = call_many([{'name': 'bash', 'args': {'command': 'git status --short'}},
+                {'name': 'read', 'args': {'path': 'go.mod', 'limit': 10}},
+                {'name': 'bash', 'args': {'command': 'git rev-parse HEAD'}}])
+emit([r['data'] if r['ok'] and r['name'] == 'bash' and
+      r['data'].strip().endswith('[exit 0]') and 'timeout' not in r['data'] else r for r in rs])
 ```
 
 Read-only batches can run in parallel. With foreground bash enabled, a `bash` entry makes the entire `call_many` list run in input order, including reads. Batch admission and call budgets are checked before dispatch. Each command still has its own guards and result. A nonzero exit does not stop the list. For dependent work, use separate calls and check `ok`, a final `[exit 0]` and no timeout in `data`. Edits, background jobs and delegated shells are not eligible.
+
+### Check model routing, not just tool execution
+
+In a disposable Git checkout with a commit and a `go.mod`, enable foreground bash and ask:
+
+> Check the branch, current commit, working tree status and Go version required by go.mod for my release.
+
+With the same model and settings, repeat under `-prompt-profile compact` and `-prompt-profile standard` in fresh, resumed and compacted sessions. Compare the first investigation after any required planning step. Look for one `program` invocation containing a `call_many` with separate Git checks and a file lookup. Inspect the emitted script and nested calls, not `parallel_batches`: ordered groups correctly count as zero parallel batches. Record repeated results separately from tests that supply a script.
+
+Check the controls too: Plan must not execute shell, disabled or delegated sessions must not nest it, background work stays direct, and a success-dependent second command must wait for a checked first result. Compare recorded Build system and tool-definition digests across restart when available; identical controls are deduplicated.
 
 ## Cache boundaries
 

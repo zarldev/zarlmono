@@ -111,6 +111,8 @@ remove a queued call cleanly.
 - the same live tool source, filtered by work mode;
 - its own iteration budget and task identity.
 
+In zarlcode, the parent's [nested shell and edit permissions](/zarlmono/tools/#tool-manifests) are root-only. A delegated task may use `program` for eligible inspections, but cannot nest shell commands or edits. Its work mode determines which direct tools it can use.
+
 The parent can continue independent work and respond when the child's completion
 arrives automatically. Use `agent_status` for an intentional status check, or
 `agent_await` when an explicit wait or reread is useful—not merely to trigger

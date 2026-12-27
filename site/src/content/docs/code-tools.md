@@ -42,9 +42,7 @@ model never read.
 first time the model starts a dev server.
 
 1. Short-lived commands run synchronously and return output inline.
-2. Commands still running at the timeout get a process ID; output is
-   teed to a ring buffer and the tool returns "process started, use
-   `bash_output` to read".
+2. With a process manager, direct background requests and recognized long-running commands return a process ID. A foreground timeout is not a successful launch.
 3. `bash_output(id)` reads the buffer; `stop_process(id)` terminates
    (SIGTERM, then SIGKILL after grace); `list_processes` is the
    inventory.
@@ -52,6 +50,21 @@ first time the model starts a dev server.
 The agent can run `npm run dev` or a long test loop without losing
 the conversation. `ProcessManager` owns every goroutine and
 `KillAll()` on shutdown means no orphan children outlive the host.
+
+## Ordered foreground checks
+
+In interactive root Build with programmatic tools and **program foreground bash** enabled, group independent checks in one `program` invocation. Use one `call_many` entry per command and include related reads when available:
+
+```python
+rs = call_many([
+    {'name': 'bash', 'args': {'command': 'git status --short'}},
+    {'name': 'read', 'args': {'path': 'go.mod', 'limit': 10}},
+    {'name': 'bash', 'args': {'command': 'git rev-parse HEAD'}},
+])
+emit(rs)
+```
+
+Read-only groups can run concurrently. A shell entry makes the whole list run in input order. Each entry still needs permission, and a nonzero exit need not stop later calls. When one operation depends on another, use separate calls and require `ok`, a final `[exit 0]` and no timeout in `data` before continuing. Keep background jobs direct and edits out of batches. See [tool manifests](/zarlmono/tools/#tool-manifests).
 
 ## Sandboxing
 

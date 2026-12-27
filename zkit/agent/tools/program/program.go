@@ -232,14 +232,15 @@ type programTool struct {
 func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
-ONE program invocation per group. call_many: parallel reads; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
+ONE program invocation per group. call_many: read-only batches run in parallel; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
 `
 
 const lookupExample = `Mixed batch example:
 rs=call_many([{'name':'read','args':{'path':'main.go','limit':40}},{'name':'grep','args':{'pattern':'type Config'}},{'name':'read','args':{'path':'config.go','limit':40}}])
 emit([r['args']['path']+'\n'+r['data'] if r['ok'] and r['name']=='read' else r['data'] if r['ok'] else r for r in rs])
-Grep data: Hits=[{file,line,text}], Truncated. Preserve errors, paths, anchors, guidance and truncation.
 `
+
+const grepGuidance = "Grep data: Hits=[{file,line,text}], Truncated. Preserve errors, paths, anchors, guidance and truncation.\n"
 
 func (t programTool) Definition() tools.ToolSpec {
 	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })
@@ -269,17 +270,32 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 	})
 	var b strings.Builder
 	b.WriteString(intro + programBody)
-	var read, grep bool
+	var read, grep, shell bool
 	for _, spec := range specs {
 		switch spec.Name {
 		case code.ToolNameRead:
 			read = spec.Manifest.Batch
 		case code.ToolNameGrep:
 			grep = spec.Manifest.Batch
+		case code.ToolNameBash:
+			shell = spec.Manifest.Effect == tools.EffectProcess && spec.Manifest.Allows(tools.ToolUsages.SINGLE)
 		}
 	}
-	if read && grep && maxCalls >= 3 {
+	switch {
+	case shell && maxCalls >= 2:
+		b.WriteString("When shell is permitted, prefer one call_many for independent foreground checks, one entry per command. A bash entry orders the whole list.\nOrdered batch example:\n")
+		b.WriteString(`rs=call_many([{'name':'bash','args':{'command':'pwd'}},`)
+		if read && maxCalls >= 3 {
+			b.WriteString(`{'name':'read','args':{'path':'go.mod','limit':10}},`)
+		}
+		b.WriteString(`{'name':'bash','args':{'command':'git --version'}}])
+emit([r['data'] if r['ok'] and r['name']=='bash' and r['data'].strip().endswith('[exit 0]') and 'timeout' not in r['data'] else r for r in rs])
+`)
+	case read && grep && maxCalls >= 3:
 		b.WriteString(lookupExample)
+	}
+	if grep {
+		b.WriteString(grepGuidance)
 	}
 	fmt.Fprintf(&b, "Max %d calls. %s", maxCalls, limits)
 	b.WriteString("\n\nInner tool signatures:")

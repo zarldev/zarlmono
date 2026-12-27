@@ -53,8 +53,8 @@ which changes are still **Unreleased**. For published binaries, see
 ### Models and tools
 
 - [LLM providers](/zarlmono/providers/) — adapters, backend registration, chat templates, recovery, and conformance tests.
-- [Tool system](/zarlmono/tools/) — interfaces, typed arguments, schemas, registry behavior, tool effects, and output formats.
-- [Code tools](/zarlmono/code-tools/) — workspace file operations, managed shell processes, planning, and web tools.
+- [Tool system](/zarlmono/tools/) — [tool manifests](/zarlmono/tools/#tool-manifests), typed arguments, schemas, registry behavior, effects and output formats.
+- [Code tools](/zarlmono/code-tools/) — workspace operations, [ordered foreground checks](/zarlmono/code-tools/#ordered-foreground-checks), managed processes, planning and web tools.
 - [Tool ecosystem](/zarlmono/tool-ecosystem/) — typed tool construction, runtime tools, MCP, fetching, and search.
 
 ### Runtime, state, and verification

@@ -128,6 +128,22 @@ func TestManifestInventory(t *testing.T) {
 }
 
 func TestProgramMultiCommandWire(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile engine.PromptProfile
+		script  string
+	}{
+		{name: "compact ordered batch", profile: engine.PromptProfiles.LEAN, script: `{"script":"emit(call_many([{'name':'bash','args':{'command':c}} for c in ['printf first','printf second']]))"}`},
+		{name: "standard sequential helpers", profile: engine.PromptProfiles.STANDARD, script: `{"script":"emit([bash(c)['data'] for c in ['printf first', 'printf second']])"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testProgramMultiCommandWire(t, tc.profile, tc.script)
+		})
+	}
+}
+
+func testProgramMultiCommandWire(t *testing.T, profile engine.PromptProfile, script string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	ctx := t.Context()
 	settings := newMCPSettings(t)
@@ -139,20 +155,28 @@ func TestProgramMultiCommandWire(t *testing.T) {
 	p := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
 		requests++
 		if requests == 1 {
+			if !requestHasTool(req, "program") || !requestHasTool(req, "bash") {
+				t.Error("expected direct shell and program on the wire")
+			}
+			if len(req.Messages) == 0 || !strings.Contains(req.Messages[0].Content, "prefer one `call_many` for independent foreground checks") {
+				t.Error("missing ordered shell routing in system prompt")
+			}
 			for _, tool := range req.Tools {
 				if tool.Function.Name == "program" {
 					desc := tool.Function.Description
-					if !strings.Contains(desc, "emit([bash(") || strings.Contains(desc, "single-call") || strings.Contains(desc, "background?") {
+					if !strings.Contains(desc, "Ordered batch example:") || strings.Count(desc, "'name':'bash'") != 2 ||
+						!strings.Contains(desc, "'name':'read'") || strings.Contains(desc, "emit([bash(") ||
+						strings.Contains(desc, "single-call") || strings.Contains(desc, "background?") {
 						t.Error("misleading program guidance")
 					}
 				}
 			}
-			return modeCalls(namedModeCall("p", "program", `{"script":"emit([bash(c)['data'] for c in ['printf first', 'printf second']])"}`))
+			return modeCalls(namedModeCall("p", "program", script))
 		}
 		result = modeResult(req.Messages, "p")
 		return modeCalls()
 	})
-	live := modeLive(t, t.TempDir(), p, engine.WithSettings(settings))
+	live := modeLive(t, t.TempDir(), p, engine.WithSettings(settings), engine.WithPromptProfile(profile))
 	live.SetPlanMode(false)
 	if err := live.RunTurn(ctx, "check both markers"); err != nil {
 		t.Fatal(err)

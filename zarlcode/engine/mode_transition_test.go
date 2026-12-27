@@ -110,15 +110,18 @@ func TestAutonomousModesContinueOneTask(t *testing.T) {
 					switch request {
 					case 1:
 						assertModeRequest(t, req, false)
+						assertModeNotice(t, req.Messages[0].Content, "build")
 						stream = modeCalls(modeCall("plan", "plan"), namedModeCall("suppressed", "write", `{"path":"old-policy.txt","content":"forbidden"}`))
 					case 2:
 						assertModeRequest(t, req, true)
+						assertModeNotice(t, req.Messages[0].Content, "plan")
 						if !strings.Contains(modeResult(req.Messages, "suppressed"), "mode transition pending") {
 							t.Errorf("missing truthful suppressed result: %+v", req.Messages)
 						}
 						stream = modeCalls(modeCall("build", "build"), namedModeCall("suppressed-program", "program", `{"script":"emit(1)"}`))
 					case 3:
 						assertModeRequest(t, req, false)
+						assertModeNotice(t, req.Messages[0].Content, "build")
 						if !strings.Contains(modeResult(req.Messages, "suppressed-program"), "mode transition pending") {
 							t.Error("program ran in old-policy batch")
 						}

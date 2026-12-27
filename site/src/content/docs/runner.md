@@ -122,6 +122,8 @@ Writes, shell commands, and tools without read-only workspace metadata act as
 ordered barriers: earlier calls finish before they start, and later calls wait
 until they finish. Results retain the model's original call order.
 
+This scheduler handles model-emitted calls. Inside `program`, [tool manifests](/zarlmono/tools/#tool-manifests) determine which calls are eligible. Read-only `call_many` groups can run concurrently, but a foreground shell entry serializes the entire group, including the reads. A `program` that can change the workspace is itself a dispatch barrier.
+
 This default is shared by live turns, subagents, and evaluations. Set
 `runner.WithToolConcurrency(1)` to force sequential execution. Explicit values
 above one allow all tool calls to overlap, so the caller must ensure their

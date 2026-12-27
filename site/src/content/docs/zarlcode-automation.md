@@ -37,6 +37,8 @@ zarlcode --headless --prompt-text 'Run the focused test suite and report failure
 zarlcode --headless --prompt-file task.md --max-iter 12
 ```
 
+Headless runs do not get interactive root Build's nested shell or edit grants. Use the tools advertised for that request. A direct shell tool, when available, does not imply that `program` can run it. See [tool manifests](/zarlmono/tools/#tool-manifests).
+
 `--prompt-text` and `--prompt-file` provide the task and cannot be combined. `--max-iter`
 overrides the configured iteration cap (`0` uses the configured default). Headless mode
 records lifecycle state locally but **never enters first-run setup, opens a credential-unlock

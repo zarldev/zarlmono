@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/zarldev/zarlmono/zarlcode/prompts"
 	"github.com/zarldev/zarlmono/zkit/agent/policy"
 )
 
@@ -60,7 +61,10 @@ func requestPolicyForPhase(request policy.RequestPolicy, phase WorkflowPhase) po
 	return request
 }
 
-func withRequestPolicyNotice(text string, request policy.RequestPolicy) string {
+func withRequestPolicyNotice(text string, admitted policy.RequestPolicy, plan bool, roster []promptTool) string {
+	// Plan restricts dispatch temporarily. Only the admitted request can
+	// establish a read-only ceiling that survives a workflow change.
+	request := requestPolicyForMode(admitted, plan)
 	var notice strings.Builder
 	notice.WriteString("\n\nHost request policy:")
 	switch request.Planning {
@@ -69,10 +73,22 @@ func withRequestPolicyNotice(text string, request policy.RequestPolicy) string {
 	case policy.PlanningRecommended:
 		notice.WriteString(" Planning is recommended before execution.")
 	}
-	if request.MutationAuthorization == policy.MutationDenied {
-		notice.WriteString(" Workspace mutation is not authorized. Workflow changes cannot override an inherited read-only ceiling.")
-	} else if request.MutationAuthorization == policy.MutationConfirm || request.Confirmation == policy.ConfirmationForMutation {
-		notice.WriteString(" Obtain confirmation for workspace mutations as required by the host approval workflow.")
+	canSwitch := prompts.HasTool(roster, ToolNameSetMode.String())
+	switch {
+	case admitted.MutationAuthorization == policy.MutationDenied:
+		notice.WriteString(" Workspace mutation is not authorized. This task has an inherited read-only ceiling. Stay in Plan.")
+	case plan:
+		notice.WriteString(" Workspace mutation is blocked while in Plan.")
+		if canSwitch {
+			notice.WriteString(` For authorized implementation, call set_mode with mode="build" and a short reason once investigation is sufficient, then continue automatically. Stay in Plan for review or plan-only requests.`)
+		}
+	default:
+		if canSwitch {
+			notice.WriteString(` For substantial investigation or redesign, call set_mode with mode="plan" and a short reason before exploring. A progress checklist does not switch workflows.`)
+		}
+		if request.MutationAuthorization == policy.MutationConfirm || request.Confirmation == policy.ConfirmationForMutation {
+			notice.WriteString(" Obtain confirmation for workspace mutations as required by the host approval workflow.")
+		}
 	}
 	if request.Confirmation == policy.ConfirmationAlways {
 		notice.WriteString(" Obtain confirmation before tool execution.")

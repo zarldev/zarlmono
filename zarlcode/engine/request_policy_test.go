@@ -19,6 +19,26 @@ import (
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
+func assertModeNotice(t *testing.T, system, mode string) {
+	t.Helper()
+	_, notice, found := strings.Cut(system, "Host request policy:")
+	if !found {
+		t.Fatal("missing request policy notice")
+	}
+	for phrase, want := range map[string]bool{
+		"Planning is required before workspace changes": mode != "build",
+		"Workspace mutation is not authorized.":         mode == "read-only",
+		"inherited read-only ceiling":                   mode == "read-only",
+		"blocked while in Plan":                         mode == "plan",
+		`set_mode with mode="build"`:                    mode == "plan",
+		`set_mode with mode="plan"`:                     mode == "build",
+	} {
+		if strings.Contains(notice, phrase) != want {
+			t.Errorf("%s notice: expected %q present=%t, got %q", mode, phrase, want, notice)
+		}
+	}
+}
+
 func TestRequestPolicyAtTurnBoundary(t *testing.T) {
 	for _, boundary := range []string{"live", "headless", "swarm"} {
 		for _, mode := range []string{"build", "plan", "read-only"} {
@@ -32,14 +52,7 @@ func TestRequestPolicyAtTurnBoundary(t *testing.T) {
 						t.Error("missing system prompt")
 						return modeCalls()
 					}
-					system := req.Messages[0].Content
-					if !strings.Contains(system, "Host request policy:") {
-						t.Error("resolved request policy did not reach the prompt")
-					}
-					denied := mode != "build"
-					if strings.Contains(system, "Workspace mutation is not authorized.") != denied || strings.Contains(system, "Planning is required before workspace changes") != denied {
-						t.Errorf("policy disagrees with host mode %s", mode)
-					}
+					assertModeNotice(t, req.Messages[0].Content, mode)
 					found := false
 					for _, message := range req.Messages {
 						found = found || (message.Role == llm.RoleUser && strings.Contains(message.Content, prompt))
@@ -58,6 +71,7 @@ func TestRequestPolicyAtTurnBoundary(t *testing.T) {
 				wire := openai.NewProvider("fixture-key", openai.WithHTTPClient(&http.Client{Transport: swarmTransport{provider: provider}}))
 				live := modeLive(t, t.TempDir(), wire, opts...)
 				live.SetPlanMode(mode == "plan")
+				assertModeNotice(t, live.Inspect(t.Context()).PromptSystem, mode)
 				switch boundary {
 				case "live":
 					if err := live.RunTurn(t.Context(), prompt); err != nil {

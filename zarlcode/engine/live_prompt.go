@@ -102,7 +102,8 @@ func (l *LiveRunner) promptFunc(view discoveryView, delivery runner.DeliveryCapa
 			l.renderedControl = observation
 			l.mu.Unlock()
 		}
-		return withDeliveryNotice(withRequestPolicyNotice(text, requestPolicyForMode(request, plan)), roster, delivery.Automatic()), err
+		text = withRequestPolicyNotice(text, request, plan, roster)
+		return withDeliveryNotice(text, roster, delivery.Automatic()), err
 	}
 }
 
@@ -111,7 +112,8 @@ func (l *LiveRunner) agentPromptFunc(view discoveryView, agent catalog.Agent, de
 		resolved := home.ResolveBuildPrompt(prompts.System)
 		roster := promptTools(catalogue)
 		text, err := RenderLivePrompt("agent:"+agent.Name, agent.Body, l.ws.Root(), view.skills, view.agents, view.docs, roster, resolved.Preferences)
-		return withDeliveryNotice(withRequestPolicyNotice(text, requestPolicyForMode(request, l.isPlan())), roster, delivery.Automatic()), err
+		text = withRequestPolicyNotice(text, request, l.isPlan(), roster)
+		return withDeliveryNotice(text, roster, delivery.Automatic()), err
 	}
 }
 

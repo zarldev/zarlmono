@@ -10,6 +10,7 @@ below is the coverage index; examples marked deterministic run without an LLM or
 |---|---|---|---|
 | Runner loop, goals, and verification | [`healthcheck`](https://github.com/zarldev/zarlmono/tree/main/examples/healthcheck) | [Runner](/zarlmono/runner/) | deterministic with `-scripted`; provider otherwise |
 | Providers and model selection | [`healthcheck`](https://github.com/zarldev/zarlmono/tree/main/examples/healthcheck) | [Providers](/zarlmono/providers/) | provider for live mode |
+| Tool manifests and ordered foreground checks | [Executable batch examples](https://github.com/zarldev/zarlmono/blob/main/zkit/agent/tools/program/bash_batch_test.go) | [Tool manifests](/zarlmono/tools/#tool-manifests) · [Code tools](/zarlmono/code-tools/#ordered-foreground-checks) | local shell and Git, no provider |
 | Schema, pre-call, and post-call guardrails | [`releasegate`](https://github.com/zarldev/zarlmono/tree/main/examples/releasegate) | [Guardrails](/zarlmono/guardrails/) | deterministic with `-scripted` |
 | Human-in-the-loop approve / deny / edit | [`hitl_resume`](https://github.com/zarldev/zarlmono/tree/main/examples/hitl_resume) | [Shared infrastructure](/zarlmono/shared-infra/) | deterministic |
 | Workflow graph execution and explicit resume | [`hitl_resume`](https://github.com/zarldev/zarlmono/tree/main/examples/hitl_resume) | [Shared infrastructure](/zarlmono/shared-infra/) | deterministic |
