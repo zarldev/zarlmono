@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added and changed
 
 - Add typed tool manifests, capability and usage metadata, policy evaluation, ordered program batches, read tracking, nested output handling, and settled-effect accounting.
+- Add typed computer rendering, a latest-frame control loop and an optional X11 backend for host-selected windows. This does not expose a new model-facing desktop tool.
+- Update Google GenAI to v1.83.0 while retaining Gemini v1beta routing, strict Interactions response validation and opaque LiteLLM aliases. Reject whitespace in native model paths before dispatch.
+- Avoid panics on non-comparable enum values and preserve exact JSON number comparisons in either operand order.
 - Add runner metadata and provider observations, compaction and auxiliary accounting, child-task lifecycle ownership, retry snapshots, and durable inference evidence.
 - Add Google Interactions, OpenAI/Codex input-fidelity support, new model capability and pricing metadata, route/cache policy handling, and interrupted usage preservation.
 - Add durable tool-result handles, replay-writer verification, paged transcript support, checkpoint progress, and migration 00045.

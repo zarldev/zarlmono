@@ -43,6 +43,8 @@ resolve configuration from the environment; the caller or configuration registry
 that boundary. `google.NewProvider` and `google.NewVertexProvider` remain fallible
 because they create the `genai.NewClient` SDK client during setup.
 
+With `google.golang.org/genai` v1.83.0, zkit explicitly selects `v1beta` for Gemini API clients it creates. This keeps discovery, GenerateContent and Interactions on the same API version. An injected client retains its configured version; set `HTTPOptions.APIVersion` to `"v1beta"` when using Interactions. Native model paths cannot contain whitespace. LiteLLM deployment aliases are separate from native resource paths and are sent as one escaped segment.
+
 ## The backends registry
 
 Hand-rolled `switch name { case "openai": … }` blocks rot. The
