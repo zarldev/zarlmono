@@ -316,9 +316,16 @@ func TestRecordedAuxiliarySettlesDuringWriterConnectionWait(t *testing.T) {
 			stream(yield)
 		}
 	})
+	inspected := make(chan struct{})
 	live := newAuxiliaryRunner(t, provider, func(context.Context, engine.AuxiliaryObservation) {
 		if judges == 2 {
 			close(settled)
+			// The next request takes the history lock while waiting for the
+			// connection we hold. Let the test inspect the settled batch first.
+			select {
+			case <-inspected:
+			case <-ctx.Done():
+			}
 		}
 	})
 	if err := live.RunRecordedTurn(ctx, "original helper", nil, store, "session"); err != nil {
@@ -380,6 +387,7 @@ func TestRecordedAuxiliarySettlesDuringWriterConnectionWait(t *testing.T) {
 		t.Fatalf("commit escaped held connection: %v", err)
 	default:
 	}
+	close(inspected)
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
