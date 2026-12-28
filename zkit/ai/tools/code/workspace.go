@@ -147,7 +147,7 @@ func (w Workspace) RelToRoot(abs string) (string, error) {
 // always go through the os.Root handle.
 func (w Workspace) WriteFileInRoot(abs string, data []byte, perm os.FileMode) error {
 	if w.unrestricted && !w.contains(abs) {
-		if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir); err != nil {
+		if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir); err != nil { // #nosec G301 -- sandbox-off intentionally permits host paths.
 			return err
 		}
 		return os.WriteFile(abs, data, perm)
