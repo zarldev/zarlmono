@@ -39,10 +39,11 @@ import (
 // nothing stopped a concurrent local actor from escaping the root
 // between check and use.
 type Workspace struct {
-	root      string
-	osRoot    *os.Root
-	pathLocks *pathLockMap
-	lifecycle *workspaceLifecycle
+	root         string
+	osRoot       *os.Root
+	pathLocks    *pathLockMap
+	lifecycle    *workspaceLifecycle
+	unrestricted bool
 }
 
 type workspaceLifecycle struct {
@@ -145,6 +146,12 @@ func (w Workspace) RelToRoot(abs string) (string, error) {
 // (tests constructing tools without NewWorkspace); production paths
 // always go through the os.Root handle.
 func (w Workspace) WriteFileInRoot(abs string, data []byte, perm os.FileMode) error {
+	if w.unrestricted && !w.contains(abs) {
+		if err := os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir); err != nil {
+			return err
+		}
+		return os.WriteFile(abs, data, perm)
+	}
 	if w.osRoot == nil {
 		// Zero-value Workspace — fall back to the unsafe path so test
 		// fixtures keep working. Production NewWorkspace always sets
@@ -183,7 +190,7 @@ func (w Workspace) WriteFileInRoot(abs string, data []byte, perm os.FileMode) er
 // root. Same TOCTOU-safety argument as WriteFileInRoot — uses
 // openat-style traversal so a symlinked parent can't escape.
 func (w Workspace) OpenFileInRoot(abs string, flag int, perm os.FileMode) (*os.File, error) {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.OpenFile(abs, flag, perm)
 	}
 	rel, err := w.RelToRoot(abs)
@@ -198,7 +205,7 @@ func (w Workspace) OpenFileInRoot(abs string, flag int, perm os.FileMode) (*os.F
 // for friendly errors and path locks, but the actual open happens
 // relative to os.Root so a concurrent symlink swap cannot escape.
 func (w Workspace) ReadFileInRoot(abs string) ([]byte, error) {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.ReadFile(abs)
 	}
 	rel, err := w.RelToRoot(abs)
@@ -210,7 +217,7 @@ func (w Workspace) ReadFileInRoot(abs string) ([]byte, error) {
 
 // StatInRoot stats abs through the workspace root handle.
 func (w Workspace) StatInRoot(abs string) (os.FileInfo, error) {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.Stat(abs)
 	}
 	rel, err := w.RelToRoot(abs)
@@ -222,7 +229,7 @@ func (w Workspace) StatInRoot(abs string) (os.FileInfo, error) {
 
 // ReadDirInRoot reads a directory through the workspace root handle.
 func (w Workspace) ReadDirInRoot(abs string) ([]os.DirEntry, error) {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.ReadDir(abs)
 	}
 	rel, err := w.RelToRoot(abs)
@@ -237,7 +244,7 @@ func (w Workspace) ReadDirInRoot(abs string) ([]os.DirEntry, error) {
 // before [OpenFileInRoot] when the target path is a fresh write
 // into a directory that may not exist yet.
 func (w Workspace) MkdirParentInRoot(abs string) error {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.MkdirAll(filepath.Dir(abs), filesystem.ModePublicDir) // #nosec G301 -- match rooted workspace source directory permissions.
 	}
 	rel, err := w.RelToRoot(abs)
@@ -255,7 +262,7 @@ func (w Workspace) MkdirParentInRoot(abs string) error {
 // the [os.Root] handle. Mirrors os.Remove semantics (file-only;
 // directories are out of scope for code tools).
 func (w Workspace) RemoveInRoot(abs string) error {
-	if w.osRoot == nil {
+	if w.osRoot == nil || (w.unrestricted && !w.contains(abs)) {
 		return os.Remove(abs)
 	}
 	rel, err := w.RelToRoot(abs)
@@ -285,7 +292,15 @@ func (w Workspace) LockPath(absPath string) func() {
 // (joined to root) or absolute (must be inside root). Symlinks are followed
 // and the final path is re-checked against root.
 func (w Workspace) Resolve(p string) (string, error) {
-	return w.ResolveForRead(p, false)
+	return w.ResolveForRead(p, w.unrestricted)
+}
+
+// WithUnrestrictedAccess returns a workspace copy whose tools may use host
+// paths outside the launch root. The caller should use this only for explicit
+// sandbox-OFF composition.
+func (w Workspace) WithUnrestrictedAccess() Workspace {
+	w.unrestricted = true
+	return w
 }
 
 // ResolveForRead resolves p for a read-side tool. When unrestricted is false it

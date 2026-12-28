@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Build from source with Go 1.27.5 or later. Binary installations do not require a Go toolchain.
 - Review the [safety and workspace access guide](https://zarldev.github.io/zarlmono/zarlcode-safety/), [sessions and transcripts guide](https://zarldev.github.io/zarlmono/sessions-transcripts/), and [provider setup guide](https://zarldev.github.io/zarlmono/zarlcode-providers/) before enabling new execution or routing policies.
 
+## [zkit/v0.27.1] — 2026-12-28
+
+### Fixed
+
+- Make native filesystem tools honor sandbox-off mode, allowing host paths consistently with direct Bash while retaining workspace confinement when sandboxing is enabled.
+
 ## [zkit/v0.27.0] — 2026-12-27
 
 ### Added and changed
