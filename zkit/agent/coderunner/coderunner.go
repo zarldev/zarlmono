@@ -89,6 +89,15 @@ func RegisterStandardTools(reg *tools.Registry, ws code.Workspace, pm *code.Proc
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	// A nil process sandbox is the explicit sandbox-off mode. Native
+	// filesystem tools must use the same policy as bash rather than retaining
+	// an independent workspace-root restriction.
+	if cfg.sandbox == nil {
+		ws = ws.WithUnrestrictedAccess()
+		// Read tools have a separate option because callers may permit reads
+		// without permitting writes. Sandbox-off permits the complete set.
+		cfg.unrestrictedReads = true
+	}
 	var bashOpts []code.BashOption
 	if cfg.sandbox != nil {
 		bashOpts = append(bashOpts, code.WithSandbox(cfg.sandbox))
