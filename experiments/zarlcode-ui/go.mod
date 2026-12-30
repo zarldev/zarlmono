@@ -10,9 +10,11 @@ require (
 	github.com/rivo/uniseg v0.4.7
 	github.com/wailsapp/wails/v3 v3.2.0
 	github.com/yuin/goldmark v1.8.5
-	github.com/zarldev/zarlmono/zarlcode v0.27.0
+	github.com/zarldev/zarlmono/zarlcode v0.27.1
 	github.com/zarldev/zarlmono/zkit v0.27.1
+	golang.org/x/image v0.45.0
 	golang.org/x/sys v0.51.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
@@ -80,7 +82,6 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.6 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920 // indirect
-	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
@@ -97,5 +98,4 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.62.0 // indirect
-	mvdan.cc/sh/v3 v3.15.0 // indirect
 )

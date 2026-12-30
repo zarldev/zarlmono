@@ -45,7 +45,19 @@ From this directory, with Go 1.27.5, cgo, a C toolchain, GTK4 and WebKitGTK 6 de
 ./run.sh -history 2500 -calls 1000 -play
 ```
 
-The launcher sets `GOWORK=off` and uses the published zarlcode and zkit modules pinned in `go.mod`. The editor workspace includes only this desktop module. In v0.27.0 direct Bash streams live previews; nested Bash reports starts and settled results. Pass `-mono /path/to/font.ttf` to override the fontconfig selection.
+The launcher sets `GOWORK=off` and uses the published zarlcode and zkit modules pinned in `go.mod`. The editor workspace includes only this desktop module. In v0.27.1 direct Bash streams live previews; nested Bash reports starts and settled results. Pass `-mono /path/to/font.ttf` to override the fontconfig selection.
+
+### Install for your Linux account
+
+With `libghostty-vt.so.0` installed, run this from the desktop module. Set `GHOSTTY_INCLUDE` to the absolute path of the Ghostty 1.4.0 headers if they are not in `../../build/desktop/ghostty-1.4.0/include`.
+
+```sh
+./install.sh /absolute/path/to/project
+zarlcode-v2                         # use the current directory
+zarlcode-v2 -workspace /other/path  # override it for this launch
+```
+
+The installer checks both released module versions and the compiled binary before replacing `~/.local/bin/zarlcode-v2`. The **Zarlcode V2** application-menu entry opens the directory passed to `install.sh` (default: your home directory). Re-run the installer to update. The `zarlcode` terminal client is separate. To uninstall, remove that V2 executable plus `applications/zarlcode-v2.desktop` and `icons/hicolor/scalable/apps/zarlcode-v2.svg` under `${XDG_DATA_HOME:-$HOME/.local/share}`. This leaves session data untouched.
 
 ## Live controls
 
