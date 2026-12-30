@@ -29,6 +29,8 @@ type NestedToolResult struct {
 	Kind       Kind
 	Error      string
 	Duration   time.Duration
+	// ProgramFailure diagnoses a failure at the composite boundary, not the inner tool.
+	ProgramFailure ProgramFailure `json:"-"`
 }
 
 // NestedToolObserver observes child tool calls made by composite tools. Methods

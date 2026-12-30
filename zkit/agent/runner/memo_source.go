@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 	"sync"
 
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
@@ -206,9 +207,10 @@ func (m *MemoSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 }
 
 // cloneToolResultAttachments preserves the existing shallow-copy contract for
-// arbitrary Data and metadata while isolating retained multimodal payloads.
+// arbitrary Data and metadata while isolating the retained display payloads.
 func cloneToolResultAttachments(result tools.ToolResult) tools.ToolResult {
 	result.Parts = llm.CloneContentParts(result.Parts)
+	result.DisplayAnnotations = slices.Clone(result.DisplayAnnotations)
 	result.AdmissionReferences = append([]tools.AdmissionReference(nil), result.AdmissionReferences...)
 	return result
 }

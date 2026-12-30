@@ -143,6 +143,8 @@ type ToolFailed struct {
 	ParentToolID      string
 	ParentExecutionID string
 	Sequence          int
+	// ProgramFailure is an optional, content-free diagnosis. An invalid stage means unavailable.
+	ProgramFailure tools.ProgramFailure `json:"-"`
 }
 
 // ConversationStarted marks the start of a Run. Prompt carries the
