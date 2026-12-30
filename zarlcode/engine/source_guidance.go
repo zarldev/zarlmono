@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 
 	"github.com/zarldev/zarlmono/zarlcode/instructions"
@@ -46,10 +47,6 @@ func (s *guidanceSource) Execute(ctx context.Context, call tools.ToolCall) (*too
 	if len(paths) == 0 {
 		return result, err
 	}
-	body, ok := guidanceResultBody(result.Data)
-	if !ok {
-		return result, err
-	}
 
 	var hint strings.Builder
 	hint.WriteString("Applicable guidance (load before changing files in this subtree): ")
@@ -58,6 +55,17 @@ func (s *guidanceSource) Execute(ctx context.Context, call tools.ToolCall) (*too
 			hint.WriteString(", ")
 		}
 		fmt.Fprintf(&hint, "`%s`", path)
+	}
+	if call.ToolName == code.ToolNameRetrieveCode {
+		// Keep the typed retrieval result intact for consumers such as program.
+		annotated := *result
+		annotated.DisplayAnnotations = append(slices.Clone(result.DisplayAnnotations), hint.String())
+		return &annotated, nil
+	}
+
+	body, ok := guidanceResultBody(result.Data)
+	if !ok {
+		return result, nil
 	}
 	if body != "" && !strings.HasSuffix(body, "\n") {
 		body += "\n"
