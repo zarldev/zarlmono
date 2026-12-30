@@ -532,22 +532,24 @@ func (c *chats) activateLine(index int) {
 		c.inspectTab(InspectorTabs.AGENTS)
 		c.focusRun(l.agentLink)
 	case l.fold != 0:
-		c.toggleFold(l.fold)
+		c.toggleFold(l.fold, l.foldOpen)
 	case l.call != 0:
 		// Disclosure never steals a pinned inspector or closes a preview.
 		if l.groupHeader {
 			if s.disclosed == nil {
 				s.disclosed = make(map[int]bool)
 			}
-			s.disclosed[l.call] = !s.disclosed[l.call]
-		} else if l.section != "" || !disclosesCall(s.thread.Tool(l.call), l.group != 0) {
+			s.disclosed[l.call] = !s.groupOpen(c.inspector.groups[l.call])
+		} else if l.section != "" {
 			c.pinCall(l.call)
 			return
 		} else {
 			if s.expanded == nil {
 				s.expanded = make(map[int]bool)
 			}
-			if s.thread.Tool(l.call).Kind == session.ActivityImage && !s.expanded[l.call] {
+			call := s.thread.Tool(l.call)
+			open := disclosure(s.expanded, l.call, callFailed(call))
+			if call.Kind == session.ActivityImage && !open && !callFailed(call) {
 				// Bound decoded image memory to one disclosure per conversation.
 				for other, open := range s.expanded {
 					if open && s.thread.Tool(other).Kind == session.ActivityImage {
@@ -555,7 +557,7 @@ func (c *chats) activateLine(index int) {
 					}
 				}
 			}
-			s.expanded[l.call] = !s.expanded[l.call]
+			s.expanded[l.call] = !open
 		}
 		c.committed = -1
 		c.refresh(false)
@@ -594,29 +596,23 @@ func (c *chats) toolRow(l line) string {
 	if l.section != "" {
 		return ansi.Truncate("    "+strings.Join(strings.Fields(outputSummary(call)), " "), columns, "…")
 	}
-	mark, title, status := activityIcon(call.Kind)+" ", summary(call), callStatus(call)
-	switch {
-	case l.groupHeader:
+	title, status := summary(call), callStatus(call)
+	open := disclosure(s.expanded, l.call, callFailed(call))
+	if l.groupHeader {
 		group := c.inspector.groups[l.call]
-		title, status = group.Summary, group.outcome()
-		if s.disclosed[l.call] {
-			mark = "▾ "
-		} else {
-			mark = "▸ "
-		}
-	case call.Kind == session.ActivityEdit || call.Kind == session.ActivityImage || call.ChangeMessage != 0:
-		chevron := "▸ "
-		if s.expanded[l.call] {
-			chevron = "▾ "
-		}
-		if l.group != 0 {
-			chevron = callIndent(call) + chevron
-		}
-		mark = chevron + mark
-	case l.group != 0:
-		mark = callIndent(call) + "› "
-	case s.expanded[l.call]:
+		title, status, open = group.Summary, group.outcome(), s.groupOpen(group)
+	}
+	mark := "▸ "
+	if open {
 		mark = "▾ "
+	}
+	if !l.groupHeader {
+		if l.group != 0 {
+			mark = callIndent(call) + mark
+		}
+		if call.Kind == session.ActivityEdit || call.Kind == session.ActivityImage || call.ChangeMessage != 0 || (!open && l.group == 0) {
+			mark += activityIcon(call.Kind) + " "
+		}
 	}
 	if call.ChangeMessage != 0 {
 		title += "  ·  diff"

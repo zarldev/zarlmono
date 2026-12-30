@@ -112,7 +112,8 @@ func (c *chats) renderFold(name string, ids []int) {
 			title = fmt.Sprintf("%s × %d", friendlyName(name), len(ids))
 		}
 		mark := "▸ "
-		if s.display.open[key] {
+		open := disclosure(s.display.open, key, failed+running > 0)
+		if open {
 			mark = "▾ "
 		}
 		parts := []string{mark + title}
@@ -133,8 +134,8 @@ func (c *chats) renderFold(name string, ids []int) {
 		if changes > 0 {
 			parts = append(parts, fmt.Sprintf("%d diff%s", changes, plural(changes)))
 		}
-		c.lines = append(c.lines, line{text: strings.Join(parts, " · "), fold: key, heading: true, code: true, tint: color})
-		if !s.display.open[key] {
+		c.lines = append(c.lines, line{text: strings.Join(parts, " · "), fold: key, foldOpen: open, heading: true, code: true, tint: color})
+		if !open {
 			return
 		}
 	}
@@ -144,23 +145,30 @@ func (c *chats) renderFold(name string, ids []int) {
 			row.group = key
 		}
 		c.lines = append(c.lines, row)
-		c.addCallDetails(id, row.group != 0)
+		c.addCallDetails(id)
 	}
 }
 
-// Standalone operations already disclose their outcomes; grouped edits also
-// have their own disclosure inside the enclosing activity group.
-func disclosesCall(call session.Call, grouped bool) bool {
-	return !grouped || call.Kind == session.ActivityImage || call.Kind == session.ActivityEdit || call.ChangeMessage != 0
+// A manual disclosure decision wins over the live default, including after
+// the call settles. Do not store defaults: a running batch can still succeed.
+func disclosure(overrides map[int]bool, id int, automatic bool) bool {
+	if open, set := overrides[id]; set {
+		return open
+	}
+	return automatic
 }
 
-func (c *chats) addCallDetails(id int, grouped bool) {
+func (s *conversation) groupOpen(g ActivityRow) bool {
+	return disclosure(s.disclosed, g.Group, g.Failures+g.Running > 0)
+}
+
+func (c *chats) addCallDetails(id int) {
 	s := &c.items[c.current]
 	call := s.thread.Tool(id)
-	if !disclosesCall(call, grouped) || !s.expanded[id] {
+	if !disclosure(s.expanded, id, callFailed(call)) {
 		return
 	}
-	if call.Kind == session.ActivityImage && call.Done && call.Failure == "" {
+	if call.Kind == session.ActivityImage && call.Done && !callFailed(call) {
 		c.addImage(id, call.ImagePath)
 	} else {
 		c.lines = append(c.lines, line{call: id, section: "outcome", code: true})
@@ -179,9 +187,12 @@ func (c *chats) addDiff(message int) {
 	c.lines = append(c.lines, row)
 }
 
-func (c *chats) toggleFold(id int) {
+func (c *chats) toggleFold(id int, open bool) {
 	s := &c.items[c.current]
-	s.display.open[id] = !s.display.open[id]
+	if s.display.open == nil {
+		s.display.open = make(map[int]bool)
+	}
+	s.display.open[id] = !open
 	c.committed = -1
 	c.refresh(false)
 }

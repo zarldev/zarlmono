@@ -273,6 +273,9 @@ func TestWelcomeFillsWindow(t *testing.T) {
 	if got := s.accessible(); !strings.Contains(got, "Current work") || strings.Contains(got, "Older notes") || !u.Visible("picker-expand") {
 		t.Fatal("expected a preview including the active session", got)
 	}
+	if wordmark, _ := u.Bounds("welcome-wordmark"); wordmark.H < 45 || wordmark.Y+wordmark.H > prompt.Y || s.text("welcome-wordmark") != "Zarlcode" {
+		t.Fatal("missing prominent wordmark above the prompt", wordmark)
+	}
 	s.capture("desktop-welcome-preview")
 	s.click("picker-expand")
 	if full, _ := u.Bounds("recent"); full.H < page.H/2 || full.Y+full.H > page.H || s.text("picker-expand") != "Show less" {
@@ -283,10 +286,16 @@ func TestWelcomeFillsWindow(t *testing.T) {
 		pressCommandKey(t, s, f.KeyDown, f.Modifiers{})
 	}
 	pressCommandKey(t, s, f.KeySpace, f.Modifiers{})
-	s.click("picker-expand")
-	if s.text("picker-open") != "Open 1 session" || !strings.Contains(s.text("selection-hint"), "1 selected outside") {
-		t.Fatal("collapse lost or silently hid a selection", s.accessible())
+	for range 3 {
+		pressCommandKey(t, s, f.KeyDown, f.Modifiers{})
+		pressCommandKey(t, s, f.KeySpace, f.Modifiers{})
 	}
+	s.click("picker-expand")
+	if got := s.accessible(); s.text("picker-open") != "Open 4 sessions" || s.text("selection-hint") != "" ||
+		!strings.Contains(got, "Older notes") || !strings.Contains(got, "Current work") || strings.Count(got, ", checked") != 4 {
+		t.Fatal("collapse should retain every checked session plus the active one", got)
+	}
+	s.capture("desktop-welcome-checked")
 	s.click("session-search")
 	u.TextInput("Older notes")
 	s.frames(3)
@@ -328,7 +337,7 @@ func TestWelcomeCompactLayout(t *testing.T) {
 	if err := u.Layout(f.Rect{W: 640, H: 540}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"session-search", "running-only", "needs-attention", "unread-results", "recent", "session-totals", "picker-open", "start-prompt", "start-new"} {
+	for _, id := range []string{"welcome-wordmark", "session-search", "running-only", "needs-attention", "unread-results", "recent", "session-totals", "picker-open", "start-prompt", "start-new"} {
 		b, ok := u.Bounds(id)
 		if !ok || !u.Visible(id) || b.W < 40 || b.H < 10 || b.X < 0 || b.X+b.W > 640 || b.Y < 0 || b.Y+b.H > 540 {
 			t.Errorf("%s outside compact launcher: %v", id, b)

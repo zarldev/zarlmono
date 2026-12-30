@@ -234,13 +234,13 @@ func TestActivityFailureAndResume(t *testing.T) {
 	s.frames(2)
 	s.click("start-new")
 	s.wait()
-	if got := s.accessible(); !strings.Contains(got, "▸ 2 reads · 1 failed") || !strings.Contains(got, "wrapper result") {
+	if got := s.accessible(); !strings.Contains(got, "▾ 2 reads · 1 failed") || !strings.Contains(got, "▾ read Beta.txt") || !strings.Contains(got, "wrapper result") {
 		t.Fatalf("lost child failure or wrapper: %.1100s", got)
 	}
 	resumed := openScreen(t, launch)
 	resumed.click("recent")
 	resumed.wait()
-	if got := resumed.accessible(); !strings.Contains(got, "▸ 2 reads · 1 failed") || !resumed.v.UI.Visible("activity-calls") {
+	if got := resumed.accessible(); !strings.Contains(got, "▾ 2 reads · 1 failed") || !strings.Contains(got, "▾ read Beta.txt") || !resumed.v.UI.Visible("activity-calls") {
 		t.Fatalf("lost group on resume: %.1100s", got)
 	}
 	b, _ := resumed.v.UI.Bounds("activity-calls")

@@ -19,7 +19,7 @@ type line struct {
 	call, group, controlID      int
 	fold                        int    // display-only message group, never an inspector occurrence
 	agentLink                   string // detail row pointing to another run in this conversation
-	groupHeader                 bool
+	groupHeader, foldOpen       bool
 	section, path               string
 	diffAdded, diffRemoved      string
 	patch                       patchRow
@@ -215,15 +215,17 @@ func (c *chats) paintLine(r *f.Renderer, index int, b f.Rect, state f.VirtualRow
 			if c.items[c.current].pinned == l.call {
 				r.Fill(f.Rect{X: b.X + 3, Y: b.Y + 3, W: 3, H: b.H - 6}, 1, focus)
 			}
-			// The selectable text layer captures pointer input above the list.
-			x, y := c.inspector.ui.PointerPosition()
-			if b.Contains(x, y) || state.Focused {
-				width := toolInspectReserve(b.W, r.TextScale())
-				action := f.Rect{X: b.X + b.W - width, Y: b.Y, W: width - spaceXS, H: b.H}
-				if action.W > 0 {
-					text, _ := fitToolText("inspect", action.W, rendererTextWidth(r, toolMetaSize, toolMetaWeight))
-					r.Clip(action, 0, func() { r.Text(action, text, toolMetaSize, toolMetaWeight, steel, true) })
+			// The trailing action has a separate hit target from inline disclosure.
+			width := toolInspectReserve(b.W, r.TextScale())
+			action := f.Rect{X: b.X + b.W - width, Y: b.Y, W: width - spaceXS, H: b.H}
+			if action.W > 0 {
+				shade := muted
+				if action.Contains(c.inspector.ui.PointerPosition()) || state.Focused {
+					r.Fill(action, spaceXS, selection)
+					shade = ink
 				}
+				text, _ := fitToolText("Inspect", action.W, rendererTextWidth(r, toolMetaSize, toolMetaWeight))
+				r.Clip(action, 0, func() { r.Text(action, text, toolMetaSize, toolMetaWeight, shade, true) })
 			}
 		}
 	case l.code:

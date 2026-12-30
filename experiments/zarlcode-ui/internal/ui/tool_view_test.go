@@ -6,11 +6,55 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	f "github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/zarldev/zarlmono/experiments/zarlcode-ui/internal/platform"
 	"github.com/zarldev/zarlmono/experiments/zarlcode-ui/internal/session"
+	"github.com/zarldev/zarlmono/zarlcode/engine"
+	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
+	"github.com/zarldev/zarlmono/zkit/db"
 )
+
+func TestOrderedReadDisclosure(t *testing.T) {
+	launch := sessionLaunch(t, runFixture{})
+	reducer := transcript.NewReducer()
+	for _, event := range []any{
+		transcript.TurnStarted{TurnID: "t"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "a", ToolID: "a", Name: "read", Input: `{"path":"alpha.go"}`},
+		transcript.ToolFinished{ExecutionID: "a", ToolID: "a"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "b", ToolID: "b", Name: "read", Input: `{"path":"beta.go"}`},
+		transcript.ToolFinished{ExecutionID: "b", ToolID: "b"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "c", ToolID: "c", Name: "read", Input: `{"path":"missing.go"}`},
+		transcript.ToolFinished{ExecutionID: "c", ToolID: "c", Failed: true, FailureKind: "missing fixture"},
+		transcript.TurnFinished{TurnID: "t"},
+	} {
+		if _, err := reducer.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := db.SessionRecord{ID: "reads", Workspace: launch.Root, Label: "Inspect files", Model: "fixture", CreatedAt: time.Now()}
+	update, err := engine.TranscriptUpdate(record, 0, reducer.Thread())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := launch.Store.CommitCompletedTurn(t.Context(), record, update); err != nil {
+		t.Fatal(err)
+	}
+	s := openScreen(t, launch)
+	s.click("recent")
+	s.wait()
+	s.click("inspect-plan")
+	if got := s.accessible(); !strings.Contains(got, "▸ read × 2 · done") || strings.Contains(got, "▸ read · done") || !strings.Contains(got, "failed missing fixture") {
+		t.Fatal("only successful reads should be grouped", got)
+	}
+	clickNamedRow(t, s, "▾ read · failed")
+	clickNamedRow(t, s, "▸ read × 2")
+	if got := s.accessible(); strings.Count(got, "▸ read · done") != 2 || strings.Contains(got, "failed missing fixture") || s.text("inspect-heading") != "plan" {
+		t.Fatal("manual disclosures lost or inspector changed", got)
+	}
+}
 
 type blockModel struct{ step int }
 
@@ -56,30 +100,39 @@ func TestMessageActivityViews(t *testing.T) {
 	if got := s.text("tool-view"); got != "Tool calls: By tool" {
 		t.Fatalf("grouped display label: %q", got)
 	}
-	if got := s.accessible(); !strings.Contains(got, "▸ read × 2 · 1 failed") || !strings.Contains(got, "list files") {
+	if got := s.accessible(); !strings.Contains(got, "▾ read × 2 · 1 failed") || !strings.Contains(got, "list files") {
 		t.Fatalf("by tool: %s", got)
+	}
+	clickNamedRow(t, s, "▾ read × 2")
+	if strings.Contains(s.accessible(), "▾ read missing.txt") {
+		t.Fatal("manual collapse was ignored")
 	}
 	clickNamedRow(t, s, "▸ read × 2")
 	got := s.accessible()
-	first, second, list := strings.Index(got, "› read alpha.txt"), strings.Index(got, "› read missing.txt"), strings.Index(got, "list files")
+	first, second, list := strings.Index(got, "▸ read alpha.txt"), strings.Index(got, "▾ read missing.txt"), strings.Index(got, "list files")
 	if first < 0 || first >= second || second >= list {
 		t.Fatalf("expected reads together in call order: %s", got)
 	}
-	clickNamedRow(t, s, "› read alpha.txt")
-	if !strings.Contains(s.accessible(), "first evidence") {
-		t.Fatal("lost child navigation")
+	clickNamedRow(t, s, "▸ read alpha.txt")
+	if got := s.accessible(); !strings.Contains(got, "▾ read alpha.txt") || !strings.Contains(got, "parent evidence") || u.Visible("activity-follow") {
+		t.Fatal("inline expansion moved the inspector", got)
+	}
+	s.capture("desktop-inline-tools")
+	pressCommandKey(t, s, f.KeyRight, f.Modifiers{})
+	if !strings.Contains(s.accessible(), "first evidence") || !u.Visible("activity-follow") {
+		t.Fatal("Right arrow did not inspect the child", s.accessible())
 	}
 	s.click("tool-view")
 	if got := s.text("tool-view"); got != "Tool calls: Summary" {
 		t.Fatalf("summary display label: %q", got)
 	}
-	if got := s.accessible(); !strings.Contains(got, "▸ 3 calls · 1 failed") || !strings.Contains(got, "first evidence") {
+	if got := s.accessible(); !strings.Contains(got, "▾ 3 calls · 1 failed") || !strings.Contains(got, "first evidence") {
 		t.Fatalf("summary lost pin or counted wrapper: %s", got)
 	}
-	clickNamedRow(t, s, "▸ 3 calls")
-	if got := s.accessible(); strings.Index(got, "list files") > strings.Index(got, "› read missing.txt") {
+	if got := s.accessible(); strings.Index(got, "list files") > strings.Index(got, "▾ read missing.txt") {
 		t.Fatal("summary changed invocation order", got)
 	}
+	clickNamedRow(t, s, "▾ 3 calls")
 	s.click("draft")
 	s.v.UI.TextInput("review again")
 	s.frames(2)
@@ -87,7 +140,7 @@ func TestMessageActivityViews(t *testing.T) {
 	s.wait()
 	got = s.accessible()
 	before, after, ok := strings.Cut(got, "review again")
-	if !ok || !strings.Contains(before, "▾ 3 calls") || !strings.Contains(after, "▸ 3 calls") || strings.Contains(got, "6 calls") {
+	if !ok || !strings.Contains(before, "▸ 3 calls") || !strings.Contains(after, "▾ 3 calls") || strings.Contains(got, "6 calls") {
 		t.Fatalf("two messages shared a summary or disclosure state: %s", got)
 	}
 	s.click("new")

@@ -685,19 +685,35 @@ func (c *chats) projectHistory() {
 				}
 				g = ActivityRow{}
 			}
-			if g.Group != 0 && !g.Header && !s.disclosed[g.Group] {
+			// Only coalesce adjacent successful reads in the default view. Real
+			// batches, live calls and failures retain their own Inspector identity.
+			if g.Group == 0 && e.Call.Name == "read" && e.Call.Done && !callFailed(e.Call) {
+				block = append(block, e.ID)
+				continue
+			}
+			flushBlock()
+			if g.Group != 0 && !g.Header && !s.groupOpen(c.inspector.groups[e.ID]) {
 				continue
 			}
 			c.lines = append(c.lines, line{call: e.ID, group: g.Group, groupHeader: g.Header, code: true})
 			if g.Header {
-				if !s.disclosed[e.ID] || e.Call.Name != "bash" {
+				if !s.groupOpen(g) {
+					continue
+				}
+				if e.Call.Name != "bash" {
+					if callFailed(e.Call) {
+						c.addCallDetails(e.ID)
+					}
 					continue
 				}
 				// The group row summarizes the run; show its first command too.
 				c.lines = append(c.lines, line{call: e.ID, group: g.Group, code: true})
 			}
-			c.addCallDetails(e.ID, g.Group != 0)
+			c.addCallDetails(e.ID)
 		case "diff":
+			if s.display.view == ToolViews.ORDERED {
+				flushBlock()
+			}
 			// Unattributed diffs have no reliable parent. In grouped views,
 			// keep them in the same message block outside any disclosure.
 			if !linked[i] {

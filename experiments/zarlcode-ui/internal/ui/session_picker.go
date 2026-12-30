@@ -81,7 +81,8 @@ func (p *sessionPicker) syncSelectionHint() {
 	}
 }
 
-func (p *startPage) toggleChoice(i int) {
+func (c *chats) toggleChoice(i int) {
+	p := &c.startPage
 	if p.result != nil || i < 0 || i >= len(p.choices) {
 		return
 	}
@@ -90,6 +91,10 @@ func (p *startPage) toggleChoice(i int) {
 	p.canRename.Set(row.slot >= 0)
 	if j := slices.Index(p.checked, row.target()); j >= 0 {
 		p.setChecked(slices.Delete(p.checked, j, j+1))
+		if !p.expanded && !p.filtered() && len(p.choices) > previewSessions {
+			p.list.Select(-1)
+			c.refreshPicker()
+		}
 	} else {
 		p.setChecked(append(p.checked, row.target()))
 	}
@@ -188,6 +193,44 @@ func (c *chats) openChoice(slot int) sessionChoice {
 	return choice
 }
 
+// Show less is a limit on suggestions, never on the user's selection.
+// Keep the existing order so toggling the preview does not shuffle sessions.
+func (p *startPage) preview(active int, highlighted sessionChoice) {
+	if p.filtered() || len(p.choices) <= previewSessions {
+		p.canExpand.Set(false)
+		return
+	}
+	keep := make(map[pickerTarget]bool, len(p.checked)+2)
+	for _, target := range p.checked {
+		keep[target] = true
+	}
+	if p.list.Selected() >= 0 {
+		keep[highlighted.target()] = true
+	}
+	reserved := 0
+	for _, row := range p.choices {
+		if row.slot == active || keep[row.target()] {
+			reserved++
+		}
+	}
+	p.canExpand.Set(len(p.choices) > reserved)
+	free := previewSessions - reserved
+	if p.expanded {
+		return
+	}
+	visible := p.choices[:0]
+	for _, row := range p.choices {
+		if row.slot != active && !keep[row.target()] {
+			if free <= 0 {
+				continue
+			}
+			free--
+		}
+		visible = append(visible, row)
+	}
+	p.choices = visible
+}
+
 // Running rows precede idle rows; within either group retain sidebar order.
 // Keep focus on the same identity when a run settles during navigation.
 func (c *chats) refreshPicker() {
@@ -274,18 +317,7 @@ func (c *chats) refreshPicker() {
 	p.hasSessions.Set(open+saved > 0 || p.filtered())
 	// Preview only after matching and counting. Search and status filters
 	// always cover the whole workspace, independent of the preview limit.
-	more := !p.filtered() && len(p.choices) > previewSessions
-	p.canExpand.Set(more)
-	if more && !p.expanded {
-		// Keep the active tab reachable even when it follows many running tabs.
-		for _, row := range p.choices[previewSessions:] {
-			if row.slot == c.current {
-				p.choices[previewSessions-1] = row
-				break
-			}
-		}
-		p.choices = p.choices[:previewSessions]
-	}
+	p.preview(c.current, selected)
 	p.syncSelectionHint()
 	p.root.Set(transcript.EscapeToolInputControls(filepath.Base(c.launch.Root)))
 	workspace, _ := c.inspector.ui.Lookup("start-workspace")
@@ -384,13 +416,13 @@ func (c *chats) pickerList(u *f.UI) f.Element {
 			if k != f.KeySpace {
 				return false
 			}
-			p.toggleChoice(i)
+			c.toggleChoice(i)
 			return true
 		},
 		OnPress: func(i int, x, _ float64) bool {
 			bounds, _ := u.Bounds("recent")
 			if x >= bounds.X+bounds.W-48 || len(p.checked) > 0 {
-				p.toggleChoice(i)
+				c.toggleChoice(i)
 				u.FocusWidget("recent")
 			} else {
 				c.activateChoice(u, i)

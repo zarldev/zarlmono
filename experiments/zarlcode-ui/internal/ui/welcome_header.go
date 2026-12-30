@@ -22,6 +22,13 @@ func paintZarlcodeMark(r *f.Renderer, b f.Rect) {
 	polygon(steel, [][2]float64{{25.6, 23}, {28.6, 23}, {27, 27}, {24, 27}})
 }
 
+func welcomeBrand() f.Element {
+	return f.FlexRow(
+		f.NewCustom(paintZarlcodeMark).Width(f.TextPx(64)).Height(f.TextPx(64)).NoShrink(),
+		chromeText("Zarlcode", ink).ID("welcome-wordmark").FontSize(48).Weight(700),
+	).Align(f.AlignCenter).AlignSelf(f.AlignCenter).Gap(spaceMD).Padding(spaceLG, 0).NoShrink()
+}
+
 func (c *chats) welcomeHeader(u *f.UI) f.Element {
 	return topBar("welcome-header",
 		f.NewCustom(paintZarlcodeMark).Size(brandMarkSize, brandMarkSize).NoShrink(),

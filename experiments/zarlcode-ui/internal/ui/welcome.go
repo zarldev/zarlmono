@@ -460,13 +460,17 @@ func (c *chats) startView(u *f.UI) f.Element {
 		f.FlexRow(
 			chromeText("", amber).ID("start-status").BindText(p.notice).FontSize(metaSize).MinWidth(f.Px(0)),
 			chromeText("", muted).ID("selection-hint").BindText(p.selectionHint).FontSize(metaSize).MinWidth(f.Px(0)).Grow(1),
-			f.Button("Clear").ID("picker-clear").Variant(f.Ghost).BindVisible(p.canOpen).OnClick(func() { p.setChecked(nil) }),
+			f.Button("Clear").ID("picker-clear").Variant(f.Ghost).BindVisible(p.canOpen).OnClick(func() {
+				p.setChecked(nil)
+				p.list.Select(-1)
+				c.refreshPicker()
+			}),
 			f.Button("Open selected").ID("picker-open").BindText(p.openLabel).BindVisible(p.canOpen).OnClick(func() { c.openChoices(u, p.checked) }),
 		).Align(f.AlignCenter).Gap(spaceSM).NoShrink(),
 	).Width(f.Percent(100)).MaxWidth(f.TextPx(920)).AlignSelf(f.AlignCenter).Grow(1).Basis(f.Px(0)).Gap(spaceSM).Padding(0, spaceLG, spaceLG)
 	return f.FlexColumn(
 		c.welcomeHeader(u), rule(),
-		f.FlexRow().Height(f.Percent(9)).MaxHeight(f.Px(120)).NoShrink(),
+		welcomeBrand(),
 		content,
 	).ID("start-page").BindVisible(p.shown).Grow(1).Basis(f.Px(0))
 }
