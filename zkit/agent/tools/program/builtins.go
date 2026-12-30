@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ type nestedResult struct {
 	Data                any                        `json:"data"`
 	Error               string                     `json:"error"`
 	AdmissionReferences []tools.AdmissionReference `json:"-"`
+	displayAnnotations  []string
 }
 
 type trackedContainer struct {
@@ -56,6 +58,8 @@ type runner struct {
 
 	trackedDicts map[*starlark.Dict]trackedContainer
 	trackedLists map[*starlark.List]trackedContainer
+	// Collected on the interpreter goroutine after nested calls have joined.
+	displayAnnotations []string
 
 	mu               sync.Mutex
 	toolCalls        int
@@ -488,6 +492,7 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	}
 	if res.Success {
 		out = nestedSuccess(nc, data)
+		out.displayAnnotations = slices.Clone(res.DisplayAnnotations)
 	} else {
 		message := res.Error
 		if message == "" {
@@ -539,6 +544,13 @@ func (r *runner) nestedResultValue(res nestedResult) (starlark.Value, error) {
 	envelope, err := toStarlarkDict(m)
 	if err != nil {
 		return nil, err
+	}
+	// Display guidance even when the script emits a transformed value or a
+	// scalar. Batch results reach this point in call order, not finish order.
+	for _, annotation := range res.displayAnnotations {
+		if !slices.Contains(r.displayAnnotations, annotation) {
+			r.displayAnnotations = append(r.displayAnnotations, annotation)
+		}
 	}
 	if len(res.AdmissionReferences) == 0 {
 		return envelope, nil

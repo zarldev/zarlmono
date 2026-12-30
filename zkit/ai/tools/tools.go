@@ -430,7 +430,11 @@ type ToolResult struct {
 	// must bound attachment sizes and omit their bytes from Data's text projection.
 	// Consumers retaining Parts must clone its reference-backed payloads.
 	Parts []llm.ContentPart `json:"parts,omitempty"`
-	Error string            `json:"error,omitempty"`
+	// DisplayAnnotations supplement the rendered result for the model and tool
+	// observers. They are not part of Data or exposed to program scripts. Only
+	// successful results contribute annotations; producers must bound their size.
+	DisplayAnnotations []string `json:"-"`
+	Error              string   `json:"error,omitempty"`
 	// Err is the typed failure carrying Op / Reason / Wrapped, populated
 	// by the failure helpers (failure in zkit/ai/tools/code,
 	// failedFromError in zkit/agent/runner). Guardrails should switch on

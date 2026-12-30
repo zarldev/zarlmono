@@ -400,6 +400,7 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 		ToolCallID:          call.ID,
 		Success:             true,
 		Data:                Result{Output: output, Stats: stats},
+		DisplayAnnotations:  runner.displayAnnotations,
 		Metadata:            metadata,
 		ExecutedAt:          time.Now(),
 		Effects:             runner.orderedEffects(),
