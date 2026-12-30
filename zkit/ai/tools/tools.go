@@ -449,6 +449,8 @@ type ToolResult struct {
 	// only when retaining that output or a recoverable representation. Remote
 	// data and model text never populate this field.
 	AdmissionReferences []AdmissionReference `json:"-"`
+	// ProgramFailure is host-only diagnostic metadata, never part of a tool envelope.
+	ProgramFailure ProgramFailure `json:"-"`
 }
 
 // AdmissionReference links a locally produced tool result to an owner's pending

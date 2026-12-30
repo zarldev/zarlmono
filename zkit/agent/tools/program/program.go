@@ -370,12 +370,16 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 	args, decodeErr := tools.DecodeArgs[Args](call.Arguments)
 	if decodeErr != nil {
 		errObj := tools.Validation(op, decodeErr.Error())
-		return failure(call.ID, errObj, metadata.SetError(errObj).SetExecutionTime(time.Since(started))), nil
+		result := failure(call.ID, errObj, metadata.SetError(errObj).SetExecutionTime(time.Since(started)))
+		result.ProgramFailure.Stage = tools.ProgramFailureStages.CALLVALIDATION
+		return result, nil
 	}
 
 	if parseErr := validateScript(args.Script); parseErr != nil {
 		metadata.SetError(parseErr)
-		return failure(call.ID, parseErr, metadata.SetExecutionTime(time.Since(started))), nil
+		result := failure(call.ID, parseErr, metadata.SetExecutionTime(time.Since(started)))
+		result.ProgramFailure.Stage = tools.ProgramFailureStages.PARSE
+		return result, nil
 	}
 	runner := newRunner(ctx, t.source, call.ID, started)
 	output, references, stats, runErr := runner.run(args.Script)
@@ -393,6 +397,12 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 	if runErr != nil {
 		metadata.SetError(runErr)
 		result := failure(call.ID, runErr, metadata)
+		result.ProgramFailure = runner.failure
+		if !result.ProgramFailure.Stage.IsValid() {
+			result.ProgramFailure.Stage = tools.ProgramFailureStages.SCRIPTEVALUATION
+		}
+		result.ProgramFailure.AttemptedCalls = runner.attemptedCalls
+		result.ProgramFailure.ReturnedCalls = runner.returnedCalls
 		result.Effects = runner.orderedEffects()
 		return result, nil
 	}
@@ -451,8 +461,15 @@ func contextError(err error) *tools.Error {
 	return tools.Fatal(op, err)
 }
 
-func newBuiltin(name string, fn func(*starlark.Thread, starlark.Tuple, []starlark.Tuple) (starlark.Value, error)) *starlark.Builtin {
+func (r *runner) newBuiltin(name string, stage tools.ProgramFailureStage, fn func(*starlark.Thread, starlark.Tuple, []starlark.Tuple) (starlark.Value, error)) *starlark.Builtin {
 	return starlark.NewBuiltin(name, func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		return fn(thread, args, kwargs)
+		value, err := fn(thread, args, kwargs)
+		if err != nil && !r.failure.Stage.IsValid() {
+			r.failure.Stage = stage
+			if stage == tools.ProgramFailureStages.EMIT {
+				r.failure.LimitBytes = r.source.limits.MaxOutputBytes
+			}
+		}
+		return value, err
 	})
 }
