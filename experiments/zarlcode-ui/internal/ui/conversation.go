@@ -22,6 +22,7 @@ type line struct {
 	groupHeader                 bool
 	section, path               string
 	diffAdded, diffRemoved      string
+	patch                       patchRow
 	diffMessage                 int // one-based history index of a recorded change, zero otherwise
 	imageRow                    int // one-based strip of an expanded PNG
 	attachPreview               bool
@@ -76,7 +77,16 @@ func (c *chats) message(who, text string) {
 	} else if who == "session" {
 		shade = amber
 	}
-	c.lines = append(c.lines, line{text: who, heading: true, prompt: prompt, tint: shade})
+	role := who
+	switch who {
+	case "you":
+		role = "You"
+	case "zarlcode":
+		role = "Zarlcode"
+	case "session":
+		role = "Session"
+	}
+	c.lines = append(c.lines, line{text: role, heading: true, prompt: prompt, tint: shade})
 	clean := strings.ReplaceAll(ansi.Strip(text), "\t", "    ")
 	if who == "zarlcode" {
 		c.lines = append(c.lines, markdownRows(clean, c.columns)...)
@@ -219,7 +229,15 @@ func (c *chats) paintLine(r *f.Renderer, index int, b f.Rect, state f.VirtualRow
 	case l.code:
 		r.Fill(b, 0, graphite)
 	case l.heading:
-		r.Fill(f.Rect{X: b.X + 110, Y: b.Y + b.H/2, W: max(0, b.W-110), H: 1}, 0, graphite)
+		// Start the rule after the measured speaker label, including at large zoom.
+		if l.text != "" {
+			size, weight := l.textStyle(false)
+			width, _ := r.Measure(l.text, size, weight)
+			start := conversationTextInset + width + spaceMD
+			if start < b.W {
+				r.Fill(f.Rect{X: b.X + start, Y: b.Y + b.H/2, W: b.W - start, H: 1}, 0, graphite)
+			}
+		}
 	}
 	inset := float64(conversationTextInset)
 	if l.diffMessage != 0 {

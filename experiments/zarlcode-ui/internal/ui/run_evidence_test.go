@@ -63,6 +63,10 @@ func TestInspectorDirectoryScopesRunEvidence(t *testing.T) {
 		s.frames(3)
 	}
 	press(f.KeyRight) // Parent to direct child.
+	if heading := s.text("inspect-heading"); !strings.Contains(heading, "1 failed") {
+		t.Fatalf("expected failure count in agent header, got %q", heading)
+	}
+	s.capture("inspector-agents")
 	got := strings.Join(strings.Fields(s.accessible()), " ")
 	for _, want := range []string{"Review the child edits", "recorded-provider", "recorded-model", "recorded · failed", "Timing not recorded", "Usage not recorded", "Parent: Turn 1", "Latest call · 2 in this run", "Child result summary"} {
 		if !strings.Contains(got, want) {

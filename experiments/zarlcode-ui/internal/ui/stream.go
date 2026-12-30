@@ -44,7 +44,6 @@ func (c *chats) followTail(force bool) bool {
 }
 
 func (c *chats) publishLines(follow, animate bool) {
-	c.empty.Set(len(c.lines) == 0)
 	count := len(c.lines)
 	previous := c.document.Count()
 	if previous != count {

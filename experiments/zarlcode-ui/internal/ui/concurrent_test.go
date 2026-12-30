@@ -83,6 +83,132 @@ func (p interactiveStreams) start(t *testing.T, s *screen, prompt string) liveRe
 	return p.next(t, s, prompt)
 }
 
+func TestComposerLayout(t *testing.T) {
+	s := openScreen(t, sessionLaunch(t, sessionModel{}))
+	u := s.v.UI
+	s.click("skip")
+	s.click("draft")
+	send, _ := u.Lookup("send")
+	measure := func() float64 {
+		t.Helper()
+		s.frames(3)
+		b, _ := u.Bounds("draft")
+		button, _ := u.Bounds("send")
+		if b.Y+b.H > button.Y || b.X+b.W > 1280 || b.H < 40 || button.Y+button.H > 830 {
+			t.Fatalf("composer overlaps actions or viewport: %v, send %v", b, button)
+		}
+		return b.H
+	}
+	empty := measure()
+	u.TextInput("   ")
+	if measure() != empty || !send.Disabled {
+		t.Fatal("whitespace should not enable Send")
+	}
+	u.TextInput("one\ntwo\nthree\nfour")
+	four := measure()
+	if four <= empty || send.Disabled {
+		t.Fatalf("multiline draft: empty %v, four lines %v, disabled %t", empty, four, send.Disabled)
+	}
+	s.capture("composer-multiline")
+	pressCommandKey(t, s, f.KeyA, f.Modifiers{Control: true})
+	u.TextInput(strings.Repeat("wrap this paragraph ", 50))
+	wrapped := measure()
+	if wrapped <= four || wrapped > 150 {
+		t.Fatalf("expected a bounded editor for wrapped lines: %v", wrapped)
+	}
+	u.TextInput(strings.Repeat("\nmore", 30))
+	if h := measure(); h != wrapped {
+		t.Fatalf("editor grew past its limit: %v to %v", wrapped, h)
+	}
+	pressCommandKey(t, s, f.KeyEqual, f.Modifiers{Control: true})
+	if h := measure(); h <= wrapped || h > 165 {
+		t.Fatalf("zoom did not scale the editor: %v to %v", wrapped, h)
+	}
+	pressCommandKey(t, s, f.Key0, f.Modifiers{Control: true})
+	s.click("new")
+	if h := measure(); h != empty || !send.Disabled {
+		t.Fatalf("draft height leaked to new session: %v", h)
+	}
+	s.click("sessions")
+	if h := measure(); h != wrapped || !strings.Contains(s.text("draft"), "wrap this paragraph") {
+		t.Fatal("switching tabs did not restore the large draft", h)
+	}
+}
+
+func TestComposerRecoversConsumedEdit(t *testing.T) {
+	p := interactiveStreams{requests: make(chan liveRequest, 3)}
+	s := openScreen(t, sessionLaunch(t, p))
+	u := s.v.UI
+	s.click("skip")
+	first := p.start(t, s, "First message")
+	bar, _ := u.Bounds("agent-status")
+	state, _ := u.Bounds("state")
+	draft, _ := u.Bounds("draft")
+	if !u.Visible("agent-status") || state.W < 12 || state.Y < bar.Y || bar.Y+bar.H > draft.Y || draft.Y-bar.Y-bar.H > 20 {
+		t.Fatalf("running status %v not alongside draft %v", state, draft)
+	}
+	s.click("draft")
+	u.TextInput("Already queued")
+	pressCommandKey(t, s, f.KeyEnter, f.Modifiers{})
+	s.click("draft")
+	u.TextInput("Independent draft")
+	pressCommandKey(t, s, f.KeyEscape, f.Modifiers{})
+	if !u.Visible("stop") || u.Focused() == "draft" || s.text("draft") != "Independent draft" {
+		t.Fatal("Escape while composing should only leave the editor")
+	}
+	s.click("queue-edit")
+	s.click("queued-draft")
+	pressCommandKey(t, s, f.KeyA, f.Modifiers{Control: true})
+	u.TextInput("Edited follow-up")
+	s.frames(2)
+	first.output <- "done"
+	close(first.output)
+	second := p.next(t, s, "Already queued")
+	s.click("queue-save")
+	if !u.Visible("queue-notice") || s.text("queue-save") != "Add to draft" || s.text("queued-draft") != "Edited follow-up" {
+		t.Fatal("the edit was lost when the runner took the original", s.accessible())
+	}
+	s.capture("composer-consumed-edit")
+	s.click("queue-save")
+	if got := s.text("draft"); got != "Independent draft\n\nEdited follow-up" || u.Visible("queue-count") || u.Visible("edit-queue") {
+		t.Fatal("expected both drafts without sending", got)
+	}
+	second.output <- "finished"
+	close(second.output)
+	s.wait()
+	if len(p.requests) != 0 {
+		t.Fatal("recovered edit submitted unexpectedly")
+	}
+}
+
+func TestComposerResumeQueue(t *testing.T) {
+	p := interactiveStreams{requests: make(chan liveRequest, 3)}
+	s := openScreen(t, sessionLaunch(t, p))
+	u := s.v.UI
+	s.click("skip")
+	first := p.start(t, s, "Working")
+	s.click("draft")
+	u.TextInput("Follow up")
+	pressCommandKey(t, s, f.KeyEnter, f.Modifiers{})
+	s.click("draft")
+	u.TextInput("Keep this draft")
+	pressCommandKey(t, s, f.KeyEscape, f.Modifiers{})
+	pressCommandKey(t, s, f.KeyEscape, f.Modifiers{})
+	waitForFrame(t, s, func() bool { return s.text("state") == "stopped" })
+	close(first.output)
+	if s.text("send") != "Resume queue" || s.text("draft") != "Keep this draft" {
+		t.Fatal("stopping should preserve the paused queue and draft", s.accessible())
+	}
+	s.click("send")
+	second := p.next(t, s, "Follow up")
+	second.output <- "finished"
+	close(second.output)
+	s.wait()
+	if s.text("draft") != "Keep this draft" || s.text("send") != "Send" {
+		t.Fatal("resuming consumed an independent draft")
+	}
+}
+
 func TestComposerEnterSendsAndQueues(t *testing.T) {
 	p := interactiveStreams{requests: make(chan liveRequest, 3)}
 	s := openScreen(t, sessionLaunch(t, p))

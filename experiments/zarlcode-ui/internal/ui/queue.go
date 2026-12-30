@@ -9,15 +9,21 @@ import (
 	f "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
+const resumeQueue = "Resume queue"
+
 // The tray holds only selection and edit state. LiveRunner owns every queued message.
 type steerTray struct {
-	visible, editing      *f.Property[bool]
-	label, editor, submit *f.Property[string]
-	id                    int
+	visible, editing, multiple, consumed *f.Property[bool]
+	label, editor, submit                *f.Property[string]
+	id                                   int
 }
 
 func newTray() steerTray {
-	return steerTray{visible: f.NewProperty(false), editing: f.NewProperty(false), label: f.NewProperty(""), editor: f.NewProperty(""), submit: f.NewProperty("Send")}
+	return steerTray{
+		visible: f.NewProperty(false), editing: f.NewProperty(false),
+		multiple: f.NewProperty(false), consumed: f.NewProperty(false),
+		label: f.NewProperty(""), editor: f.NewProperty(""), submit: f.NewProperty("Send"),
+	}
 }
 
 func (c *chats) syncTray() {
@@ -32,11 +38,12 @@ func (c *chats) syncTray() {
 	}
 	tray := &c.tray
 	tray.visible.Set(len(q) > 0)
+	tray.multiple.Set(len(q) > 1)
 	switch {
 	case s.thread.Busy():
 		tray.submit.Set("Queue")
 	case len(q) > 0:
-		tray.submit.Set("Resume")
+		tray.submit.Set(resumeQueue)
 	default:
 		tray.submit.Set("Send")
 	}
@@ -65,6 +72,7 @@ func (c *chats) changeQueue(edit bool) {
 		}
 		if edit {
 			c.tray.id = m.ID
+			c.tray.consumed.Set(false)
 			c.tray.editor.Set(m.Message.Content)
 			c.tray.editing.Set(true)
 		} else {
@@ -78,7 +86,7 @@ func (c *chats) changeQueue(edit bool) {
 func (c *chats) queueBar() f.Element {
 	return f.FlexRow(
 		chromeText("", amber).ID("queue-count").BindText(c.tray.label).MinWidth(f.Px(0)).Grow(1),
-		f.Button("Next").ID("queue-next").Small().Variant(f.Ghost).OnClick(func() { c.changeQueue(false) }),
+		f.Button("View next").ID("queue-next").Small().Variant(f.Ghost).BindVisible(c.tray.multiple).WithTooltip("Preview the next message without changing queue order").OnClick(func() { c.changeQueue(false) }),
 		f.Button("Edit").ID("queue-edit").Small().Variant(f.Ghost).OnClick(func() { c.changeQueue(true) }),
 		f.Button("Remove").ID("queue-remove").Small().Variant(f.Ghost).OnClick(func() {
 			s := &c.items[c.current]
@@ -90,22 +98,36 @@ func (c *chats) queueBar() f.Element {
 
 func (c *chats) queueDialog() f.Element {
 	return f.Dialog(
-		f.Textarea().ID("queued-draft").Fluid().Height(f.Px(110)).BindValue(c.tray.editor),
+		f.Textarea().ID("queued-draft").AccessibleName("Queued message").Fluid().Height(f.TextPx(110)).BindValue(c.tray.editor),
+		chromeText("This message left the queue. Add your edit to the draft without sending it.", amber).ID("queue-notice").BindVisible(c.tray.consumed),
 		f.FlexRow(
 			f.Button("Cancel").Variant(f.Ghost).CloseTarget("edit-queue"),
-			f.Button("Save").ID("queue-save").OnClick(func() {
-				if strings.TrimSpace(c.tray.editor.Get()) == "" {
-					return
+			f.Button("Save").ID("queue-save").BindText(f.Computed(c.tray.consumed, func(consumed bool) string {
+				if consumed {
+					return "Add to draft"
 				}
-				ok := c.items[c.current].thread.EditQueued(c.tray.id, c.tray.editor.Get())
-				c.tray.editing.Set(false)
-				c.controls()
-				if !ok {
-					c.status.Set("queued input already consumed")
-				}
-			}),
+				return "Save"
+			})).BindEnabled(f.Computed(c.tray.editor, func(text string) bool { return strings.TrimSpace(text) != "" })).OnClick(c.saveQueueEdit),
 		),
-	).ID("edit-queue").Title("edit queued message").BindOpen(c.tray.editing)
+	).ID("edit-queue").Title("Edit queued message").BindOpen(c.tray.editing)
+}
+
+func (c *chats) saveQueueEdit() {
+	text := c.tray.editor.Get()
+	if c.tray.consumed.Get() {
+		c.tray.editing.Set(false)
+		c.appendDraft(text)
+		return
+	}
+	if !c.items[c.current].thread.EditQueued(c.tray.id, text) {
+		// The runner may have taken the item while its editor was open.
+		// Never overwrite another queued item or silently discard the edit.
+		c.tray.consumed.Set(true)
+		c.inspector.ui.Announce("Message no longer queued. Add your edit to the draft or cancel.")
+		return
+	}
+	c.tray.editing.Set(false)
+	c.controls()
 }
 
 func (c *chats) submit(prompt string) bool {

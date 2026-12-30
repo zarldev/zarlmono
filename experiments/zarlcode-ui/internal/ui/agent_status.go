@@ -28,6 +28,10 @@ func (c *chats) agentStatusRow() f.Element {
 	c.planCount = f.NewProperty("")
 	c.delegationText = f.NewProperty("")
 	c.hasDelegation = f.NewProperty(false)
+	progress := f.Computed2(c.hasPlan, c.hasDelegation, func(plan, agents bool) bool { return plan || agents })
+	visible := f.Computed2(c.status, progress, func(state string, progress bool) bool {
+		return progress || state != "ready"
+	})
 	return f.FlexRow(
 		f.NewSpinner().ID("agent-spinner").AccessibleName("Agent working").Size(16, 16).Color(amber).BindVisible(c.canStop).NoShrink(),
 		f.FlexRow(
@@ -48,7 +52,7 @@ func (c *chats) agentStatusRow() f.Element {
 			c.items[c.current].agentID = ""
 			c.inspectTab(InspectorTabs.AGENTS)
 		}).BindVisible(c.canStop),
-	).ID("agent-status").Align(f.AlignCenter).Gap(spaceXS).Height(f.Px(rowHeightCompact)).NoShrink()
+	).ID("agent-status").BindVisible(visible).Align(f.AlignCenter).Gap(spaceXS).Height(f.TextPx(rowHeightCompact)).NoShrink()
 }
 
 func (c *chats) syncProgress() {

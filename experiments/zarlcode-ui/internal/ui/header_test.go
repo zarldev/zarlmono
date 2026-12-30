@@ -76,10 +76,8 @@ func TestSessionHeaderContext(t *testing.T) {
 		if !u.Visible("settings") || gear.X < inspector.X+inspector.W || gear.X+gear.W > header.X+header.W {
 			t.Errorf("%d: settings not at the right of the header: %v", width, gear)
 		}
-		bar, _ := u.Bounds("agent-status")
-		state, _ := u.Bounds("state")
 		draft, _ := u.Bounds("draft")
-		for _, id := range []string{"turn-progress", "running-processes", "inspect-output", "activity-position"} {
+		for _, id := range []string{"agent-status", "turn-progress", "running-processes", "inspect-output", "activity-position"} {
 			if u.Visible(id) {
 				t.Errorf("%d empty session shows %s", width, id)
 			}
@@ -90,8 +88,10 @@ func TestSessionHeaderContext(t *testing.T) {
 				t.Errorf("%d composer action %s=%v outside draft alignment %v", width, id, b, draft)
 			}
 		}
-		if state.W < 12 || state.Y < bar.Y || bar.Y+bar.H > draft.Y || draft.Y-bar.Y-bar.H > 20 {
-			t.Errorf("%d status %v not alongside draft %v", width, state, draft)
+		hint, _ := u.Bounds("draft-hint")
+		send, _ := u.Bounds("send")
+		if !u.Visible("draft-hint") || hint.X < draft.X || hint.X+hint.W > send.X || hint.Y < draft.Y+draft.H {
+			t.Errorf("%d shortcut hint %v not alongside draft actions %v", width, hint, send)
 		}
 		for _, id := range []string{"title", "workspace", "commands", "inspector-toggle"} {
 			b, ok := u.Bounds(id)

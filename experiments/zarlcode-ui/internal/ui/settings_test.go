@@ -87,10 +87,56 @@ func TestSettingsReviewAndScope(t *testing.T) {
 		t.Fatal("review did not isolate staged reset", s.accessible())
 	}
 	s.capture("settings-review")
+	pressCommandKey(t, s, f.KeyEscape, f.Modifiers{})
+	if s.text("settings-search") != "max_iterations" || s.text("settings-title") != "Search results" || !strings.HasPrefix(s.text("origin-max_iterations"), "reset") {
+		t.Fatal("leaving review lost the search or staged reset", s.accessible())
+	}
+	s.click("settings-review")
 	s.click("settings-discard")
-	s.click("category-3")
+	if s.text("settings-search") != "max_iterations" {
+		t.Fatal("discard did not return to the original search")
+	}
 	if s.text("setting-max_iterations") != "57" || u.Visible("settings-review") {
 		t.Fatal("discard did not restore saved override", s.accessible())
+	}
+}
+
+func TestSettingsReviewReturnsToResults(t *testing.T) {
+	s := openScreen(t, sessionLaunch(t, sessionModel{}))
+	u := s.v.UI
+	s.click("start-settings")
+	s.click("settings-search")
+	u.TextInput("max_iterations")
+	s.frames(3)
+	s.click("setting-max_iterations")
+	pressCommandKey(t, s, f.KeyA, f.Modifiers{Control: true})
+	u.TextInput("57")
+	s.frames(2)
+	s.click("settings-clear")
+	u.TextInput("model")
+	s.frames(3)
+	if err := u.ScrollTo("settings-scroll", 0, 175); err != nil {
+		t.Fatal(err)
+	}
+	s.frames(2)
+	list, _ := u.Lookup("settings-scroll")
+	before := list.ScrollY
+	if before <= 0 {
+		t.Fatal("expected scrollable search results")
+	}
+	for _, action := range []string{"settings-review", "settings-back", "settings-apply"} {
+		s.click("settings-review")
+		if s.text("settings-search") != "" || s.text("setting-max_iterations") != "57" {
+			t.Fatal("review should include edits outside the search", s.accessible())
+		}
+		s.click(action)
+		results, _ := u.Lookup("settings-scroll")
+		if !u.Visible("settings-view") || s.text("settings-search") != "model" || results.ScrollY != before {
+			t.Fatalf("%s: query %q offset %v, want model at %v", action, s.text("settings-search"), results.ScrollY, before)
+		}
+	}
+	if u.Visible("settings-review") {
+		t.Fatal("Apply left pending changes")
 	}
 }
 
@@ -124,6 +170,25 @@ func TestSettingsView(t *testing.T) {
 	}
 	u.KeyUp(f.KeyA, false)
 	u.TextInput("57")
+	s.frames(3)
+	if err := u.SetSelection("setting-max_iterations", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.v.Layout(640, 540); err != nil {
+		t.Fatal(err)
+	}
+	u.Flush()
+	u.Update(s.elapsed)
+	if err := u.Layout(f.Rect{W: 640, H: 540}); err != nil {
+		t.Fatal(err)
+	}
+	if anchor, caret, ok := u.Selection("setting-max_iterations"); !ok || anchor != 0 || caret != 1 || u.Focused() != "setting-max_iterations" {
+		t.Fatalf("compact reflow lost selection: %d %d, focus %q", anchor, caret, u.Focused())
+	}
+	if s.text("setting-max_iterations") != "57" || s.text("settings-review") != "Review (1)" {
+		t.Fatal("compact reflow lost pending change", s.accessible())
+	}
+	s.capture("settings-compact")
 	s.frames(3)
 	s.click("settings-apply")
 	svc := prefs.NewService(launch.Store, nil, launch.Root)

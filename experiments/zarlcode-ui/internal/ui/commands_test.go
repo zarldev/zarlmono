@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	f "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -194,8 +195,8 @@ func TestComposerLocalCommands(t *testing.T) {
 		}
 	}
 	submit("/agents")
-	if !s.v.UI.Visible("inspector-items") {
-		t.Fatal("agents panel not opened")
+	if !s.v.UI.Visible("inspect-body") || s.text("inspect-heading") != "Agent runs · 0" || !strings.Contains(s.accessible(), "No live agent") {
+		t.Fatal("/agents did not open the empty Agents pane", s.accessible())
 	}
 	submit("/help")
 	state, err := s.v.UI.CommandState("actions")

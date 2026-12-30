@@ -48,7 +48,7 @@ func (c *chats) directoryView() f.Element {
 	return f.FlexColumn(
 		c.inventoryControls(), c.taskControls(),
 		f.FlexRow(
-			f.Button("worktrees").ID("git-worktrees").Small().Variant(f.Outline).BindVisible(d.canSwitch).OnClick(func() {
+			f.Button("Worktrees").ID("git-worktrees").Small().Variant(f.Outline).BindVisible(d.canSwitch).OnClick(func() {
 				c.items[c.current].gitChild = ""
 				c.inspectTab(InspectorTabs.GIT)
 			}),
@@ -58,7 +58,7 @@ func (c *chats) directoryView() f.Element {
 				WithTooltip("Compare this isolated worktree against its original base commit").OnClick(c.compareGit),
 			f.Button("Return to Git").ID("git-return").Small().Variant(f.Outline).BindVisible(d.canReturn).
 				OnClick(func() { c.inspectTab(InspectorTabs.GIT) }),
-			f.Button("copy diff").ID("git-copy").Small().Variant(f.Ghost).BindVisible(d.canCopy).
+			f.Button("Copy diff").ID("git-copy").Small().Variant(f.Ghost).BindVisible(d.canCopy).
 				WithTooltip("Copy the displayed, redacted diff preview").OnClick(func() { c.copyText(c.inspector.ui, d.body) }),
 			f.Button("refresh").ID("git-refresh").Small().Variant(f.Outline).OnClick(func() {
 				if d.comparing {
@@ -158,7 +158,7 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 			heading = "Git · Compare base"
 			rows.title("Net tracked preview against the original base")
 			rows.plain("Untracked contents are excluded.")
-			rows.plain(d.body)
+			rows.patch(d.body)
 			break
 		}
 		if s.gitChild != "" {
@@ -180,12 +180,19 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 		if selected >= 0 {
 			rows.title(d.labels[selected])
 		}
-		rows.plain(d.body)
+		rows.patch(d.body)
 	case InspectorTabs.AGENTS:
 		c.syncTimeline()
-		heading = fmt.Sprintf("Agent runs  ·  %d", len(d.lanes))
+		heading = fmt.Sprintf("Agent runs · %d", len(d.lanes))
+		var running, failed int
 		for index, lane := range d.lanes {
 			a := lane.Agent
+			switch runState(a) {
+			case ActivityStates.RUNNING:
+				running++
+			case ActivityStates.FAILED:
+				failed++
+			}
 			if a.ID == s.agentID || index == 0 {
 				selected = index
 			}
@@ -195,15 +202,22 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 				c.inspector.next = d.clock.Add(time.Second)
 			}
 		}
+		d.showList.Set(len(d.lanes) != 0)
+		if running > 0 {
+			heading += fmt.Sprintf(" · %d running", running)
+		}
+		if failed > 0 {
+			heading += fmt.Sprintf(" · %d failed", failed)
+		}
 		if selected < 0 {
 			rows.plain("No live agent runs or recorded runs in this session.")
 		} else {
 			d.showRun.Set(true)
 			d.activeRun = d.lanes[selected].Agent
 			if s.compareID == "" {
-				d.compareLabel.Set("compare")
+				d.compareLabel.Set("Compare")
 			} else {
-				d.compareLabel.Set("clear comparison")
+				d.compareLabel.Set("Clear compare")
 			}
 			c.runComparison(rows, d.activeRun)
 			c.agentDetail(rows, d.activeRun)
@@ -215,6 +229,12 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 		heading, selected = c.catalogDetail(rows)
 	}
 	d.showTaskControls.Set(d.showRun.Get() || d.showReview.Get())
+	// Fit short directories to their contents and keep the detail pane visible.
+	if s.tab == InspectorTabs.AGENTS || s.tab == InspectorTabs.GIT {
+		d.list.Root().Flex.Height = f.TextPx(float64(min(4, len(d.labels)) * rowHeightCompact))
+	} else {
+		d.list.Root().Flex.Height = f.Px(4 * rowHeightCompact)
+	}
 	d.list.SetCount(len(d.labels))
 	if d.list.Selected() != selected {
 		d.list.Select(selected)
@@ -241,7 +261,7 @@ func (c *chats) focusDirectoryDetail() {
 func (c *chats) agentDetail(rows *detailRows, agent platformruntime.Agent) {
 	d := &c.inspector.directory
 	t := &c.items[c.current].thread
-	rows.title(agentName(agent) + " · " + runStatus(agent))
+	rows.add(agentName(agent)+" · "+runStatus(agent), visualStatus(runState(agent)).Color, true)
 	if agent.Purpose != "" {
 		rows.title("Task")
 		purpose, rest, _ := strings.Cut(strings.TrimSpace(agent.Purpose), "\n")
@@ -252,11 +272,11 @@ func (c *chats) agentDetail(rows *detailRows, agent platformruntime.Agent) {
 	} else {
 		rows.add("Task not recorded", muted, false)
 	}
-	rows.plain("Provider: " + cmp.Or(agent.Provider, "not recorded"))
-	rows.plain("Model: " + cmp.Or(agent.Model, "not recorded"))
-	rows.plain(runMetrics(agent, d.clock))
-	if agent.Skills != "" {
-		rows.plain("Skills: " + agent.Skills)
+	if agent.Result != "" {
+		rows.title("Result preview")
+		rows.plain(agent.Result)
+	} else if runState(agent) != ActivityStates.RUNNING {
+		rows.add("No result text recorded", muted, false)
 	}
 	if agent.ParentID != "" {
 		for _, lane := range d.lanes {
@@ -283,11 +303,12 @@ func (c *chats) agentDetail(rows *detailRows, agent platformruntime.Agent) {
 			rows.rows = append(rows.rows, line{text: "↗ Draft follow-up", section: "agent-follow-up", tint: steel})
 		}
 	}
-	if agent.Result != "" {
-		rows.title("Result preview")
-		rows.plain(agent.Result)
-	} else if runState(agent) != ActivityStates.RUNNING {
-		rows.add("No result text recorded", muted, false)
+	rows.title("Run details")
+	rows.plain("Provider: " + cmp.Or(agent.Provider, "not recorded"))
+	rows.plain("Model: " + cmp.Or(agent.Model, "not recorded"))
+	rows.plain(runMetrics(agent, d.clock))
+	if agent.Skills != "" {
+		rows.plain("Skills: " + agent.Skills)
 	}
 	if len(ids) > 1 {
 		rows.title("Earlier calls")
@@ -345,7 +366,11 @@ func (rows *detailRows) runEvidence(t *session.Thread, ids []int) {
 		{runFailuresLink, fmt.Sprintf("Failures · %d", failureCount), lastFailure},
 	} {
 		if link.call != 0 {
-			rows.rows = append(rows.rows, line{text: "↗ " + link.label, call: link.call, section: link.section, tint: steel})
+			shade := steel
+			if link.section == runFailuresLink {
+				shade = salmon
+			}
+			rows.rows = append(rows.rows, line{text: "↗ " + link.label, call: link.call, section: link.section, tint: shade})
 		}
 	}
 }

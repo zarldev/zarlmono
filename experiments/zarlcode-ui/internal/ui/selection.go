@@ -163,7 +163,7 @@ func (c *chats) selectable(u *f.UI, list *f.VirtualList, owner string, pad float
 		detail := owner == "inspect-body"
 		size, weight := row.textStyle(detail)
 		scale := u.TextScale()
-		inset := pad
+		inset := pad + row.patch.inset(scale)
 		if !detail && (row.diffMessage != 0 || s.diffPress != 0) {
 			rowBounds := f.Rect{Y: float64(idx) * h, W: e.Bounds.W, H: h}
 			link := row.diffLinkBounds(rowBounds, scale)
@@ -196,7 +196,7 @@ func (c *chats) selectable(u *f.UI, list *f.VirtualList, owner string, pad float
 		}
 		x := e.X - inset
 		var offset int
-		if (detail && c.inspector.tool.Get() || !detail && row.isTool()) && len(row.spans) == 0 {
+		if (detail && (c.inspector.tool.Get() || row.patch.gutter) || !detail && row.isTool()) && len(row.spans) == 0 {
 			measure := uiMonoTextWidth(u, size, weight)
 			width := e.Bounds.W - inset - trailing
 			text := row.text

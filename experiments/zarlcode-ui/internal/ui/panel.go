@@ -105,8 +105,13 @@ func (c *chats) detailView() f.Element {
 			if row.heading || row.code || s.Hovered {
 				r.Fill(b, 0, graphite)
 			}
-			b.X += detailTextInset
-			b.W -= 2 * detailTextInset
+			row.paintPatch(r, b)
+			if s.Focused && row.detailAction() {
+				r.Fill(f.Rect{X: b.X, Y: b.Y, W: 2, H: b.H}, 0, focus)
+			}
+			gutter := row.patch.inset(r.TextScale())
+			b.X += detailTextInset + gutter
+			b.W -= 2*detailTextInset + gutter
 			if i.tool.Get() && b.W <= 0 {
 				return
 			}

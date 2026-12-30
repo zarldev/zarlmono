@@ -20,6 +20,7 @@ type fileSelection struct {
 	filePinned      bool
 	recordedMessage int // one-based, zero follows the latest revision
 	collapsed       map[string]bool
+	treeHidden      bool
 }
 
 func (s *conversation) selectedFile() int {
@@ -37,10 +38,12 @@ func (s *conversation) selectFile(index int) {
 }
 
 type changeNode struct {
-	path, name string
-	depth      int
-	file       int // -1 for folders
-	collapsed  bool
+	path, name     string
+	depth          int
+	file           int // -1 for folders
+	collapsed      bool
+	added, removed string // counts for the latest revision of this path
+	patch          string
 }
 
 // Visible rows are values owned by the shared widget. Accessibility, input
@@ -53,11 +56,13 @@ type changeTree struct {
 	positions              map[int]int
 	label                  *f.Property[string]
 	multiple, older, newer *f.Property[bool]
+	showTree               *f.Property[bool]
 }
 
 func (c *chats) changesView() f.Element {
 	i := &c.inspector.changeTree
 	i.owner = -1
+	i.showTree = f.NewProperty(false)
 	i.label = f.NewProperty("")
 	i.multiple, i.older, i.newer = f.NewProperty(false), f.NewProperty(false), f.NewProperty(false)
 	return f.NewVirtualList(f.VirtualListOptions{
@@ -66,6 +71,9 @@ func (c *chats) changesView() f.Element {
 			node := i.nodes[index]
 			name := transcript.EscapeToolInputControls(node.path)
 			if node.file >= 0 {
+				if node.added != "" {
+					return name + " · " + node.added + " " + node.removed
+				}
 				return name
 			}
 			if node.collapsed {
@@ -104,23 +112,50 @@ func (c *chats) changesView() f.Element {
 			indent := float64(spaceSM + min(8, node.depth)*14)
 			b.X += indent
 			b.W -= indent + spaceSM
-			prefix := "  "
+			name := transcript.EscapeToolInputControls(node.name)
 			if node.file < 0 {
-				prefix = "▾ "
+				prefix := "▾ "
 				if node.collapsed {
 					prefix = "▸ "
 				}
+				r.Text(b, prefix+name, metaSize, headingWeight, steel, false)
+				return
 			}
-			paintToolLabel(r, b, prefix+transcript.EscapeToolInputControls(node.name))
+			if node.added != "" {
+				plus, _ := r.Measure(node.added, metaSize, 500)
+				minus, _ := r.Measure(node.removed, metaSize, 500)
+				if b.W > plus+minus+100*r.TextScale() {
+					box := b
+					box.X += b.W - minus
+					box.W = minus
+					r.Text(box, node.removed, metaSize, 500, salmon, false)
+					box.X -= plus + spaceSM
+					box.W = plus
+					r.Text(box, node.added, metaSize, 500, sage, false)
+					b.W = box.X - b.X - spaceSM
+				}
+			}
+			paintToolLabel(r, b, name)
 		},
-	}).ID("changed-files").Into(&i.paths).Height(f.Px(rowHeightCompact)).BindVisible(c.inspector.files)
+	}).ID("changed-files").Into(&i.paths).Height(f.Px(rowHeightCompact)).BindVisible(i.showTree)
+}
+
+func (c *chats) changeTreeToggle() f.Element {
+	return f.NewToggle("Show file tree", f.ToggleProps{
+		Variant: f.Ghost, IconOnly: true, Icons: f.IconSlots{Leading: lucide.FolderTree},
+		OnChange: func(visible bool) {
+			c.items[c.current].treeHidden = !visible
+			c.syncInspector()
+		},
+	}).ID("changes-tree-toggle").Small().BindChecked(c.inspector.showTree).
+		BindVisible(c.inspector.files).WithTooltip("Show or hide the file tree").Size(compactActionSize, compactActionSize).NoShrink()
 }
 
 func (c *chats) revisionControls() f.Element {
 	i := &c.inspector.changeTree
 	return f.FlexRow(
 		iconAction("revision-older", "Older recorded revision", lucide.ChevronLeft, func() { c.moveRevision(-1) }).BindEnabled(i.older),
-		label("", steel).ID("revision-label").BindText(i.label).FontSize(12),
+		label("", steel).ID("revision-label").BindText(i.label).FontSize(metaSize).MinWidth(f.TextPx(62)).NoShrink(),
 		iconAction("revision-newer", "Newer recorded revision", lucide.ChevronRight, func() { c.moveRevision(1) }).BindEnabled(i.newer),
 	).BindVisible(i.multiple).Align(f.AlignCenter).NoShrink()
 }
@@ -296,7 +331,24 @@ func (c *chats) syncChanges() (session.Change, int, string) {
 	if pos, visible := tree.positions[index]; visible && tree.paths.Selected() != pos {
 		tree.paths.Select(pos)
 	}
-	heading := fmt.Sprintf("%d/%d  %s", index+1, s.thread.FileCount(), transcript.EscapeToolInputControls(change.Path))
+	// A new revision can arrive without changing the number of files.
+	for pos, node := range tree.nodes {
+		if node.file < 0 {
+			continue
+		}
+		patch := s.thread.File(node.file).Diff
+		if node.file == index {
+			patch = change.Diff
+		}
+		if patch != node.patch {
+			var stats line
+			stats.diffStats(patch)
+			tree.nodes[pos].patch = patch
+			tree.nodes[pos].added, tree.nodes[pos].removed = stats.diffAdded, stats.diffRemoved
+		}
+	}
+	position := slices.Index(tree.order, index) + 1
+	heading := fmt.Sprintf("%d/%d  %s", position, len(tree.order), transcript.EscapeToolInputControls(change.Path))
 	if s.recordedMessage != 0 {
 		heading = "recorded  ·  " + transcript.EscapeToolInputControls(change.Path)
 	}

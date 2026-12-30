@@ -28,7 +28,7 @@ var sections = []struct {
 	{"guardrails", "Guardrails", "Manage checks for edits, tests and shell commands.", lucide.Shield},
 	{"web & browser", "Web & browser", "Control search, browser visibility and computer tools.", lucide.Globe},
 	{"mcp servers", "MCP servers", "Review registered servers and tool access.", lucide.Network},
-	{"desktop", "Desktop", "Appearance and startup preferences.", lucide.Monitor},
+	{"desktop", "Desktop", "UI scale and startup preferences take effect immediately.", lucide.Monitor},
 	{"diagnostics & updates", "Diagnostics & updates", "Manage tracing, profiling and terminal updates.", lucide.Wrench},
 }
 
@@ -38,6 +38,8 @@ type settingsView struct {
 	workspace, reviewLabel                     *f.Property[string]
 	root                                       string
 	reviewing                                  bool
+	beforeReviewQuery                          string
+	beforeReviewY                              float64
 	editor                                     preferences.Editor
 	migration                                  migration
 	fromStart                                  bool
@@ -129,7 +131,7 @@ func (c *chats) settingsKey(u *f.UI, k f.Key, m f.Modifiers) bool {
 		return false
 	}
 	if k == f.KeyEscape {
-		c.leaveSettings(u)
+		c.settingsBack(u)
 		return true
 	}
 	if m.Control || m.Meta {
@@ -158,9 +160,25 @@ func (c *chats) applySettings(u *f.UI) {
 		return
 	}
 	c.updateTarget(ctx)
-	p.reviewing = false
 	p.notice.Set("Saved for new sessions")
 	c.drawSettings(u, false)
+}
+
+// Review is a temporary view of all edits, independent of the current search.
+func (c *chats) settingsBack(u *f.UI) {
+	if !c.settings.reviewing {
+		c.leaveSettings(u)
+		return
+	}
+	u.Blur()
+	c.restoreSettingsResults(u)
+}
+
+func (c *chats) restoreSettingsResults(u *f.UI) {
+	p := &c.settings
+	p.reviewing = false
+	p.query.Set(p.beforeReviewQuery)
+	c.renderSettings(u, p.beforeReviewY)
 }
 
 func (c *chats) settingsLayout(u *f.UI) f.Element {
@@ -179,17 +197,11 @@ func (c *chats) settingsLayout(u *f.UI) f.Element {
 			menu = append(menu, rule().Margin(spaceSM, 0))
 		}
 		opts = append(opts, f.SelectOption{Label: section.title, Value: section.key})
-		button := f.Button(section.title).ID(fmt.Sprintf("category-%d", idx)).Variant(f.Ghost).
-			Height(f.TextPx(36)).NoShrink().OnClick(func() { choose(section.key) })
-		// Give every category the same icon and label inset, independent of title width.
-		button.Widget.PaintControl = func(r *f.Renderer, w *f.Widget, state f.ControlState) bool {
-			r.Button(w.Bounds, "", w.Variant, state.State)
-			box := w.Bounds
-			box.X += spaceMD
-			box.W -= 2 * spaceMD
-			r.DrawIconLabel(box, w.Text, f.IconSlots{Leading: section.icon}, f.TextProps{Size: controlSize, Weight: 500}, ink)
-			return true
-		}
+		button := f.NewButton(section.title, f.ButtonProps{
+			Variant: f.Ghost, Icons: f.IconSlots{Leading: section.icon},
+			OnClick: func() { choose(section.key) },
+		}).ID(fmt.Sprintf("category-%d", idx)).FontSize(controlSize).Height(f.TextPx(36)).NoShrink()
+		button.Widget.LabelStart = true
 		menu = append(menu, button)
 	}
 	scope := func(name string, sc prefs.Scope) f.Element {
@@ -218,7 +230,7 @@ func (c *chats) settingsLayout(u *f.UI) f.Element {
 	}).BindVisible(f.Computed(p.query, func(q string) bool { return q != "" }))
 	return f.FlexColumn(
 		topBar("settings-header",
-			iconAction("settings-back", "Back · Esc", lucide.ArrowLeft, func() { c.leaveSettings(u) }),
+			iconAction("settings-back", "Back · Esc", lucide.ArrowLeft, func() { c.settingsBack(u) }),
 			chromeHeading("Settings"),
 			chromeText("", muted).ID("settings-workspace").BindText(p.workspace).MinWidth(f.Px(0)).Grow(1),
 			scope("Global", prefs.ScopeGlobal).WithTooltip("Defaults for all workspaces"),
@@ -244,9 +256,16 @@ func (c *chats) settingsLayout(u *f.UI) f.Element {
 		).Grow(1).Basis(f.Px(0)), rule(),
 		f.FlexRow(
 			chromeText("", muted).ID("settings-notice").BindText(p.notice).Grow(1).MinWidth(f.Px(0)),
-			f.Button("Review").ID("settings-review").BindText(p.reviewLabel).BindVisible(p.dirty).Small().Variant(f.Outline).OnClick(func() {
+			f.Button("Review").ID("settings-review").BindText(p.reviewLabel).
+				BindVisible(f.Computed(p.reviewLabel, func(label string) bool { return label != "" })).Small().Variant(f.Outline).OnClick(func() {
+				if p.reviewing {
+					c.settingsBack(u)
+					return
+				}
 				u.Blur()
-				p.reviewing = !p.reviewing
+				list, _ := u.Lookup("settings-scroll")
+				p.beforeReviewQuery, p.beforeReviewY = p.query.Get(), list.ScrollY
+				p.reviewing = true
 				p.query.Set("")
 				p.changed()
 				c.drawSettings(u, true)
@@ -254,7 +273,6 @@ func (c *chats) settingsLayout(u *f.UI) f.Element {
 			f.Button("Discard").ID("settings-discard").Variant(f.Ghost).BindEnabled(p.dirty).OnClick(func() {
 				u.Blur()
 				p.editor.Discard()
-				p.reviewing = false
 				p.notice.Set("Changes discarded")
 				c.drawSettings(u, false)
 			}),
@@ -286,9 +304,12 @@ func (c *chats) layoutSettings(u *f.UI, wide bool) {
 func (p *settingsView) syncPending() {
 	n := p.editor.Dirty()
 	p.dirty.Set(n > 0)
-	if p.reviewing {
+	switch {
+	case p.reviewing:
 		p.reviewLabel.Set("Back to settings")
-	} else {
+	case n == 0:
+		p.reviewLabel.Set("")
+	default:
 		p.reviewLabel.Set(fmt.Sprintf("Review (%d)", n))
 	}
 }
@@ -315,11 +336,21 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 	if len(p.editor.Fields) == 0 {
 		return
 	}
+	if p.reviewing && p.editor.Dirty() == 0 {
+		c.restoreSettingsResults(u)
+		return
+	}
+	offset := 0.0
+	if old, ok := u.Lookup("settings-scroll"); ok && !top {
+		offset = old.ScrollY
+	}
+	c.renderSettings(u, offset)
+}
+
+func (c *chats) renderSettings(u *f.UI, offset float64) {
+	p := &c.settings
 	section := p.section.Get()
 	search := strings.ToLower(strings.TrimSpace(p.query.Get()))
-	if p.editor.Dirty() == 0 {
-		p.reviewing = false
-	}
 	terms := strings.Fields(search)
 	match := func(text string) bool {
 		text = strings.ToLower(text)
@@ -399,7 +430,6 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 		if match("desktop skip launcher welcome screen on startup") {
 			add(f.FlexRow(
 				chromeText("Skip launcher on startup", ink).Weight(headingWeight), space(),
-				chromeText("Immediate", steel).FontSize(metaSize),
 				f.Checkbox().ID("settings-skip-start").AccessibleName("Skip launcher on startup").BindChecked(c.startPage.skip).OnChange(c.startPage.savePreference),
 			).Align(f.AlignCenter).Gap(spaceSM), 48)
 		}
@@ -409,7 +439,7 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 			if !p.editor.Pending(field.Key) {
 				continue
 			}
-		} else if search == "" && field.Section != section || !match(field.Section+" "+field.Key+" "+field.Label+" "+field.Help) {
+		} else if (search == "" && field.Section != section) || !match(field.Section+" "+field.Key+" "+field.Label+" "+field.Help) {
 			continue
 		}
 		rowHeight := 102
@@ -428,11 +458,7 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 	if len(rows) == 0 {
 		add(chromeText("No matches. Try another name or setting key.", muted), 40)
 	}
-	offset := 0.0
-	if old, ok := u.Lookup("settings-scroll"); ok {
-		if !top {
-			offset = old.ScrollY
-		}
+	if _, ok := u.Lookup("settings-scroll"); ok {
 		if err := u.RemoveTree("settings-scroll"); err != nil {
 			p.notice.Set("cannot refresh settings")
 			return

@@ -136,7 +136,7 @@ func (c *chats) reviewDetail(rows *detailRows) (string, int) {
 		change := s.thread.ChangeAt(call.ChangeMessage)
 		rows.title(change.Path)
 		rows.rows = append(rows.rows, line{call: id, diffMessage: call.ChangeMessage + 1, tint: steel, text: "↗ View recorded diff"})
-		rows.plain(change.Diff)
+		rows.patch(change.Diff)
 	} else {
 		rows.tool(call, InspectorTabs.OUTPUT, call.Output)
 	}
@@ -147,19 +147,19 @@ func (c *chats) taskControls() f.Element {
 	d := &c.inspector.directory
 	d.showRun = f.NewProperty(false)
 	d.showReview = f.NewProperty(false)
-	d.compareLabel = f.NewProperty("compare")
+	d.compareLabel = f.NewProperty("Compare")
 	return f.FlexColumn(
 		f.FlexRow(
-			f.Button("compare").ID("agent-compare").Small().BindText(d.compareLabel).Variant(f.Outline).WithTooltip("Keep this run visible while selecting another").OnClick(c.compareRun),
-			f.Button("handoff").ID("agent-handoff").Small().WithTooltip("Append a summary to the draft without sending").OnClick(c.handoffRun),
-			space(), f.Button("review run").ID("agent-review").Small().Variant(f.Ghost).OnClick(func() { c.openReview(runReview(d.activeRun)) }),
-		).BindVisible(d.showRun).Align(f.AlignCenter),
+			f.Button("Review run").ID("agent-review").Small().Variant(f.Outline).WithTooltip("Inspect calls from this run").OnClick(func() { c.openReview(runReview(d.activeRun)) }),
+			f.Button("Compare").ID("agent-compare").Small().BindText(d.compareLabel).Variant(f.Ghost).WithTooltip("Keep this run visible while selecting another").OnClick(c.compareRun),
+			space(), f.Button("Handoff").ID("agent-handoff").Small().Variant(f.Ghost).WithTooltip("Append a summary to the draft without sending").OnClick(c.handoffRun),
+		).BindVisible(d.showRun).Align(f.AlignCenter).Background(f.Solid(raised)),
 		f.FlexRow(
-			f.Button("review").ID("review-all").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Review"}) }),
-			f.Button("failures").ID("review-failures").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Failures", failures: true}) }),
-			f.Button("checks").ID("review-checks").Small().Variant(f.Ghost).OnClick(c.openChecks),
-			f.Button("shell").ID("review-shell").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Shell", tools: []string{"bash", "shell"}}) }),
-		).BindVisible(d.showReview).Align(f.AlignCenter),
+			f.Button("All").ID("review-all").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Review"}) }),
+			f.Button("Failures").ID("review-failures").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Failures", failures: true}) }),
+			f.Button("Checks").ID("review-checks").Small().Variant(f.Ghost).OnClick(c.openChecks),
+			f.Button("Shell").ID("review-shell").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Shell", tools: []string{"bash", "shell"}}) }),
+		).BindVisible(d.showReview).Align(f.AlignCenter).Background(f.Solid(raised)),
 	).BindVisible(d.showTaskControls).NoShrink()
 }
 

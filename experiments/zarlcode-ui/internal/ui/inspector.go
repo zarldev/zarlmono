@@ -195,14 +195,14 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 			}),
 			iconAction("expand-inspector", "Expand inspector", lucide.Maximize2, c.expandInspector).BindVisible(i.expandable),
 			iconAction("hide-inspector", "Hide inspector", lucide.PanelRightClose, func() { c.showInspector(false) }),
-		).ID("run-tools").Gap(1).Align(f.AlignCenter).NoShrink(),
+		).ID("run-tools").Gap(1).Align(f.AlignCenter).NoShrink().Background(f.Solid(raised)),
 		f.FlexRow(
 			button(InspectorTabs.REVIEW).WithTooltip("Review recorded activity").Grow(6).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			button(InspectorTabs.PROCESSES).BindText(i.jobs).WithTooltip("Process logs · count shows running processes").Grow(10).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			c.terminalButton(u),
 			button(InspectorTabs.PREVIEW).BindText(c.preview.label).WithTooltip("Preview a local page").Grow(9).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			button(InspectorTabs.CATALOG).WithTooltip("Tools, skills and agents").Grow(7).Basis(f.Px(0)).MinWidth(f.Px(0)),
-		).ID("workspace-tools").BindVisible(i.moreTools).Gap(1).Align(f.AlignCenter).NoShrink(), rule(),
+		).ID("workspace-tools").BindVisible(i.moreTools).Gap(1).Align(f.AlignCenter).NoShrink().Background(f.Solid(raised)), rule(),
 		preview,
 		c.terminalPane(u),
 		f.FlexColumn(
@@ -230,10 +230,11 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 			f.FlexRow(button(InspectorTabs.DIFF), button(InspectorTabs.FILE), c.gitLinks(), space(), c.revisionControls(),
 				iconAction("changes-prev", "Previous file", lucide.ArrowUp, func() { c.browseFile(-1) }),
 				iconAction("changes-next", "Next file", lucide.ArrowDown, func() { c.browseFile(1) }),
-			).BindVisible(i.files).Align(f.AlignCenter).NoShrink(),
+			).ID("change-controls").BindVisible(i.files).Align(f.AlignCenter).NoShrink().Background(f.Solid(raised)),
 			f.FlexRow(
 				iconAction("inspector-back", c.commandHint("inspector.back", "Back"), lucide.ArrowLeft, func() { c.inspectorBack(u) }).
 					Size(compactActionSize, compactActionSize).BindVisible(i.canGoBack),
+				c.changeTreeToggle(),
 				chromeHeading("").ID("inspect-heading").BindText(i.heading).Grow(1),
 				f.Button("Summary").ID("session-summary").Small().Variant(f.Ghost).FontSize(metaSize).
 					BindVisible(i.showRecap).WithTooltip("Session changes, checks and outstanding work · /recap").
@@ -337,7 +338,8 @@ func (c *chats) syncInspector() {
 		}
 	}
 	i.tool.Set(tools && t.LatestCall() != 0)
-	i.files.Set(files)
+	i.files.Set(files && t.FileCount() > 0)
+	i.showTree.Set(i.files.Get() && !s.treeHidden)
 	if files {
 		for _, tab := range []InspectorTab{InspectorTabs.DIFF, InspectorTabs.FILE} {
 			widget, _ := i.ui.Lookup(tab.widgetID())
@@ -403,6 +405,14 @@ func (c *chats) syncInspector() {
 	switch {
 	case browse:
 		heading = c.directoryDetail(&d)
+		// A different run or Git entry starts at the top, but live updates
+		// to the same item must not move the reader or clear a selection.
+		switch s.tab {
+		case InspectorTabs.AGENTS:
+			key.status = i.activeRun.ID
+		case InspectorTabs.GIT:
+			key.id, key.status = i.gitReview.selected, heading
+		}
 	case processes:
 		c.syncProcessDetail(key)
 		return
@@ -430,10 +440,14 @@ func (c *chats) syncInspector() {
 				return
 			}
 			path := strings.ToLower(change.Path)
-			if s.tab == InspectorTabs.FILE && (strings.HasSuffix(path, ".md") || strings.HasSuffix(path, ".markdown")) {
+			if s.tab != InspectorTabs.FILE {
+				d.patch(key.body)
+			} else if strings.HasSuffix(path, ".md") || strings.HasSuffix(path, ".markdown") {
 				d.markdown(key.body)
 			} else {
-				d.plain(key.body)
+				for row := range strings.SplitSeq(key.body, "\n") {
+					d.add(row, ink, false)
+				}
 			}
 		}
 	default:
@@ -474,7 +488,8 @@ func (c *chats) syncInspector() {
 	}
 	i.rows = d.rows
 	i.view.SetCount(len(d.rows))
-	if (files || plan || i.cache.tab == InspectorTabs.PLAN) && (i.cache.session != key.session || i.cache.tab != key.tab || i.cache.id != key.id || i.cache.status != key.status) {
+	resetDetail := files || plan || i.cache.tab == InspectorTabs.PLAN || s.tab == InspectorTabs.AGENTS || s.tab == InspectorTabs.GIT
+	if resetDetail && (i.cache.session != key.session || i.cache.tab != key.tab || i.cache.id != key.id || i.cache.status != key.status) {
 		i.view.Reveal(0)
 		if c.mark.owner == "inspect-body" {
 			c.mark.clear()
@@ -484,6 +499,9 @@ func (c *chats) syncInspector() {
 		i.outputScroll.follow(i.view)
 	}
 	i.heading.Set(heading)
+	if title, ok := i.ui.Lookup("inspect-heading"); ok {
+		title.Tooltip = heading
+	}
 	i.cache = key
 }
 func (c *chats) activateLine(index int) {

@@ -54,38 +54,38 @@ type chats struct {
 	composerActivity
 	paneSizing
 	slashSuggestions
-	modeName                          *f.Property[string]
-	modeReady                         *f.Property[bool]
-	toolViewLabel                     *f.Property[string]
-	launch                            session.Launch
-	model, activeModel                *f.Property[string]
-	settings                          settingsView
-	zoom                              desktopZoom
-	items                             []conversation
-	current                           int
-	stream                            replyDisplay
-	cues                              feedback
-	latest                            *f.Property[bool]
-	list, document                    *f.VirtualList
-	lines                             []line
-	columns, committed, boundary      int
-	openCalls                         int
-	messages                          map[int][]line
-	draft, status, title, elapsed     *f.Property[string]
-	canSend, canStop, canRetry, empty *f.Property[bool]
-	width                             int
-	compact, wideHidden               bool
-	sidebar, palette                  *f.Property[bool]
-	sessionCount                      *f.Property[string]
-	inspector                         inspector
-	tray                              steerTray
-	terminal                          terminalDock
-	startPage                         startPage
-	mark                              textRange
-	preview                           previewDock
-	commandRegistry                   *command.Registry
-	actions                           []workbenchAction
-	slashSeed                         string
+	modeName                      *f.Property[string]
+	modeReady                     *f.Property[bool]
+	toolViewLabel                 *f.Property[string]
+	launch                        session.Launch
+	model, activeModel            *f.Property[string]
+	settings                      settingsView
+	zoom                          desktopZoom
+	items                         []conversation
+	current                       int
+	stream                        replyDisplay
+	cues                          feedback
+	latest                        *f.Property[bool]
+	list, document                *f.VirtualList
+	lines                         []line
+	columns, committed, boundary  int
+	openCalls                     int
+	messages                      map[int][]line
+	draft, status, title, elapsed *f.Property[string]
+	canSend, canStop, canRetry    *f.Property[bool]
+	width                         int
+	compact, wideHidden           bool
+	sidebar, palette              *f.Property[bool]
+	sessionCount                  *f.Property[string]
+	inspector                     inspector
+	tray                          steerTray
+	terminal                      terminalDock
+	startPage                     startPage
+	mark                          textRange
+	preview                       previewDock
+	commandRegistry               *command.Registry
+	actions                       []workbenchAction
+	slashSeed                     string
 }
 
 // NewSessions hosts a separate zarlcode LiveRunner for each desktop session.
@@ -109,7 +109,7 @@ func newSessions(launch session.Launch, model, fontPath, preferencePath string, 
 		sidebar:   f.NewProperty(true), palette: f.NewProperty(false),
 		sessionCount: f.NewProperty("01"),
 		columns:      80, draft: f.NewProperty(""), status: f.NewProperty("ready"), title: f.NewProperty("New session"),
-		canSend: f.NewProperty(true), canStop: f.NewProperty(false), canRetry: f.NewProperty(false), empty: f.NewProperty(true)}
+		canSend: f.NewProperty(true), canStop: f.NewProperty(false), canRetry: f.NewProperty(false)}
 	c.open = []int{0}
 	c.workspaces.base = launch
 	c.workspaces.registry = registry
@@ -167,6 +167,9 @@ func newSessions(launch session.Launch, model, fontPath, preferencePath string, 
 		if next, w := v.UI.TextScale(), c.inspectorWidth(); next != lastScale || w != lastPanelWidth {
 			if scroll, ok := v.UI.Lookup("settings-scroll"); ok && next != lastScale {
 				scroll.ContentHeight = c.settings.contentHeight * next
+			}
+			if next != lastScale {
+				sizeComposer(v.UI)
 			}
 			lastScale, lastPanelWidth = next, w
 			c.syncInspector()
@@ -304,6 +307,11 @@ func newSessions(launch session.Launch, model, fontPath, preferencePath string, 
 		}
 		switch {
 		case k == f.KeyEscape && c.items[c.current].thread.Busy():
+			if v.UI.Focused() == "draft" && c.draft.Get() != "" {
+				v.UI.Blur()
+				v.UI.Announce("Draft kept. Press Escape again to stop the turn.")
+				return true
+			}
 			c.stop()
 			return true
 		case k == f.KeyEnter && !mod.Shift && !mod.Alt && v.UI.Focused() == "draft":
@@ -319,7 +327,6 @@ const conversationRowHeight = 24
 
 func (c *chats) layout(u *f.UI) f.Element {
 	header := c.sessionHeader(u)
-	hint := "Ask zarlcode to inspect or change this workspace."
 	c.latest = f.NewProperty(false)
 	timeline := f.NewVirtualList(f.VirtualListOptions{RowHeight: conversationRowHeight, FontFamily: f.MonospaceFont,
 		AccessibleLabel: c.rowLabel, Paint: c.paintLine, OnActivate: c.activateLine,
@@ -340,21 +347,9 @@ func (c *chats) layout(u *f.UI) f.Element {
 			Absolute(f.Length{}, f.Px(spaceMD), f.Px(spaceSM), f.Length{}),
 	).Basis(f.Px(0)).Grow(1).MinHeight(f.Px(0))
 	main := f.FlexColumn(
-		chromeText(hint, muted).FontSize(titleSize).BindVisible(c.empty), transcript,
+		transcript,
 		rule(), c.queueBar(), c.suggestionView(u), c.imageBar(u), c.agentStatusRow(),
-		f.Textarea().ID("draft").AccessibleName("Message").Placeholder("Write a message…  / for commands").BindValue(c.draft).Fluid().Height(f.TextPx(88)).NoShrink(),
-		f.FlexRow(iconAction("attach-image", c.commandHint("draft.image", "Attach images"), lucide.ImagePlus, func() { c.chooseImages(u) }).BindEnabled(c.photos.editable),
-			iconAction("paste-image", "Paste image from clipboard", lucide.ClipboardPaste, func() { c.pasteImage(u) }).BindEnabled(c.photos.editable),
-			space(),
-			f.Button("Retry").ID("retry").Variant(f.Outline).BindVisible(c.canRetry).OnClick(func() {
-				if c.allowTurn(c.current) && c.items[c.current].thread.Retry(context.Background(), c.currentLaunch()) {
-					c.refresh(true)
-				}
-			}),
-			f.Button("Stop").ID("stop").Variant(f.Outline).WithTooltip("Stop this turn · Esc").BindVisible(c.canStop).OnClick(c.stop),
-			f.Button("Send").ID("send").WithTooltip("Enter to submit · Shift+Enter for a new line").BindText(c.tray.submit).
-				BindEnabled(c.canSend).OnClick(func() { c.send(u) }).NoShrink(),
-		).ID("draft-actions").Align(f.AlignCenter).Gap(spaceSM).NoShrink(),
+		c.composer(u),
 	).Gap(spaceSM).Padding(spaceMD, spaceLG).Grow(1).Basis(f.Px(0)).MinWidth(f.Px(0))
 	body := f.FlexRow(c.sessionList(u), c.sidebarDivider(), c.dropTarget(u, main).BindVisible(c.inspector.showChat), c.inspectorDivider(), c.inspectorPane(u)).Grow(1).Basis(f.Px(0))
 	work := f.FlexColumn(header, rule(), body, rule(), c.footer()).ID("workbench").Grow(1).Basis(f.Px(0)).BindVisible(c.startPage.work)
@@ -414,6 +409,9 @@ func (c *chats) send(u *f.UI) {
 				prompt = profileDraft(skill) + strings.TrimLeft(prompt[split:], " \t\r\n")
 			}
 		}
+	}
+	if strings.TrimSpace(prompt) == "" && !c.items[c.current].images.active() && c.tray.submit.Get() != resumeQueue {
+		return
 	}
 	var sent bool
 	if c.items[c.current].images.active() {
@@ -574,7 +572,6 @@ func (c *chats) controls() {
 	c.syncTray()
 	c.syncImages()
 	if s.images.active() {
-		c.tray.submit.Set("Send")
 		c.canSend.Set(!s.binding.removed && !s.images.pending && !s.thread.Busy() && len(s.thread.Queued()) == 0)
 	} else {
 		c.canSend.Set(!s.binding.removed && (!s.thread.Busy() || s.thread.CanQueue()))

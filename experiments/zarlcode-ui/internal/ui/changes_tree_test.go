@@ -16,9 +16,9 @@ func TestChangesTree(t *testing.T) {
 	reducer := transcript.NewReducer()
 	for _, event := range []any{
 		transcript.TurnStarted{TurnID: "turn"},
-		transcript.DiffAdded{TurnID: "turn", Path: "src/ui/view.go", Diff: "+first ui"},
 		transcript.DiffAdded{TurnID: "turn", Path: "tests/view.go", Diff: "+tests only"},
-		transcript.DiffAdded{TurnID: "turn", Path: "src/ui/view.go", Diff: "+second ui"},
+		transcript.DiffAdded{TurnID: "turn", Path: "src/ui/view.go", Diff: "+first ui"},
+		transcript.DiffAdded{TurnID: "turn", Path: "src/ui/view.go", Diff: "--- a/src/ui/view.go\n+++ b/src/ui/view.go\n@@ -38,3 +38,4 @@ func render() {\n context\n-old ui\n+second ui\n+new action\n }\n@@ -90 +91 @@\n-old label\n+new label"},
 		transcript.TurnFinished{TurnID: "turn"},
 	} {
 		if _, err := reducer.Apply(event); err != nil {
@@ -40,8 +40,68 @@ func TestChangesTree(t *testing.T) {
 	if got := s.accessible(); !strings.Contains(got, "+second ui") || !strings.Contains(got, "Collapse folder src/ui/") || s.text("revision-label") != "Rev 2/2" {
 		t.Fatal("missing latest revision", got)
 	}
+	if s.text("inspect-heading") != "1/2  src/ui/view.go" || !strings.Contains(s.accessible(), "src/ui/view.go · +3 -2") {
+		t.Fatal("expected tree-order position and hunk-only line counts", s.accessible())
+	}
+	s.capture("inspector-changes")
+	pressCommandKey(t, s, f.KeyEqual, f.Modifiers{Control: true})
+	s.capture("inspector-changes-zoom")
+	if err := s.v.Layout(640, 540); err != nil {
+		t.Fatal(err)
+	}
+	u := s.v.UI
+	compactFrame := func() {
+		t.Helper()
+		s.v.Update()
+		u.Flush()
+		s.elapsed += time.Second / 30
+		u.Update(s.elapsed)
+		if err := u.Layout(f.Rect{W: 640, H: 540}); err != nil {
+			t.Fatal(err)
+		}
+		u.DrawViewport(s.r, f.Rect{W: 640, H: 540})
+	}
+	compactFrame()
+	// At compact widths the inspector replaces chat on demand.
+	button, _ := u.Bounds("inspector-toggle")
+	u.PointerDown(button.X+8, button.Y+8)
+	u.PointerUp(button.X+8, button.Y+8)
+	compactFrame()
+	compactFrame()
+	for _, id := range []string{"inspect-diff", "inspect-file", "revision-older", "revision-newer", "changes-next", "inspect-body"} {
+		if b, ok := u.Bounds(id); !ok || !u.Visible(id) || b.W < 20 || b.X < 0 || b.X+b.W > 641 || b.Y+b.H > 541 {
+			t.Errorf("unreachable compact control %s: %v", id, b)
+		}
+	}
+	s.capture("inspector-changes-compact")
+	before, _ := u.Bounds("inspect-body")
+	fold, _ := u.Bounds("changes-tree-toggle")
+	u.PointerDown(fold.X+8, fold.Y+8)
+	u.PointerUp(fold.X+8, fold.Y+8)
+	compactFrame()
+	compactFrame()
+	if after, _ := u.Bounds("inspect-body"); u.Visible("changed-files") || after.H <= before.H || s.text("revision-label") != "Rev 2/2" {
+		t.Fatal("reading mode did not reclaim the tree space or lost the selected revision", before, after)
+	}
+	s.capture("inspector-diff-compact")
+	s.frames(3)
+	pressCommandKey(t, s, f.Key0, f.Modifiers{Control: true})
+	// Drag from the gutter across two lines: painted numbers are not patch text.
+	clip := new(testClipboard)
+	u.Clipboard = clip
+	body, _ := u.Bounds("inspect-body")
+	start := body.Y + 4*22 + 10
+	u.PointerDown(body.X+10, start)
+	u.PointerMove(body.X+210, start+22)
+	u.PointerUp(body.X+210, start+22)
+	s.frames(2)
+	s.click("copy-selection")
+	if clip.text != "-old ui\n+second ui" {
+		t.Fatalf("diff selection included decoration or lost source text: %q", clip.text)
+	}
+	s.click("changes-tree-toggle")
 	s.click("revision-older")
-	if got := s.accessible(); !strings.Contains(got, "+first ui") || strings.Contains(got, "+second ui") || s.text("revision-label") != "Rev 1/2" {
+	if got := s.accessible(); !strings.Contains(got, "+first ui") || strings.Contains(got, "+second ui") || strings.Contains(got, "+3 -2") || s.text("revision-label") != "Rev 1/2" {
 		t.Fatal("wrong earlier revision", got)
 	}
 	s.click("inspect-file")
