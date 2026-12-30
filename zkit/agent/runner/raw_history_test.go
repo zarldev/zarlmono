@@ -27,6 +27,38 @@ func (s *rawHistorySink) OnToolFailed(ctx context.Context, e runner.ToolFailed) 
 	s.failures = append(s.failures, e)
 }
 
+func TestDisplayAnnotationsStayOutsideRawHistory(t *testing.T) {
+	t.Parallel()
+	const annotation = "Applicable guidance: nested/AGENTS.md"
+	tool := attachmentTool{result: &tools.ToolResult{
+		Success: true, Data: "raw payload", DisplayAnnotations: []string{annotation},
+	}}
+	client := runnertest.NewClient([][]llm.CompletionChunk{
+		{runnertest.ChunkToolCall("call", "image_tool", `{}`)},
+		{runnertest.ChunkText("done")},
+	})
+	events := runnertest.NewSink()
+	outputs := &recordingToolOutputSink{}
+	r := runner.New(client, runner.WithTools(tools.NewRegistry(tool)), runner.WithSink(events),
+		runner.WithToolOutputSink(outputs), runner.WithResultTruncator(canonicalTrim{}))
+	result := r.Run(t.Context(), runner.TaskSpec{Prompt: "display"})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if len(outputs.records) != 1 || outputs.records[0].Output != "raw payload" {
+		t.Fatal("display hints or truncation altered the recorded payload")
+	}
+	if e, ok := events.FirstToolCompleted(); !ok || e.Result != "raw payload" || e.FormattedResult != "raw payload\n\n"+annotation {
+		t.Fatalf("structured and rendered result not separated: %+v", e)
+	}
+	for _, message := range result.Messages {
+		if message.ToolCallID == "call" && message.Content == "TRUNCATED\n\n"+annotation {
+			return
+		}
+	}
+	t.Fatal("display guidance did not survive payload truncation")
+}
+
 func TestRawToolHistoryPreservesArguments(t *testing.T) {
 	for _, tc := range []struct {
 		name, args string

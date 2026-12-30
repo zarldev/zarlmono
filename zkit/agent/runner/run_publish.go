@@ -311,7 +311,7 @@ func (r *Runner) publishNestedToolFinished(ctx context.Context, spec TaskSpec, e
 	if e.Result != nil {
 		data = e.Result.Data
 	}
-	r.sink.OnToolCompleted(ctx, ToolCompleted{ExecutionID: executionID, TaskID: spec.ID, Depth: spec.Depth, ToolID: e.ChildID.String(), ToolName: e.Call.ToolName.String(), Result: data, FormattedResult: formatToolData(data), Parts: llm.CloneContentParts(e.Result.Parts), Effects: effects, Duration: e.Duration, ParentToolID: e.ParentID.String(), ParentExecutionID: parentExecutionID, Sequence: e.Sequence})
+	r.sink.OnToolCompleted(ctx, ToolCompleted{ExecutionID: executionID, TaskID: spec.ID, Depth: spec.Depth, ToolID: e.ChildID.String(), ToolName: e.Call.ToolName.String(), Result: data, FormattedResult: appendDisplayAnnotations(formatToolData(data), e.Result), Parts: llm.CloneContentParts(e.Result.Parts), Effects: effects, Duration: e.Duration, ParentToolID: e.ParentID.String(), ParentExecutionID: parentExecutionID, Sequence: e.Sequence})
 }
 
 func (r *Runner) publishToolFinished(
@@ -381,7 +381,7 @@ func (r *Runner) publishToolFinished(
 		ToolID:          call.ID.String(),
 		ToolName:        call.ToolName.String(),
 		Result:          data,
-		FormattedResult: formatToolData(data),
+		FormattedResult: appendDisplayAnnotations(formatToolData(data), result),
 		Parts:           parts,
 		Effects:         effects,
 		Duration:        dur,

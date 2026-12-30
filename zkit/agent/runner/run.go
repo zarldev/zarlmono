@@ -332,6 +332,9 @@ iterations:
 					captureErr = errors.Join(captureErr, fmt.Errorf("%w: %w", ErrToolHistory, err))
 				}
 			}
+			// Keep display annotations visible even if the payload was shortened
+			// or replaced with a recovery preview.
+			text = appendDisplayAnnotations(text, d.result)
 			message := llm.Message{
 				Role:       llm.RoleTool,
 				Content:    text,
@@ -598,6 +601,21 @@ func toolErrorHint(err *tools.Error) string {
 	default:
 		return ""
 	}
+}
+
+// appendDisplayAnnotations leaves the payload and any recovery record intact.
+func appendDisplayAnnotations(body string, result *tools.ToolResult) string {
+	if result == nil || !result.Success || len(result.DisplayAnnotations) == 0 {
+		return body
+	}
+	annotation := DefaultTruncator{}.Truncate(strings.Join(result.DisplayAnnotations, "\n"), "")
+	if body == "" {
+		return annotation
+	}
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return body + "\n" + annotation
 }
 
 // formatToolData renders a tool result's structured Data as text: a
