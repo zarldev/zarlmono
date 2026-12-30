@@ -49,6 +49,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Build from source with Go 1.27.5 or later. Binary installations do not require a Go toolchain.
 - Review the [safety and workspace access guide](https://zarldev.github.io/zarlmono/zarlcode-safety/), [sessions and transcripts guide](https://zarldev.github.io/zarlmono/sessions-transcripts/), and [provider setup guide](https://zarldev.github.io/zarlmono/zarlcode-providers/) before enabling new execution or routing policies.
 
+## [zkit/v0.27.2] — 2026-12-30
+
+### Fixed
+
+- Keep display guidance separate from structured tool results and raw history, including when a `program` emits only selected fields from a nested call.
+
+### Changed
+
+- Report the failure stage, call counts, available byte counts and recovery status in `program` diagnostics without including scripts, arguments, output or receipt IDs.
+- Update dependencies including chromedp, Google Gen AI, SQLite and `golang.org/x/crypto`.
+
 ## [zkit/v0.27.1] — 2026-12-28
 
 ### Fixed
