@@ -152,9 +152,7 @@ func newSessions(launch session.Launch, model, fontPath, preferencePath string, 
 		c.viewportChanged = c.width != c.zoom.width || lastScale != v.UI.TextScale()
 		defer func() { c.viewportChanged = false }()
 		c.width = c.zoom.width
-		wideSettings := width >= 900 && height >= 680
-		c.settings.wide.Set(wideSettings)
-		c.settings.narrow.Set(!wideSettings)
+		c.layoutSettings(v.UI, width >= 900 && height >= 680)
 		if narrow := width < 1000; narrow != c.inspector.narrow {
 			c.inspector.narrow = narrow
 			c.showInspector(!narrow && !c.inspector.hidden)

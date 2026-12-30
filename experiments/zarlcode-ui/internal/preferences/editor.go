@@ -100,6 +100,12 @@ func sensitiveURL(value string) bool {
 // Dirty reports how many preferences have unapplied changes.
 func (e Editor) Dirty() int { return len(e.pending) }
 
+// Pending reports whether the current scope has a staged edit or reset for key.
+func (e Editor) Pending(key string) bool {
+	_, ok := e.pending[key]
+	return ok
+}
+
 // ProtectionChanged updates the snapshot only after a successful migration.
 func (e *Editor) ProtectionChanged(mode string) {
 	e.values[prefs.ScopeGlobal][prefs.KeyCredentialProtection] = mode

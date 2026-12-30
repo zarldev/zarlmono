@@ -15,23 +15,29 @@ import (
 
 // Connections and routing are deliberately separate: inspecting a backend
 // must not make it the target of the next turn.
-var sections = []struct{ title, description string }{
-	{"providers", "Available backends and credential status. No connections are opened here."},
-	{"models & routing", "Choose the main target and overrides for plan and build mode."},
-	{"response", "Tune reasoning, output detail and speed for supported models."},
-	{"context & limits", "Control token headroom, compaction and turn limits."},
-	{"agents", "Set delegation limits and defaults for explore, verify and implement tasks."},
-	{"tools & processes", "Configure tool execution, output and background jobs."},
-	{"guardrails", "Manage checks around edits, verification and shell commands."},
-	{"web & browser", "Control search, browser visibility and computer tools."},
-	{"mcp servers", "Review registered servers and how their tools are exposed."},
-	{"desktop", "Startup and interface preferences for this desktop and the terminal client."},
-	{"diagnostics & updates", "Tracing, profiling and update preferences for the terminal client."},
+var sections = []struct {
+	key, title, description string
+	icon                    lucide.Icon
+}{
+	{"providers", "Providers", "Choose a provider for new sessions. No connections are opened here.", lucide.Plug},
+	{"models & routing", "Models & routing", "Set the default model and optional Plan and Build overrides.", lucide.Cpu},
+	{"response", "Response", "Adjust reasoning, detail and speed for supported models.", lucide.SlidersHorizontal},
+	{"context & limits", "Context & limits", "Set token reserves, compaction and turn limits.", lucide.Gauge},
+	{"agents", "Agents", "Set delegation limits and defaults for each task type.", lucide.Users},
+	{"tools & processes", "Tools & processes", "Control tool output, execution and background jobs.", lucide.Terminal},
+	{"guardrails", "Guardrails", "Manage checks for edits, tests and shell commands.", lucide.Shield},
+	{"web & browser", "Web & browser", "Control search, browser visibility and computer tools.", lucide.Globe},
+	{"mcp servers", "MCP servers", "Review registered servers and tool access.", lucide.Network},
+	{"desktop", "Desktop", "Appearance and startup preferences.", lucide.Monitor},
+	{"diagnostics & updates", "Diagnostics & updates", "Manage tracing, profiling and terminal updates.", lucide.Wrench},
 }
 
 type settingsView struct {
 	shown, wide, narrow, dirty                 *f.Property[bool]
 	query, section, title, description, notice *f.Property[string]
+	workspace, reviewLabel                     *f.Property[string]
+	root                                       string
+	reviewing                                  bool
 	editor                                     preferences.Editor
 	migration                                  migration
 	fromStart                                  bool
@@ -40,7 +46,11 @@ type settingsView struct {
 }
 
 func newSettingsView() settingsView {
-	return settingsView{shown: f.NewProperty(false), wide: f.NewProperty(true), narrow: f.NewProperty(false), dirty: f.NewProperty(false), query: f.NewProperty(""), section: f.NewProperty(sections[0].title), title: f.NewProperty(""), description: f.NewProperty(""), notice: f.NewProperty("")}
+	return settingsView{
+		shown: f.NewProperty(false), wide: f.NewProperty(true), narrow: f.NewProperty(false), dirty: f.NewProperty(false),
+		query: f.NewProperty(""), section: f.NewProperty(sections[0].key), title: f.NewProperty(""),
+		description: f.NewProperty(""), notice: f.NewProperty(""), workspace: f.NewProperty(""), reviewLabel: f.NewProperty(""),
+	}
 }
 
 func (c *chats) settingsButton(u *f.UI, id string) f.Element {
@@ -71,8 +81,11 @@ func (c *chats) showSettings(u *f.UI) {
 			return
 		}
 		editor.Scope = prefs.ScopeWorkspace
-		p.editor = editor
-		p.notice.Set("changes apply to new sessions")
+		p.editor, p.root = editor, c.launch.Root
+		p.notice.Set("Applies to new sessions")
+	} else if p.root != c.launch.Root {
+		// Never relabel edits made against a different workspace as local.
+		p.notice.Set("Unsaved changes for " + filepath.Base(p.root))
 	}
 	c.drawSettings(u, true)
 	u.Post(func() { u.FocusWidget("settings-search") })
@@ -145,71 +158,156 @@ func (c *chats) applySettings(u *f.UI) {
 		return
 	}
 	c.updateTarget(ctx)
-	p.notice.Set("saved  ·  new sessions use these settings")
+	p.reviewing = false
+	p.notice.Set("Saved for new sessions")
 	c.drawSettings(u, false)
 }
 
 func (c *chats) settingsLayout(u *f.UI) f.Element {
 	p := &c.settings
-	choose := func(title string) { u.Blur(); p.section.Set(title); p.query.Set(""); c.drawSettings(u, true) }
+	choose := func(key string) {
+		u.Blur()
+		p.reviewing = false
+		p.section.Set(key)
+		p.query.Set("")
+		c.drawSettings(u, true)
+	}
 	var menu []f.Element
 	var opts []f.SelectOption
 	for idx, section := range sections {
-		opts = append(opts, f.SelectOption{Label: section.title, Value: section.title})
-		menu = append(menu, f.Button(section.title).ID(fmt.Sprintf("category-%d", idx)).TextAlign(f.TextAlignStart).Variant(f.Ghost).Height(f.TextPx(34)).NoShrink().OnClick(func() { choose(section.title) }))
+		if section.key == "agents" || section.key == "desktop" {
+			menu = append(menu, rule().Margin(spaceSM, 0))
+		}
+		opts = append(opts, f.SelectOption{Label: section.title, Value: section.key})
+		button := f.Button(section.title).ID(fmt.Sprintf("category-%d", idx)).Variant(f.Ghost).
+			Height(f.TextPx(36)).NoShrink().OnClick(func() { choose(section.key) })
+		// Give every category the same icon and label inset, independent of title width.
+		button.Widget.PaintControl = func(r *f.Renderer, w *f.Widget, state f.ControlState) bool {
+			r.Button(w.Bounds, "", w.Variant, state.State)
+			box := w.Bounds
+			box.X += spaceMD
+			box.W -= 2 * spaceMD
+			r.DrawIconLabel(box, w.Text, f.IconSlots{Leading: section.icon}, f.TextProps{Size: controlSize, Weight: 500}, ink)
+			return true
+		}
+		menu = append(menu, button)
 	}
 	scope := func(name string, sc prefs.Scope) f.Element {
-		return f.Button(name).ID("scope-" + name).Small().Variant(f.Ghost).OnClick(func() {
+		return f.Button(name).ID("scope-" + sc.String()).Small().Variant(f.Ghost).NoShrink().OnClick(func() {
 			if p.editor.Scope == sc {
 				return
 			}
 			if p.editor.Dirty() != 0 {
-				p.notice.Set("apply or discard edits before switching scope")
+				p.notice.Set("Apply or discard changes before switching scope")
 				return
 			}
 			p.editor.Scope = sc
-			if sc == prefs.ScopeGlobal {
-				p.notice.Set("global defaults  ·  workspace overrides take priority")
-			} else {
-				p.notice.Set("workspace  ·  " + filepath.Base(c.launch.Root))
-			}
+			p.notice.Set("Applies to new sessions")
 			c.drawSettings(u, true)
 		})
 	}
+	search := f.Input().ID("settings-search").Icon("search").AccessibleName("Search settings").Placeholder("Search settings").
+		BindValue(p.query).OnChange(func(q string) {
+		p.query.Set(q)
+		p.reviewing = false
+		c.drawSettings(u, true)
+	}).Grow(1).Basis(f.Px(0)).MinWidth(f.Px(0))
+	clear := iconAction("settings-clear", "Clear search", lucide.X, func() {
+		choose(p.section.Get())
+		u.Post(func() { u.FocusWidget("settings-search") })
+	}).BindVisible(f.Computed(p.query, func(q string) bool { return q != "" }))
 	return f.FlexColumn(
 		topBar("settings-header",
 			iconAction("settings-back", "Back · Esc", lucide.ArrowLeft, func() { c.leaveSettings(u) }),
-			chromeHeading("Settings"), space(),
-			chromeText("New sessions", muted).FontSize(metaSize).BindVisible(p.wide),
-			chromeText("", steel).ID("settings-target").BindText(c.model).FontSize(metaSize).MinWidth(f.Px(0)),
-			scope("global", prefs.ScopeGlobal), scope("workspace", prefs.ScopeWorkspace).WithTooltip(c.launch.Root),
+			chromeHeading("Settings"),
+			chromeText("", muted).ID("settings-workspace").BindText(p.workspace).MinWidth(f.Px(0)).Grow(1),
+			scope("Global", prefs.ScopeGlobal).WithTooltip("Defaults for all workspaces"),
+			scope("Workspace", prefs.ScopeWorkspace),
 		), rule(),
 		f.FlexRow(
-			f.FlexColumn(chromeHeading("Preferences"), f.FlexColumn(menu...).Gap(spaceXS), space(), label("Esc  Back", muted), label("Ctrl+S  Apply", muted)).Gap(spaceMD).Padding(spaceLG, spaceMD).Width(f.TextPx(224)).NoShrink().BindVisible(p.wide).Background(f.Solid(raised)),
+			f.FlexColumn(f.FlexColumn(menu...).Gap(spaceXS), space(),
+				rule(), chromeText("New sessions", muted).FontSize(metaSize),
+				chromeText("", steel).ID("settings-target").BindText(c.model).MinWidth(f.Px(0)),
+			).Gap(spaceSM).Padding(spaceLG, spaceMD).Width(f.TextPx(232)).NoShrink().BindVisible(p.wide).Background(f.Solid(raised)),
 			f.FlexColumn(
-				f.FlexRow(f.Select().ID("settings-category").Options(opts).BindValue(p.section).OnChange(choose).BindVisible(p.narrow).Width(f.TextPx(174)),
-					f.Input().ID("settings-search").Icon("search").AccessibleName("Search settings").Placeholder("search settings…").BindValue(p.query).OnChange(func(q string) { p.query.Set(q); c.drawSettings(u, true) }).Grow(1).Basis(f.Px(0)).MinWidth(f.Px(0)),
-				).Gap(10).NoShrink(),
-				chromeHeading("").ID("settings-title").BindText(p.title).NoShrink(),
-				label("", steel).BindText(p.description).NoShrink(), rule(),
-				f.FlexColumn().ID("settings-fields").Grow(1).Basis(f.Px(0)),
-			).Padding(spaceLG).Gap(spaceMD).MinWidth(f.Px(0)).Grow(1).Basis(f.Px(0)),
+				f.FlexColumn(
+					f.FlexRow(f.Select().ID("settings-category").Options(opts).BindValue(p.section).OnChange(choose).BindVisible(p.narrow).Width(f.TextPx(186)),
+						search, clear,
+					).Gap(spaceSM).Align(f.AlignCenter).NoShrink(),
+					f.FlexColumn(
+						chromeHeading("").ID("settings-title").BindText(p.title).FontSize(18),
+						chromeText("", muted).ID("settings-description").BindText(p.description).MinWidth(f.Px(0)),
+					).Gap(spaceXS).NoShrink(),
+					rule(), f.FlexColumn().ID("settings-fields").Grow(1).Basis(f.Px(0)),
+				).Width(f.Percent(100)).MaxWidth(f.TextPx(960)).AlignSelf(f.AlignCenter).Grow(1).Basis(f.Px(0)).Gap(spaceMD),
+			).Padding(spaceLG, 2*spaceMD).MinWidth(f.Px(0)).Grow(1).Basis(f.Px(0)),
 		).Grow(1).Basis(f.Px(0)), rule(),
-		f.FlexRow(label("", amber).ID("settings-notice").BindText(p.notice).Grow(1).MinWidth(f.Px(0)),
-			f.Button("Discard").ID("settings-discard").Variant(f.Ghost).BindEnabled(p.dirty).OnClick(func() { u.Blur(); p.editor.Discard(); p.notice.Set("edits discarded"); c.drawSettings(u, false) }),
-			f.Button("Apply").ID("settings-apply").BindEnabled(p.dirty).OnClick(func() { c.applySettings(u) }),
-		).Gap(spaceSM).Align(f.AlignCenter).Padding(spaceXS, spaceMD).NoShrink().Background(f.Solid(raised)),
+		f.FlexRow(
+			chromeText("", muted).ID("settings-notice").BindText(p.notice).Grow(1).MinWidth(f.Px(0)),
+			f.Button("Review").ID("settings-review").BindText(p.reviewLabel).BindVisible(p.dirty).Small().Variant(f.Outline).OnClick(func() {
+				u.Blur()
+				p.reviewing = !p.reviewing
+				p.query.Set("")
+				p.changed()
+				c.drawSettings(u, true)
+			}),
+			f.Button("Discard").ID("settings-discard").Variant(f.Ghost).BindEnabled(p.dirty).OnClick(func() {
+				u.Blur()
+				p.editor.Discard()
+				p.reviewing = false
+				p.notice.Set("Changes discarded")
+				c.drawSettings(u, false)
+			}),
+			f.Button("Apply").ID("settings-apply").WithTooltip("Apply changes · Ctrl+S").BindEnabled(p.dirty).OnClick(func() { c.applySettings(u) }),
+		).Gap(spaceSM).Align(f.AlignCenter).Padding(spaceSM, spaceMD).NoShrink().Background(f.Solid(raised)),
 	).ID("settings-view").BindVisible(p.shown).Grow(1).Basis(f.Px(0)).Background(f.Solid(carbon))
 }
 
-func (p *settingsView) changed() {
-	n := p.editor.Dirty()
-	p.dirty.Set(n > 0)
-	if n == 0 {
-		p.notice.Set("no pending changes")
+// Only rebuild the editor rows at a breakpoint. The staged values remain in
+// the editor, and an in-progress input keeps its selection across the reflow.
+func (c *chats) layoutSettings(u *f.UI, wide bool) {
+	p := &c.settings
+	if p.wide.Get() == wide {
 		return
 	}
-	p.notice.Set(fmt.Sprintf("%d pending  ·  %s", n, p.editor.Scope.String()))
+	p.wide.Set(wide)
+	p.narrow.Set(!wide)
+	if !p.shown.Get() {
+		return
+	}
+	id := u.Focused()
+	anchor, caret, editing := u.Selection(id)
+	c.drawSettings(u, false)
+	if strings.HasPrefix(id, "setting-") && u.FocusWidget(id) && editing {
+		_ = u.SetSelection(id, anchor, caret)
+	}
+}
+
+func (p *settingsView) syncPending() {
+	n := p.editor.Dirty()
+	p.dirty.Set(n > 0)
+	if p.reviewing {
+		p.reviewLabel.Set("Back to settings")
+	} else {
+		p.reviewLabel.Set(fmt.Sprintf("Review (%d)", n))
+	}
+}
+
+func (p *settingsView) changed() {
+	p.syncPending()
+	if !p.dirty.Get() {
+		p.notice.Set("No pending changes")
+		return
+	}
+	p.notice.Set(fmt.Sprintf("%d pending · %s", p.editor.Dirty(), p.editor.Scope.String()))
+}
+
+func (p *settingsView) origin(field preferences.Field) string {
+	_, source := p.editor.Value(field)
+	if p.editor.Pending(field.Key) && source != "edited" {
+		return "reset → " + source
+	}
+	return source
 }
 
 func (c *chats) drawSettings(u *f.UI, top bool) {
@@ -219,7 +317,19 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 	}
 	section := p.section.Get()
 	search := strings.ToLower(strings.TrimSpace(p.query.Get()))
-	match := func(text string) bool { return strings.Contains(strings.ToLower(text), search) }
+	if p.editor.Dirty() == 0 {
+		p.reviewing = false
+	}
+	terms := strings.Fields(search)
+	match := func(text string) bool {
+		text = strings.ToLower(text)
+		for _, term := range terms {
+			if !strings.Contains(text, term) {
+				return false
+			}
+		}
+		return true
+	}
 	style := func(id string, active bool) {
 		w, _ := u.Lookup(id)
 		w.Variant, w.AccentColor = f.Ghost, muted
@@ -228,22 +338,29 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 		}
 	}
 	for idx, category := range sections {
-		style(fmt.Sprintf("category-%d", idx), section == category.title && search == "")
-		if section == category.title {
-			p.title.Set(section)
+		style(fmt.Sprintf("category-%d", idx), section == category.key && search == "" && !p.reviewing)
+		if section == category.key {
+			p.title.Set(category.title)
 			p.description.Set(category.description)
 		}
 	}
 	style("scope-workspace", p.editor.Scope == prefs.ScopeWorkspace)
 	style("scope-global", p.editor.Scope == prefs.ScopeGlobal)
-	p.dirty.Set(p.editor.Dirty() > 0)
+	workspace, _ := u.Lookup("scope-workspace")
+	workspace.Tooltip = p.root
+	if p.editor.Scope == prefs.ScopeGlobal {
+		p.workspace.Set("Global defaults")
+	} else {
+		p.workspace.Set(filepath.Base(p.root))
+	}
+	p.syncPending()
 	var rows []f.Element
 	height := 0
 	add := func(row f.Element, h int) {
 		rows = append(rows, row.Height(f.TextPx(float64(h))).NoShrink())
 		height += h
 	}
-	if section == "providers" || search != "" {
+	if !p.reviewing && (section == "providers" || search != "") {
 		for _, provider := range p.editor.Providers {
 			if !match("providers " + provider.Name + " " + provider.Status) {
 				continue
@@ -252,43 +369,64 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 			if provider.Status == "configured" || provider.Status == "local" {
 				shade = sage
 			}
-			add(f.FlexRow(label(provider.Name, ink).MinWidth(f.Px(0)), space(), label(provider.Status, shade),
-				f.Button("Select").ID("use-"+provider.Name).Small().Variant(f.Ghost).Disabled(provider.Status == "disabled" || provider.Name == "claude-code" && p.editor.Scope == prefs.ScopeGlobal).OnClick(func() {
+			add(f.FlexRow(
+				label(provider.Name, ink).MinWidth(f.Px(0)).Grow(1).Basis(f.Px(0)),
+				chromeText(provider.Status, shade).FontSize(metaSize).Width(f.TextPx(134)).NoShrink(),
+				iconAction("use-"+provider.Name, "Use "+provider.Name, lucide.ArrowRight, func() {
 					p.editor.Set(prefs.KeyProvider, provider.Name)
 					p.changed()
 					p.section.Set("models & routing")
 					p.query.Set("")
 					c.drawSettings(u, true)
-				}),
-			).Gap(16).Padding(4, 10).Align(f.AlignCenter), 44)
+				}).Disabled(provider.Status == "disabled" || provider.Name == "claude-code" && p.editor.Scope == prefs.ScopeGlobal),
+			).Gap(spaceLG).Padding(0, spaceSM).Align(f.AlignCenter), 42)
 		}
 	}
-	if section == "mcp servers" && search == "" {
-		if len(p.editor.Servers) == 0 {
-			add(label("no registered servers", muted), 36)
+	if !p.reviewing && (section == "mcp servers" || search != "") {
+		if len(p.editor.Servers) == 0 && search == "" {
+			add(chromeText("No registered servers", muted), 36)
 		}
 		for _, server := range p.editor.Servers {
-			add(label(server, steel), 36)
+			if match("mcp servers " + server) {
+				add(label(server, steel), 36)
+			}
 		}
 	}
-	if (section == "desktop" || search != "") && match("desktop ui scale zoom size magnification") {
-		add(c.zoom.controls(u), 48)
-	}
-	if section == "desktop" && search == "" {
-		add(f.FlexRow(f.Checkbox().ID("settings-skip-start").BindChecked(c.startPage.skip).OnChange(c.startPage.savePreference), label("skip launcher on startup", ink), space(), label("saved immediately", steel)).Align(f.AlignCenter).Gap(8), 48)
+	if !p.reviewing && (section == "desktop" || search != "") {
+		if match("desktop ui scale zoom size magnification") {
+			add(c.zoom.controls(u), 48)
+		}
+		if match("desktop skip launcher welcome screen on startup") {
+			add(f.FlexRow(
+				chromeText("Skip launcher on startup", ink).Weight(headingWeight), space(),
+				chromeText("Immediate", steel).FontSize(metaSize),
+				f.Checkbox().ID("settings-skip-start").AccessibleName("Skip launcher on startup").BindChecked(c.startPage.skip).OnChange(c.startPage.savePreference),
+			).Align(f.AlignCenter).Gap(spaceSM), 48)
+		}
 	}
 	for _, field := range p.editor.Fields {
-		if search == "" && field.Section != section || !match(field.Section+" "+field.Key+" "+field.Label+" "+field.Help) {
+		if p.reviewing {
+			if !p.editor.Pending(field.Key) {
+				continue
+			}
+		} else if search == "" && field.Section != section || !match(field.Section+" "+field.Key+" "+field.Label+" "+field.Help) {
 			continue
 		}
-		add(c.settingRow(u, field), 98)
+		rowHeight := 102
+		if p.wide.Get() && field.Key != prefs.KeyCredentialProtection {
+			rowHeight = 72
+		}
+		add(c.settingRow(u, field), rowHeight)
 	}
-	if search != "" {
-		p.title.Set("search results")
-		p.description.Set(fmt.Sprintf("%d matches  ·  all categories", len(rows)))
+	if p.reviewing {
+		p.title.Set("Pending changes")
+		p.description.Set("Apply saves these changes together. Discard restores the saved values.")
+	} else if search != "" {
+		p.title.Set("Search results")
+		p.description.Set(fmt.Sprintf("%d result%s across all categories", len(rows), plural(len(rows))))
 	}
 	if len(rows) == 0 {
-		add(label("no matching settings", muted), 40)
+		add(chromeText("No matches. Try another name or setting key.", muted), 40)
 	}
 	offset := 0.0
 	if old, ok := u.Lookup("settings-scroll"); ok {
@@ -310,17 +448,16 @@ func (c *chats) drawSettings(u *f.UI, top bool) {
 
 func (c *chats) settingRow(u *f.UI, field preferences.Field) f.Element {
 	p := &c.settings
-	value, origin := p.editor.Value(field)
+	value, _ := p.editor.Value(field)
 	if field.Key == prefs.KeyCredentialProtection {
 		return c.protectionRow(u, field, value)
 	}
-	source := f.NewProperty(origin)
+	source := f.NewProperty(p.origin(field))
 	key := field.Key
 	change := func(next string) {
 		p.editor.Set(key, next)
 		p.changed()
-		_, origin := p.editor.Value(field)
-		source.Set(origin)
+		source.Set(p.origin(field))
 		if preferences.IsRoute(key) {
 			u.Post(func() { c.drawSettings(u, false) })
 		}
@@ -363,13 +500,31 @@ func (c *chats) settingRow(u *f.UI, field preferences.Field) f.Element {
 			for _, v := range provider.Models {
 				models = append(models, f.SelectOption{Label: v, Value: v})
 			}
-			controls = append(controls, f.Select().ID("models-"+key).Options(models).Placeholder("catalog").Width(f.Px(150)).OnChange(func(v string) { change(v); u.Post(func() { c.drawSettings(u, false) }) }))
+			controls = append(controls, f.Select().ID("models-"+key).AccessibleName("Catalog for "+field.Label).Options(models).Placeholder("Catalog").Width(f.TextPx(108)).OnChange(func(v string) { change(v); u.Post(func() { c.drawSettings(u, false) }) }))
 		}
 	}
-	controls = append(controls, f.Button("reset").ID("reset-"+key).Small().Variant(f.Ghost).OnClick(func() { p.editor.Reset(key); p.changed(); c.drawSettings(u, false) }))
-	return f.FlexColumn(
-		f.FlexRow(f.Text(field.Label).Color(ink).Weight(600).FontSize(14).Truncate().MinWidth(f.Px(0)).WithTooltip(field.Key), space(), label("", mauve).BindText(source)).Align(f.AlignCenter),
-		label(field.Help, muted).WithTooltip(field.Help),
-		f.FlexRow(controls...).Gap(8).Align(f.AlignCenter), rule(),
-	).Gap(5).Padding(3, 2)
+	controls = append(controls, iconAction("reset-"+key, "Reset "+field.Label, lucide.RotateCcw, func() {
+		p.editor.Reset(key)
+		p.changed()
+		c.drawSettings(u, false)
+	}).BindEnabled(f.Computed(source, func(origin string) bool {
+		return origin == "edited" || origin == p.editor.Scope.String()
+	})))
+	name := strings.ToUpper(field.Label[:1]) + field.Label[1:]
+	if key == prefs.KeyLiteLLMBaseURL {
+		name = "LiteLLM URL"
+	}
+	caption := f.FlexColumn(
+		f.FlexRow(chromeHeading(name).WithTooltip(field.Key),
+			chromeText("", mauve).ID("origin-"+key).BindText(source).FontSize(metaSize).NoShrink(),
+		).Gap(spaceSM).Align(f.AlignCenter),
+		chromeText(field.Help, muted).FontSize(metaSize).WithTooltip(field.Help).MinWidth(f.Px(0)),
+	).Gap(spaceXS).MinWidth(f.Px(0))
+	inputs := f.FlexRow(controls...).Gap(spaceSM).Align(f.AlignCenter).MinWidth(f.Px(0))
+	if p.wide.Get() {
+		return f.FlexColumn(f.FlexRow(
+			caption.Grow(1).Basis(f.Px(0)), inputs.Width(f.Percent(44)),
+		).Gap(spaceLG).Align(f.AlignCenter).Grow(1), rule())
+	}
+	return f.FlexColumn(caption, inputs, rule()).Gap(spaceXS).Padding(spaceXS, 0)
 }

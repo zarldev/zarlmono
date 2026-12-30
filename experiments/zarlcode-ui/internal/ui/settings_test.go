@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestProviderSelectionAppliesToNextSession(t *testing.T) {
 	previous := s.text("active-model")
 	s.click("settings")
 	s.click("use-anthropic")
-	if s.text("settings-title") != "models & routing" {
+	if s.text("settings-title") != "Models & routing" {
 		t.Fatal("provider selection did not route to model settings")
 	}
 	s.click("setting-model")
@@ -47,6 +48,52 @@ func TestProviderSelectionAppliesToNextSession(t *testing.T) {
 	}
 }
 
+func TestSettingsReviewAndScope(t *testing.T) {
+	launch := sessionLaunch(t, sessionModel{})
+	svc := prefs.NewService(launch.Store, nil, launch.Root)
+	if err := svc.SetSetting(t.Context(), prefs.ScopeWorkspace, prefs.KeyMaxIterations, "57"); err != nil {
+		t.Fatal(err)
+	}
+	s := openScreen(t, launch)
+	u := s.v.UI
+	s.click("start-settings")
+	if got := s.text("settings-workspace"); got != filepath.Base(launch.Root) {
+		t.Fatalf("scope owner = %q", got)
+	}
+	s.click("scope-global")
+	if s.text("settings-workspace") != "Global defaults" {
+		t.Fatal("scope was not updated", s.accessible())
+	}
+	s.click("scope-workspace")
+	s.click("settings-search")
+	u.TextInput("startup skip")
+	s.frames(3)
+	if !u.Visible("settings-skip-start") || u.Visible("settings-review") {
+		t.Fatal("immediate preference not searchable", s.accessible())
+	}
+	s.click("settings-clear")
+	if u.Focused() != "settings-search" || s.text("settings-search") != "" {
+		t.Fatal("clear should return to an empty search")
+	}
+	u.TextInput("max_iterations")
+	s.frames(3)
+	s.click("reset-max_iterations")
+	s.click("scope-global")
+	if s.text("settings-workspace") != filepath.Base(launch.Root) || !strings.Contains(s.text("settings-notice"), "discard") {
+		t.Fatal("scope changed while editing", s.accessible())
+	}
+	s.click("settings-review")
+	if s.text("settings-title") != "Pending changes" || !strings.HasPrefix(s.text("origin-max_iterations"), "reset") || u.Visible("setting-model") || u.Visible("use-openai-codex") {
+		t.Fatal("review did not isolate staged reset", s.accessible())
+	}
+	s.capture("settings-review")
+	s.click("settings-discard")
+	s.click("category-3")
+	if s.text("setting-max_iterations") != "57" || u.Visible("settings-review") {
+		t.Fatal("discard did not restore saved override", s.accessible())
+	}
+}
+
 func TestSettingsView(t *testing.T) {
 	launch := sessionLaunch(t, sessionModel{})
 	s := openScreen(t, launch)
@@ -56,7 +103,7 @@ func TestSettingsView(t *testing.T) {
 		t.Fatalf("settings not loaded: %s\n%.800s", s.text("settings-notice"), s.accessible())
 	}
 	s.capture("settings-providers")
-	for i, heading := range []string{"providers", "models & routing", "response", "context & limits", "agents", "tools & processes", "guardrails", "web & browser", "mcp servers", "desktop", "diagnostics & updates"} {
+	for i, heading := range []string{"Providers", "Models & routing", "Response", "Context & limits", "Agents", "Tools & processes", "Guardrails", "Web & browser", "MCP servers", "Desktop", "Diagnostics & updates"} {
 		s.click("category-" + strconv.Itoa(i))
 		if s.text("settings-title") != heading || !u.Visible("settings-scroll") {
 			t.Fatalf("category %d: title=%q notice=%q", i, s.text("settings-title"), s.text("settings-notice"))
@@ -67,7 +114,7 @@ func TestSettingsView(t *testing.T) {
 	s.click("settings-search")
 	u.TextInput("max_iterations")
 	s.frames(3)
-	if s.text("settings-title") != "search results" || !u.Visible("setting-max_iterations") {
+	if s.text("settings-title") != "Search results" || !u.Visible("setting-max_iterations") {
 		t.Fatalf("search: %s %s", s.text("settings-title"), s.text("settings-notice"))
 	}
 	s.capture("settings-search")
