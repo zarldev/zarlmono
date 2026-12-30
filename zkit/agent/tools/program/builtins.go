@@ -57,8 +57,14 @@ type runner struct {
 	trackedDicts map[*starlark.Dict]trackedContainer
 	trackedLists map[*starlark.List]trackedContainer
 
+	// Only the interpreter records the outer failure; nested workers publish
+	// their own diagnoses and update the counters under mu.
+	failure tools.ProgramFailure
+
 	mu               sync.Mutex
 	toolCalls        int
+	attemptedCalls   int
+	returnedCalls    int
 	parallelBatches  int
 	emitted          bool
 	output           any
@@ -81,6 +87,7 @@ func newRunner(ctx context.Context, source *Source, callID tools.ToolCallID, sta
 func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *tools.Error) {
 	defer r.cancel()
 	if len(script) > r.source.limits.MaxScriptBytes {
+		r.failure = tools.ProgramFailure{Stage: tools.ProgramFailureStages.PARSE, LimitBytes: r.source.limits.MaxScriptBytes}
 		return nil, nil, r.stats(), tools.Budget(op, fmt.Sprintf("script exceeds %d bytes", r.source.limits.MaxScriptBytes))
 	}
 	thread := &starlark.Thread{Name: "program", Load: func(*starlark.Thread, string) (starlark.StringDict, error) {
@@ -99,15 +106,15 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 		}
 	}()
 	predeclared := starlark.StringDict{
-		builtinCall:     newBuiltin(builtinCall, r.callBuiltin),
-		builtinCallMany: newBuiltin(builtinCallMany, r.callManyBuiltin),
-		builtinEmit:     newBuiltin(builtinEmit, r.emitBuiltin),
+		builtinCall:     r.newBuiltin(builtinCall, tools.ProgramFailureStages.CALLVALIDATION, r.callBuiltin),
+		builtinCallMany: r.newBuiltin(builtinCallMany, tools.ProgramFailureStages.CALLVALIDATION, r.callManyBuiltin),
+		builtinEmit:     r.newBuiltin(builtinEmit, tools.ProgramFailureStages.EMIT, r.emitBuiltin),
 	}
 	predeclared["true"] = starlark.True
 	predeclared["false"] = starlark.False
-	predeclared["result_get"] = newBuiltin("result_get", r.resultGetBuiltin)
+	predeclared["result_get"] = r.newBuiltin("result_get", tools.ProgramFailureStages.CALLVALIDATION, r.resultGetBuiltin)
 	if r.source.manifest.Enabled(code.ToolNameBash) {
-		predeclared["bash"] = newBuiltin("bash", r.bashBuiltin)
+		predeclared["bash"] = r.newBuiltin("bash", tools.ProgramFailureStages.CALLVALIDATION, r.bashBuiltin)
 	}
 	_, err := starlark.ExecFileOptions(&syntax.FileOptions{TopLevelControl: true}, thread, "program.star", script, predeclared)
 	close(done)
@@ -129,6 +136,7 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 	references := append([]tools.AdmissionReference(nil), r.outputReferences...)
 	r.mu.Unlock()
 	if !emitted {
+		r.failure = tools.ProgramFailure{Stage: tools.ProgramFailureStages.EMIT, LimitBytes: r.source.limits.MaxOutputBytes}
 		return nil, nil, r.stats(), tools.Validation(op, "script did not emit a result")
 	}
 	return output, references, r.stats(), nil
@@ -358,8 +366,9 @@ func (r *runner) emitBuiltin(thread *starlark.Thread, args starlark.Tuple, kwarg
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.normalizeOutput(raw)
+	out, diagnosis, err := r.normalizeOutput(raw)
 	if err != nil {
+		r.failure = diagnosis
 		return nil, err
 	}
 	references := r.emittedReferences(value)
@@ -407,12 +416,17 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	var execErr error
 	var kind tools.Kind
 	dispatched := false
+	diagnosis := tools.ProgramFailure{Stage: tools.ProgramFailureStages.DISPATCH}
 	defer func() {
 		if obs := tools.NestedToolObserverFromContext(r.ctx); obs != nil {
-			obs.OnNestedToolFinished(r.ctx, tools.NestedToolResult{NestedToolCall: startedEvent, Dispatched: &dispatched, Result: result, Err: execErr, Kind: kind, Error: out.Error, Duration: time.Since(started)})
+			if out.OK && kind == tools.Kinds.UNKNOWN && execErr == nil {
+				diagnosis = tools.ProgramFailure{}
+			}
+			obs.OnNestedToolFinished(r.ctx, tools.NestedToolResult{NestedToolCall: startedEvent, Dispatched: &dispatched, Result: result, Err: execErr, Kind: kind, Error: out.Error, Duration: time.Since(started), ProgramFailure: diagnosis})
 		}
 	}()
 	if rejected != nil {
+		diagnosis.Stage = tools.ProgramFailureStages.CALLVALIDATION
 		execErr = rejected
 		kind = rejected.Kind
 		out = nestedFailure(nc, rejected.Error())
@@ -426,6 +440,7 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 		return out
 	}
 	if errObj := r.source.findAllowed(r.ctx, nc); errObj != nil {
+		diagnosis.Stage = tools.ProgramFailureStages.CALLVALIDATION
 		execErr = errObj
 		kind = errObj.Kind
 		out = nestedFailure(nc, errObj.Error())
@@ -441,18 +456,24 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	if r.source.manifest.local[nc.Name].Effect == tools.EffectProcess {
 		callCtx = code.ForegroundBashContext(callCtx)
 	}
+	diagnosis.AttemptedCalls = 1
 	res, err := r.source.inner.Execute(callCtx, call)
 	result, execErr = res, err
 	// Capture settled effects before checking cancellation or normalization.
 	// The outer observer must not depend on which batch worker returned first.
+	r.mu.Lock()
+	r.attemptedCalls++
+	if res != nil {
+		diagnosis.ReturnedCalls = 1
+		r.returnedCalls++
+	}
 	if res != nil && len(res.Effects) != 0 {
-		r.mu.Lock()
 		if r.effects == nil {
 			r.effects = make(map[int][]tools.Effect)
 		}
 		r.effects[nc.Sequence] = res.Effects
-		r.mu.Unlock()
 	}
+	r.mu.Unlock()
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		errObj := contextError(ctxErr)
 		r.thread.Cancel(ctxErr.Error())
@@ -480,8 +501,12 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 		out = nestedFailure(nc, "nested tool produced effects")
 		return out
 	}
-	data, err := normalizeJSON(res.Data, r.source.limits.MaxToolResultBytes)
+	limit := r.source.limits.MaxToolResultBytes
+	data, serializedBytes, err := normalizeJSON(res.Data, limit)
 	if err != nil {
+		diagnosis.Stage = tools.ProgramFailureStages.NESTEDRESULTCONVERSION
+		diagnosis.SerializedBytes = serializedBytes
+		diagnosis.LimitBytes = limit
 		execErr = err
 		out = nestedFailure(nc, err.Error())
 		return out
@@ -538,6 +563,7 @@ func (r *runner) nestedResultValue(res nestedResult) (starlark.Value, error) {
 	}
 	envelope, err := toStarlarkDict(m)
 	if err != nil {
+		r.failure.Stage = tools.ProgramFailureStages.NESTEDRESULTCONVERSION
 		return nil, err
 	}
 	if len(res.AdmissionReferences) == 0 {
@@ -550,6 +576,7 @@ func (r *runner) nestedResultValue(res nestedResult) (starlark.Value, error) {
 	}
 	data, found, err := envelope.Get(starlark.String("data"))
 	if err != nil {
+		r.failure.Stage = tools.ProgramFailureStages.NESTEDRESULTCONVERSION
 		return nil, err
 	}
 	if found {

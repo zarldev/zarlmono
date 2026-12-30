@@ -304,7 +304,7 @@ func (r *Runner) publishNestedToolFinished(ctx context.Context, spec TaskSpec, e
 	success, terminalError, kind, realErr := classifyNestedToolOutput(e)
 	if !success {
 		errMsg := terminalError
-		r.sink.OnToolFailed(ctx, ToolFailed{ExecutionID: executionID, TaskID: spec.ID, Depth: spec.Depth, ToolID: e.ChildID.String(), ToolName: e.Call.ToolName.String(), Error: errMsg, Err: realErr, Kind: kind, RawOutput: rawToolResultText(e.Result), Parts: resultParts(e.Result), Effects: effects, Duration: e.Duration, ParentToolID: e.ParentID.String(), ParentExecutionID: parentExecutionID, Sequence: e.Sequence})
+		r.sink.OnToolFailed(ctx, ToolFailed{ExecutionID: executionID, TaskID: spec.ID, Depth: spec.Depth, ToolID: e.ChildID.String(), ToolName: e.Call.ToolName.String(), Error: errMsg, Err: realErr, Kind: kind, RawOutput: rawToolResultText(e.Result), Parts: resultParts(e.Result), Effects: effects, Duration: e.Duration, ParentToolID: e.ParentID.String(), ParentExecutionID: parentExecutionID, Sequence: e.Sequence, ProgramFailure: e.ProgramFailure})
 		return
 	}
 	var data any
@@ -352,19 +352,24 @@ func (r *Runner) publishToolFinished(
 			kind = result.Err.Kind
 			realErr = result.Err
 		}
+		var programFailure tools.ProgramFailure
+		if raw != nil {
+			programFailure = raw.ProgramFailure
+		}
 		r.sink.OnToolFailed(ctx, ToolFailed{
-			TaskID:      spec.ID,
-			ExecutionID: call.ExecutionID,
-			Depth:       spec.Depth,
-			ToolID:      call.ID.String(),
-			ToolName:    call.ToolName.String(),
-			Duration:    dur,
-			Error:       errMsg,
-			Err:         realErr,
-			Kind:        kind,
-			Effects:     effects,
-			RawOutput:   rawToolResultText(raw),
-			Parts:       resultParts(raw),
+			TaskID:         spec.ID,
+			ExecutionID:    call.ExecutionID,
+			Depth:          spec.Depth,
+			ToolID:         call.ID.String(),
+			ToolName:       call.ToolName.String(),
+			Duration:       dur,
+			Error:          errMsg,
+			Err:            realErr,
+			Kind:           kind,
+			Effects:        effects,
+			RawOutput:      rawToolResultText(raw),
+			Parts:          resultParts(raw),
+			ProgramFailure: programFailure,
 		})
 		return
 	}

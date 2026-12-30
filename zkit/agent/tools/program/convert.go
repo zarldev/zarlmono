@@ -12,15 +12,16 @@ import (
 
 const maxConvertDepth = 64
 
-func normalizeJSON(v any, maxBytes int) (any, error) {
+func normalizeJSON(v any, maxBytes int) (any, int, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if maxBytes > 0 && len(b) > maxBytes {
-		return nil, fmt.Errorf("value exceeds %d bytes", maxBytes)
+		return nil, len(b), fmt.Errorf("value exceeds %d bytes", maxBytes)
 	}
-	return decodeJSON(b)
+	out, err := decodeJSON(b)
+	return out, len(b), err
 }
 
 func decodeJSON(b []byte) (any, error) {
