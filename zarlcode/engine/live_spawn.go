@@ -249,6 +249,11 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 	} else if l.sink != nil {
 		opts = append(opts, runner.WithSink(l.sink))
 	}
+	// Dedicated children share raw history with the parent, not its authority
+	// to shorten model output and issue durable retrieval handles.
+	if l.toolOutputSink != nil {
+		opts = append(opts, runner.WithToolOutputSink(l.toolOutputSink))
+	}
 	execution.delegated = true
 	src, reg, err := l.source(ctx, webSearch, execution, l.childMCPExposure())
 	if err != nil {
