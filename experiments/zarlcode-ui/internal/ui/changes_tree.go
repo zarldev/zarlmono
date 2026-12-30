@@ -56,13 +56,13 @@ type changeTree struct {
 	positions              map[int]int
 	label                  *f.Property[string]
 	multiple, older, newer *f.Property[bool]
-	showTree               *f.Property[bool]
+	canToggle, showTree    *f.Property[bool]
 }
 
 func (c *chats) changesView() f.Element {
 	i := &c.inspector.changeTree
 	i.owner = -1
-	i.showTree = f.NewProperty(false)
+	i.canToggle, i.showTree = f.NewProperty(false), f.NewProperty(false)
 	i.label = f.NewProperty("")
 	i.multiple, i.older, i.newer = f.NewProperty(false), f.NewProperty(false), f.NewProperty(false)
 	return f.NewVirtualList(f.VirtualListOptions{
@@ -109,7 +109,8 @@ func (c *chats) changesView() f.Element {
 			if state.Focused {
 				r.Fill(f.Rect{X: b.X, Y: b.Y, W: 2, H: b.H}, 0, focus)
 			}
-			indent := float64(spaceSM + min(8, node.depth)*14)
+			// Keep room for filenames even in deep paths and narrow inspectors.
+			indent := spaceSM + min(float64(node.depth)*12, b.W/4)
 			b.X += indent
 			b.W -= indent + spaceSM
 			name := transcript.EscapeToolInputControls(node.name)
@@ -118,7 +119,8 @@ func (c *chats) changesView() f.Element {
 				if node.collapsed {
 					prefix = "▸ "
 				}
-				r.Text(b, prefix+name, metaSize, headingWeight, steel, false)
+				text, _ := fitToolText(prefix+name, b.W, rendererTextWidth(r, metaSize, headingWeight))
+				r.Text(b, text, metaSize, headingWeight, steel, false)
 				return
 			}
 			if node.added != "" {
@@ -137,7 +139,8 @@ func (c *chats) changesView() f.Element {
 			}
 			paintToolLabel(r, b, name)
 		},
-	}).ID("changed-files").Into(&i.paths).Height(f.Px(rowHeightCompact)).BindVisible(i.showTree)
+	}).ID("changed-files").Into(&i.paths).NoShrink().Background(f.Solid(carbon)).
+		BindVisible(f.Computed2(c.inspector.files, i.showTree, func(files, show bool) bool { return files && show }))
 }
 
 func (c *chats) changeTreeToggle() f.Element {
@@ -148,7 +151,7 @@ func (c *chats) changeTreeToggle() f.Element {
 			c.syncInspector()
 		},
 	}).ID("changes-tree-toggle").Small().BindChecked(c.inspector.showTree).
-		BindVisible(c.inspector.files).WithTooltip("Show or hide the file tree").Size(compactActionSize, compactActionSize).NoShrink()
+		BindVisible(c.inspector.canToggle).WithTooltip("Toggle file list").Size(compactActionSize, compactActionSize).NoShrink()
 }
 
 func (c *chats) revisionControls() f.Element {
@@ -230,7 +233,7 @@ func (c *chats) toggleFolder(index int) {
 	} else {
 		s.collapsed[node.path] = true
 	}
-	i.rebuild(&s.thread, s.collapsed, c.inspector.ui.TextScale())
+	i.rebuild(&s.thread, s.collapsed)
 	i.paths.Select(index)
 }
 
@@ -262,7 +265,7 @@ func (c *chats) changeTreeKey(index int, key f.Key, mods f.Modifiers) bool {
 
 // Sort by component, preserving the literal recorded path as the lookup key.
 // No filesystem access or cleaning: different record spellings remain distinct.
-func (tree *changeTree) rebuild(t *session.Thread, collapsed map[string]bool, scale float64) {
+func (tree *changeTree) rebuild(t *session.Thread, collapsed map[string]bool) {
 	tree.count = t.FileCount()
 	files := make([]changeNode, tree.count)
 	for i := range files {
@@ -302,13 +305,7 @@ filesLoop:
 		tree.positions[file.file] = len(tree.nodes)
 		tree.nodes = append(tree.nodes, file)
 	}
-	tree.resize(scale)
 	tree.paths.SetCount(len(tree.nodes))
-}
-
-func (tree *changeTree) resize(scale float64) {
-	height := float64(len(tree.nodes)*rowHeightCompact) * scale
-	tree.paths.Root().Flex.Height = f.Px(min(height, 7*rowHeightCompact))
 }
 
 func (c *chats) syncChanges() (session.Change, int, string) {
@@ -324,9 +321,7 @@ func (c *chats) syncChanges() (session.Change, int, string) {
 	tree.label.Set(fmt.Sprintf("Rev %d/%d", at+1, len(messages)))
 	if tree.owner != c.current || tree.count != s.thread.FileCount() || tree.paths.Count() == 0 {
 		tree.owner = c.current
-		tree.rebuild(&s.thread, s.collapsed, c.inspector.ui.TextScale())
-	} else {
-		tree.resize(c.inspector.ui.TextScale())
+		tree.rebuild(&s.thread, s.collapsed)
 	}
 	if pos, visible := tree.positions[index]; visible && tree.paths.Selected() != pos {
 		tree.paths.Select(pos)

@@ -6,13 +6,13 @@ func (c *chats) processLinks() f.Element {
 	i := &c.inspector
 	links := []f.Element{
 		f.Button("Launch call").ID("process-launch-call").Small().Variant(f.Ghost).
-			WithTooltip("Inspect the tool call that launched this process").BindVisible(i.showProcessCall).OnClick(func() {
+			Description("Inspect the tool call that launched this process").BindVisible(i.showProcessCall).OnClick(func() {
 			if i.launchingCall != 0 {
 				c.pinCall(i.launchingCall)
 			}
 		}),
 		f.Button("Open preview").ID("process-preview").Small().Variant(f.Ghost).
-			WithTooltip("Open the loopback address detected in this process's output").BindVisible(i.showProcessPreview).OnClick(c.openProcessPreview),
+			Description("Open the loopback address detected in this process's output").BindVisible(i.showProcessPreview).OnClick(c.openProcessPreview),
 	}
 	// Share the existing row so job controls do not displace the log viewport.
 	return f.FlexRow(append(links, c.processActions()...)...).Gap(spaceXS).Align(f.AlignCenter).NoShrink().BindVisible(i.showProcessLinks)

@@ -32,6 +32,15 @@ func TestGitLinksOpenExactPathAndLatestRecording(t *testing.T) {
 	}
 	s.click("changes-git")
 	s.wait()
+	checkFileRail(t, s, "inspector-items")
+	s.capture("inspector-git-files")
+	before := resizeBounds(t, s.v.UI, "inspect-body")
+	s.click("changes-tree-toggle")
+	if s.v.UI.Visible("inspector-items") || resizeBounds(t, s.v.UI, "inspect-body").W <= before.W {
+		t.Fatal("hiding Git files did not widen the patch")
+	}
+	s.click("changes-tree-toggle")
+	checkFileRail(t, s, "inspector-items")
 	if got := s.accessible(); !strings.Contains(got, "+current index version") || strings.Contains(got, "+current worktree version") {
 		t.Fatalf("link did not select the exact staged path: %s", got)
 	}
@@ -60,7 +69,8 @@ func TestGitLinksOpenExactPathAndLatestRecording(t *testing.T) {
 	git("commit", "-qm", "settle recorded path")
 	s.click("changes-git")
 	s.wait()
-	if got := s.accessible(); !strings.Contains(got, "No current Git change for history.txt") || s.v.UI.Visible("git-copy") || s.v.UI.Visible("git-recorded") {
+	// The narrower patch column may wrap a path across accessible rows.
+	if got := strings.ReplaceAll(s.accessible(), "\n", ""); !strings.Contains(got, "No current Git change for history.txt") || s.v.UI.Visible("git-copy") || s.v.UI.Visible("git-recorded") {
 		t.Fatalf("old selection or basename fallback survived refresh: %s", got)
 	}
 	clickNamedRow(t, s, "unstaged  ·  other/history.txt")

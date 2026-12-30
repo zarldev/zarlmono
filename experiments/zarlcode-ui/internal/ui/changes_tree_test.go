@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,82 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/transcript"
 	"github.com/zarldev/zarlmono/zkit/db"
 )
+
+func checkFileRail(t *testing.T, s *screen, id string) {
+	t.Helper()
+	u := s.v.UI
+	rail := resizeBounds(t, u, id)
+	patch := resizeBounds(t, u, "inspect-body")
+	pane := resizeBounds(t, u, "inspector")
+	if !u.Visible(id) || rail.W < 100 || rail.W >= patch.W || rail.X+rail.W > patch.X ||
+		rail.Y != patch.Y || rail.H != patch.H || rail.H < pane.H/2 || pane.Y+pane.H-rail.Y-rail.H > 16 {
+		t.Fatalf("%s must sit left of the full-height reader: files=%v patch=%v inspector=%v", id, rail, patch, pane)
+	}
+}
+
+func TestDiffFileNavigationScroll(t *testing.T) {
+	launch := sessionLaunch(t, runFixture{})
+	reducer := transcript.NewReducer()
+	apply := func(event any) {
+		t.Helper()
+		if _, err := reducer.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(transcript.TurnStarted{TurnID: "files"})
+	for i := range 48 {
+		apply(transcript.DiffAdded{TurnID: "files", Path: fmt.Sprintf("file-%02d.go", i), Diff: strings.Repeat("+a new line\n", 65)})
+	}
+	apply(transcript.TurnFinished{TurnID: "files"})
+	record := db.SessionRecord{ID: "files-fixture", Workspace: launch.Root, Label: "Many files", Model: "fixture", CreatedAt: time.Now()}
+	update, err := engine.TranscriptUpdate(record, 0, reducer.Thread())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := launch.Store.CommitCompletedTurn(t.Context(), record, update); err != nil {
+		t.Fatal(err)
+	}
+	s := openScreen(t, launch)
+	s.click("recent")
+	s.wait()
+	s.click("inspect-changes")
+	u := s.v.UI
+	checkFileRail(t, s, "changed-files")
+	if err := u.ScrollTo("inspect-body", 0, 110); err != nil {
+		t.Fatal(err)
+	}
+	s.frames(2)
+	if err := u.ScrollTo("changed-files", 0, 156); err != nil {
+		t.Fatal(err)
+	}
+	s.frames(2)
+	for id, want := range map[string]float64{"changed-files": 156, "inspect-body": 110} {
+		state, err := u.ScrollState(id)
+		if err != nil || state.Offset.Y != want {
+			t.Fatalf("%s scroll: %v, %v; want %v", id, state.Offset.Y, err, want)
+		}
+	}
+	clickNamedRow(t, s, "file-09.go")
+	if got := s.text("inspect-heading"); !strings.Contains(got, "file-09.go") {
+		t.Fatal("wrong file after scrolling", got)
+	}
+}
+
+func TestInspectorHoverHints(t *testing.T) {
+	s := openScreen(t, sessionLaunch(t, runFixture{}))
+	u := s.v.UI
+	for _, id := range []string{"inspect-live", "inspect-agents", "inspect-plan", "inspect-changes", "inspect-git", "inspect-preview", "inspect-processes", "inspect-review", "inspect-catalog", "inspect-diff", "inspect-file", "session-summary", "git-copy", "tool-view"} {
+		if button, ok := u.Lookup(id); !ok || button.Tooltip != "" {
+			t.Errorf("expected a labelled %s button without a popup", id)
+		}
+	}
+	if timing := u.TooltipTiming; timing.OpenDelay < 600*time.Millisecond || timing.SkipDelay != 0 {
+		t.Errorf("expected deliberate hover without immediate popup chaining: %+v", timing)
+	}
+	if toggle, ok := u.Lookup("changes-tree-toggle"); !ok || toggle.Tooltip == "" {
+		t.Fatal("file tree icon lost its hint")
+	}
+}
 
 func TestChangesTree(t *testing.T) {
 	launch := sessionLaunch(t, runFixture{})
@@ -43,9 +120,17 @@ func TestChangesTree(t *testing.T) {
 	if s.text("inspect-heading") != "1/2  src/ui/view.go" || !strings.Contains(s.accessible(), "src/ui/view.go · +3 -2") {
 		t.Fatal("expected tree-order position and hunk-only line counts", s.accessible())
 	}
+	checkFileRail(t, s, "changed-files")
 	s.capture("inspector-changes")
 	pressCommandKey(t, s, f.KeyEqual, f.Modifiers{Control: true})
+	checkFileRail(t, s, "changed-files")
 	s.capture("inspector-changes-zoom")
+	s.click("expand-inspector")
+	s.wait()
+	checkFileRail(t, s, "changed-files")
+	s.capture("inspector-changes-wide")
+	s.click("expand-inspector")
+	s.wait()
 	if err := s.v.Layout(640, 540); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +158,7 @@ func TestChangesTree(t *testing.T) {
 			t.Errorf("unreachable compact control %s: %v", id, b)
 		}
 	}
+	checkFileRail(t, s, "changed-files")
 	s.capture("inspector-changes-compact")
 	before, _ := u.Bounds("inspect-body")
 	fold, _ := u.Bounds("changes-tree-toggle")
@@ -80,7 +166,7 @@ func TestChangesTree(t *testing.T) {
 	u.PointerUp(fold.X+8, fold.Y+8)
 	compactFrame()
 	compactFrame()
-	if after, _ := u.Bounds("inspect-body"); u.Visible("changed-files") || after.H <= before.H || s.text("revision-label") != "Rev 2/2" {
+	if after, _ := u.Bounds("inspect-body"); u.Visible("changed-files") || after.W <= before.W || after.H != before.H || s.text("revision-label") != "Rev 2/2" {
 		t.Fatal("reading mode did not reclaim the tree space or lost the selected revision", before, after)
 	}
 	s.capture("inspector-diff-compact")

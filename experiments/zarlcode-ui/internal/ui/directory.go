@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ type directory struct {
 	reviewIDs                             []int
 }
 
-func (c *chats) directoryView() f.Element {
+func (c *chats) directoryControls() f.Element {
 	d := &c.inspector.directory
 	d.visible = f.NewProperty(false)
 	d.gitVisible = f.NewProperty(false)
@@ -55,11 +56,11 @@ func (c *chats) directoryView() f.Element {
 			label("Read only", muted).MinWidth(f.Px(0)), space(),
 			c.gitRecordedButton(),
 			f.Button("Compare base").ID("git-compare").Small().Variant(f.Outline).BindVisible(d.canCompare).
-				WithTooltip("Compare this isolated worktree against its original base commit").OnClick(c.compareGit),
+				Description("Compare this isolated worktree against its original base commit").OnClick(c.compareGit),
 			f.Button("Return to Git").ID("git-return").Small().Variant(f.Outline).BindVisible(d.canReturn).
 				OnClick(func() { c.inspectTab(InspectorTabs.GIT) }),
 			f.Button("Copy diff").ID("git-copy").Small().Variant(f.Ghost).BindVisible(d.canCopy).
-				WithTooltip("Copy the displayed, redacted diff preview").OnClick(func() { c.copyText(c.inspector.ui, d.body) }),
+				Description("Copy the displayed, redacted diff preview").OnClick(func() { c.copyText(c.inspector.ui, d.body) }),
 			f.Button("refresh").ID("git-refresh").Small().Variant(f.Outline).OnClick(func() {
 				if d.comparing {
 					c.compareGit()
@@ -67,34 +68,63 @@ func (c *chats) directoryView() f.Element {
 				}
 				c.inspectTab(InspectorTabs.GIT)
 			})).BindVisible(d.gitVisible).Align(f.AlignCenter),
-		f.NewVirtualList(f.VirtualListOptions{
-			RowHeight: rowHeightCompact, FontFamily: f.MonospaceFont,
-			AccessibleLabel: func(index int) string { return d.labels[index] },
-			OnSelect:        c.chooseDirectory,
-			OnKey:           c.agentKey,
-			OnActivate: func(index int) {
-				c.chooseDirectory(index)
-				c.focusDirectoryDetail()
-			},
-			Paint: func(r *f.Renderer, index int, b f.Rect, state f.VirtualRowState) {
-				if state.Selected {
-					r.Fill(b, 2, selection)
-				} else if state.Hovered {
-					r.Fill(b, 2, graphite)
-				}
-				if state.Focused {
-					r.Fill(f.Rect{X: b.X, Y: b.Y, W: 2, H: b.H}, 0, focus)
-				}
-				b.X += spaceSM
-				b.W -= spaceLG
-				if c.items[c.current].tab == InspectorTabs.AGENTS {
-					d.paintLane(r, index, b, c.inspector.ui.ReducedMotion)
-					return
-				}
-				paintToolLabel(r, b, d.labels[index])
-			},
-		}).ID("inspector-items").Into(&d.list).Height(f.Px(4*rowHeightCompact)).BindVisible(d.showList),
 	).Gap(spaceXS).BindVisible(d.visible).NoShrink()
+}
+
+func (c *chats) directoryItems() f.Element {
+	d := &c.inspector.directory
+	return f.NewVirtualList(f.VirtualListOptions{
+		RowHeight: rowHeightCompact, FontFamily: f.MonospaceFont,
+		AccessibleLabel: func(index int) string { return d.labels[index] },
+		OnSelect:        c.chooseDirectory,
+		OnKey:           c.agentKey,
+		OnActivate: func(index int) {
+			c.chooseDirectory(index)
+			c.focusDirectoryDetail()
+		},
+		Paint: func(r *f.Renderer, index int, b f.Rect, state f.VirtualRowState) {
+			if state.Selected {
+				r.Fill(b, 2, selection)
+			} else if state.Hovered {
+				r.Fill(b, 2, graphite)
+			}
+			if state.Focused {
+				r.Fill(f.Rect{X: b.X, Y: b.Y, W: 2, H: b.H}, 0, focus)
+			}
+			b.X += spaceSM
+			b.W -= spaceLG
+			if c.items[c.current].tab == InspectorTabs.AGENTS {
+				d.paintLane(r, index, b, c.inspector.ui.ReducedMotion)
+				return
+			}
+			if d.gitVisible.Get() && index < len(d.entries) {
+				// Keep staged and unstaged copies of the same path distinct.
+				entry := d.entries[index]
+				side, shade := "M", amber
+				if entry.file.Untracked {
+					side, shade = "?", muted
+				} else if entry.staged {
+					side, shade = "S", sage
+				}
+				r.Text(b, side, metaSize, headingWeight, shade, false)
+				inset := spaceLG * r.TextScale()
+				b.X += inset
+				b.W -= inset
+				path := transcript.EscapeToolInputControls(entry.file.Path)
+				measure := rendererTextWidth(r, toolTextSize, toolTextWeight)
+				if measure(path) > b.W {
+					dir, name := filepath.Split(path)
+					if dir != "" {
+						prefix, _ := fitToolText(dir, max(b.W-measure(name), b.W/4), measure)
+						path = prefix + name
+					}
+				}
+				paintToolLabel(r, b, path)
+				return
+			}
+			paintToolLabel(r, b, d.labels[index])
+		},
+	}).ID("inspector-items").Into(&d.list).NoShrink().BindVisible(d.showList)
 }
 
 func (c *chats) chooseDirectory(index int) {
@@ -142,7 +172,7 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 	var heading string
 	d.canCopy.Set(s.tab == InspectorTabs.GIT && d.copyable)
 	comparing := s.tab == InspectorTabs.GIT && d.comparing
-	d.showList.Set(!comparing && !(s.tab == InspectorTabs.REVIEW && s.filter.summary))
+	d.showList.Set(!(s.tab == InspectorTabs.REVIEW && s.filter.summary))
 	d.canReturn.Set(comparing)
 	d.canCompare.Set(s.tab == InspectorTabs.GIT && !comparing && s.gitChild == "" && s.binding.managed.Root != "" && !s.binding.removed)
 	d.inventory.visible.Set(s.tab == InspectorTabs.CATALOG)
@@ -152,6 +182,7 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 	case InspectorTabs.REVIEW:
 		heading, selected = c.reviewDetail(rows)
 	case InspectorTabs.GIT:
+		d.showList.Set(len(d.candidates) > 0 || c.inspector.showTree.Get())
 		heading = "Git"
 		d.canSwitch.Set(!comparing && s.gitChild != "")
 		if comparing {
@@ -230,10 +261,15 @@ func (c *chats) directoryDetail(rows *detailRows) string {
 	}
 	d.showTaskControls.Set(d.showRun.Get() || d.showReview.Get())
 	// Fit short directories to their contents and keep the detail pane visible.
-	if s.tab == InspectorTabs.AGENTS || s.tab == InspectorTabs.GIT {
-		d.list.Root().Flex.Height = f.TextPx(float64(min(4, len(d.labels)) * rowHeightCompact))
-	} else {
-		d.list.Root().Flex.Height = f.Px(4 * rowHeightCompact)
+	list := d.list.Root().Flex
+	list.Width = f.Length{}
+	switch {
+	case s.tab == InspectorTabs.GIT && c.inspector.showTree.Get():
+		list.Width, list.Height = f.Px(c.fileRailWidth()), f.Length{}
+	case s.tab == InspectorTabs.AGENTS || s.tab == InspectorTabs.GIT:
+		list.Height = f.TextPx(float64(min(4, len(d.labels)) * rowHeightCompact))
+	default:
+		list.Height = f.Px(4 * rowHeightCompact)
 	}
 	d.list.SetCount(len(d.labels))
 	if d.list.Selected() != selected {

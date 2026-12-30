@@ -35,9 +35,9 @@ func (c *chats) processActions() []f.Element {
 	p := &c.inspector.processControl
 	return []f.Element{
 		f.Button("Stop…").ID("process-stop").Small().Variant(f.Outline).BindVisible(p.showStop).BindEnabled(p.available).
-			WithTooltip("Stop this managed background process after confirmation").OnClick(c.requestProcessStop),
+			Description("Stop this managed background process after confirmation").OnClick(c.requestProcessStop),
 		f.Button("Draft restart request").ID("process-restart-draft").Small().Variant(f.Outline).BindVisible(p.showDraft).
-			WithTooltip("Ask the agent to propose a restart for review. This only fills the composer.").OnClick(c.draftProcessRestart),
+			Description("Ask the agent to propose a restart for review. This only fills the composer.").OnClick(c.draftProcessRestart),
 		label("", muted).ID("process-control-status").BindText(p.feedback).MinWidth(f.Px(0)).Truncate(),
 	}
 }

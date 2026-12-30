@@ -150,9 +150,9 @@ func (c *chats) taskControls() f.Element {
 	d.compareLabel = f.NewProperty("Compare")
 	return f.FlexColumn(
 		f.FlexRow(
-			f.Button("Review run").ID("agent-review").Small().Variant(f.Outline).WithTooltip("Inspect calls from this run").OnClick(func() { c.openReview(runReview(d.activeRun)) }),
-			f.Button("Compare").ID("agent-compare").Small().BindText(d.compareLabel).Variant(f.Ghost).WithTooltip("Keep this run visible while selecting another").OnClick(c.compareRun),
-			space(), f.Button("Handoff").ID("agent-handoff").Small().Variant(f.Ghost).WithTooltip("Append a summary to the draft without sending").OnClick(c.handoffRun),
+			f.Button("Review run").ID("agent-review").Small().Variant(f.Outline).Description("Inspect calls from this run").OnClick(func() { c.openReview(runReview(d.activeRun)) }),
+			f.Button("Compare").ID("agent-compare").Small().BindText(d.compareLabel).Variant(f.Ghost).Description("Keep this run visible while selecting another").OnClick(c.compareRun),
+			space(), f.Button("Handoff").ID("agent-handoff").Small().Variant(f.Ghost).Description("Append a summary to the draft without sending").OnClick(c.handoffRun),
 		).BindVisible(d.showRun).Align(f.AlignCenter).Background(f.Solid(raised)),
 		f.FlexRow(
 			f.Button("All").ID("review-all").Small().Variant(f.Ghost).OnClick(func() { c.openReview(reviewFilter{name: "Review"}) }),

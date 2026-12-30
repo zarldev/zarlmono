@@ -120,6 +120,9 @@ func newSessions(launch session.Launch, model, fontPath, preferencePath string, 
 	c.elapsed = f.NewProperty("")
 	c.mark.available = f.NewProperty(false)
 	v := &window.View{UI: f.NewUI(), Theme: carbonCopy()}
+	// Only deliberate hovers should reveal a hint. Don't cascade popups
+	// when the pointer passes over neighbouring buttons.
+	v.UI.TooltipTiming = f.TooltipTiming{OpenDelay: 800 * time.Millisecond}
 	if fontPath != "" {
 		font, err := os.ReadFile(fontPath)
 		if err != nil {

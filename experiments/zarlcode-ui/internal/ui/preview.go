@@ -157,8 +157,8 @@ func (c *chats) previewPane(u *f.UI) f.Element {
 		f.FlexRow(
 			label("", steel).ID("preview-state").BindText(p.status).Grow(1).MinWidth(f.Px(0)),
 			f.Button("Logs").ID("preview-process-logs").Small().Variant(f.Ghost).
-				WithTooltip("View logs from the process that supplied this address").BindVisible(p.showLogs).OnClick(c.previewProcessLogs),
-			f.Button("pause").ID("preview-toggle").Small().Variant(f.Ghost).BindText(p.toggle).WithTooltip("Pause or resume automatic refresh after edits").OnClick(func() {
+				Description("View logs from the process that supplied this address").BindVisible(p.showLogs).OnClick(c.previewProcessLogs),
+			f.Button("pause").ID("preview-toggle").Small().Variant(f.Ghost).BindText(p.toggle).Description("Pause or resume automatic refresh after edits").OnClick(func() {
 				source := &c.items[c.current].page
 				source.paused = !source.paused
 				if !source.paused && p.loaded != "" {

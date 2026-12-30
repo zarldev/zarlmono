@@ -43,7 +43,7 @@ func (c *chats) toolDisplayControl() f.Element {
 	label := f.Computed(c.toolViewLabel, func(view string) string { return "Tool calls: " + view })
 	return f.Button(label.Get()).ID("tool-view").BindText(label).Variant(f.Outline).FontSize(metaSize).
 		Height(f.TextPx(24)).Basis(f.TextPx(132)).MinWidth(f.Px(0)).TextAlign(f.TextAlignStart).
-		WithTooltip(hint).WithTooltipOptions(f.TooltipOptions{MaxWidth: 300}).OnClick(c.cycleToolView)
+		Description(hint).OnClick(c.cycleToolView)
 }
 
 func (c *chats) cycleToolView() {

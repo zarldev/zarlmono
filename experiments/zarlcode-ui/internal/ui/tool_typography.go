@@ -118,7 +118,18 @@ func (c *chats) toolDetailColumns() int {
 	const sample = "MMMMMMMM"
 	cell := uiMonoTextWidth(u, toolTextSize, toolHeadWeight)(sample) / float64(len(sample))
 	const insets = 2*10 + 10 + 2*detailTextInset
-	return max(2, int(math.Floor(float64(c.inspectorWidth()-insets)/max(cell, 8*u.TextScale()))))
+	width := float64(c.inspectorWidth() - insets)
+	if c.inspector.showTree.Get() {
+		width -= c.fileRailWidth() + spaceSM
+	}
+	return max(2, int(math.Floor(width/max(cell, 8*u.TextScale()))))
+}
+
+// Give files about a third of the inspector. Cap the list at both ends so
+// narrow inspectors keep a readable patch and expanded ones favour code.
+func (c *chats) fileRailWidth() float64 {
+	available := float64(c.inspectorWidth() - 3*spaceSM)
+	return min(260*c.zoom.factor, max(110, available/3))
 }
 
 // The same measured width and clipping are used for file, catalog and

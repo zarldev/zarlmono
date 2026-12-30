@@ -49,7 +49,7 @@ func (c *chats) terminalButton(u *f.UI) f.Element {
 	d.open = f.NewProperty(false)
 	d.enabled = f.NewProperty(!c.currentLaunch().ReadOnly)
 	d.state = f.NewProperty(d.currentState())
-	return f.Button("Terminal").ID("terminal").Small().Variant(f.Ghost).WithTooltip("Conversation terminal · Ctrl+T").BindEnabled(d.enabled).OnClick(func() {
+	return f.Button("Terminal").ID("terminal").Small().Variant(f.Ghost).Description("Conversation terminal · Ctrl+T").BindEnabled(d.enabled).OnClick(func() {
 		c.openTerminal(u)
 	}).FontSize(metaSize).Padding(spaceXS, 2).Grow(8).Basis(f.Px(0)).MinWidth(f.Px(0))
 }

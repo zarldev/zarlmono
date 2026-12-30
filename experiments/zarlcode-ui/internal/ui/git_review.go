@@ -17,7 +17,7 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
-const gitUntrackedBody = "Untracked file. Contents are not loaded."
+const gitUntrackedBody = "Untracked file.\nContents are not loaded."
 
 // Review one side of the index at a time, even for a path changed on both sides.
 type gitEntry struct {

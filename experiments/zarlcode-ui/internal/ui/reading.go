@@ -75,7 +75,7 @@ func (p readingPoint) resolve(rows []line) textPoint {
 
 func (c *chats) rememberFocus() {
 	switch id := c.inspector.ui.Focused(); id {
-	case "draft", "conversation", "inspect-body", "inspector-items", "process-list", "terminal-screen", "preview-url":
+	case "draft", "conversation", "inspect-body", "changed-files", "inspector-items", "process-list", "terminal-screen", "preview-url":
 		c.items[c.current].reader.focus = id
 	}
 }

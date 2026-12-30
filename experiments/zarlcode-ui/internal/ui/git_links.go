@@ -11,7 +11,7 @@ func (c *chats) gitLinks() f.Element {
 	g := &c.inspector.gitReview
 	g.gitLinkVisible = f.NewProperty(false)
 	return f.Button("in Git").ID("changes-git").Small().Padding(4, 5).FontSize(12).Variant(f.Ghost).
-		AccessibleName("Open selected path in Git").WithTooltip("Read the current Git diff; if both sides changed, open staged first").
+		AccessibleName("Open selected path in Git").Description("Read the current Git diff; if both sides changed, open staged first").
 		BindVisible(g.gitLinkVisible).OnClick(c.openGitPath)
 }
 
@@ -20,7 +20,7 @@ func (c *chats) gitRecordedButton() f.Element {
 	g.recordedVisible = f.NewProperty(false)
 	g.linkSession, g.selected = -1, -1
 	return f.Button("recorded").ID("git-recorded").Small().Padding(4, 5).FontSize(12).Variant(f.Ghost).
-		AccessibleName("Open latest recorded diff for this path").WithTooltip("Open the latest recorded snapshot from this session").
+		AccessibleName("Open latest recorded diff for this path").Description("Open the latest recorded snapshot from this session").
 		BindVisible(g.recordedVisible).OnClick(c.openGitRecording)
 }
 

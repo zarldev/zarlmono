@@ -162,7 +162,7 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 		}
 		name = strings.ToUpper(name[:1]) + name[1:]
 		return f.Button(name).ID(tab.widgetID()).Small().Padding(spaceXS, 2).FontSize(metaSize).
-			Variant(f.Ghost).WithTooltip(name).OnClick(func() { c.inspectTab(tab) })
+			Variant(f.Ghost).OnClick(func() { c.inspectTab(tab) })
 	}
 	preview := c.previewPane(u)
 	i.showBatch = f.NewProperty(false)
@@ -181,13 +181,14 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 				c.openRecorded(call.ChangeMessage, tab)
 			})
 	}
+	tree := c.changesView()
 	return f.FlexColumn(
 		f.FlexRow(
-			button(InspectorTabs.LIVE).WithTooltip("Follow tool calls").Grow(7).Basis(f.Px(0)).MinWidth(f.Px(0)),
-			button(InspectorTabs.AGENTS).WithTooltip("Agent runs and delegation").Grow(6).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.LIVE).Description("Follow tool calls").Grow(7).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.AGENTS).Description("Agent runs and delegation").Grow(6).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			button(InspectorTabs.PLAN).BindText(i.planLabel).Grow(5).Basis(f.Px(0)).MinWidth(f.Px(0)),
-			button(InspectorTabs.CHANGES).BindText(i.changes).WithTooltip("Files changed in this session").Grow(9).Basis(f.Px(0)).MinWidth(f.Px(0)),
-			button(InspectorTabs.GIT).WithTooltip("Git workspace status").Grow(4).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.CHANGES).BindText(i.changes).Description("Files changed in this session").Grow(9).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.GIT).Description("Git workspace status").Grow(4).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			iconAction("inspector-tools", "More inspector tools", lucide.Ellipsis, func() {
 				s := &c.items[c.current]
 				s.toolsPinned, s.toolsHidden = !i.moreTools.Get(), i.moreTools.Get()
@@ -197,17 +198,16 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 			iconAction("hide-inspector", "Hide inspector", lucide.PanelRightClose, func() { c.showInspector(false) }),
 		).ID("run-tools").Gap(1).Align(f.AlignCenter).NoShrink().Background(f.Solid(raised)),
 		f.FlexRow(
-			button(InspectorTabs.REVIEW).WithTooltip("Review recorded activity").Grow(6).Basis(f.Px(0)).MinWidth(f.Px(0)),
-			button(InspectorTabs.PROCESSES).BindText(i.jobs).WithTooltip("Process logs · count shows running processes").Grow(10).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.REVIEW).Description("Review recorded activity").Grow(6).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.PROCESSES).BindText(i.jobs).Description("Process logs · count shows running processes").Grow(10).Basis(f.Px(0)).MinWidth(f.Px(0)),
 			c.terminalButton(u),
-			button(InspectorTabs.PREVIEW).BindText(c.preview.label).WithTooltip("Preview a local page").Grow(9).Basis(f.Px(0)).MinWidth(f.Px(0)),
-			button(InspectorTabs.CATALOG).WithTooltip("Tools, skills and agents").Grow(7).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.PREVIEW).BindText(c.preview.label).Description("Preview a local page").Grow(9).Basis(f.Px(0)).MinWidth(f.Px(0)),
+			button(InspectorTabs.CATALOG).Description("Tools, skills and agents").Grow(7).Basis(f.Px(0)).MinWidth(f.Px(0)),
 		).ID("workspace-tools").BindVisible(i.moreTools).Gap(1).Align(f.AlignCenter).NoShrink().Background(f.Solid(raised)), rule(),
 		preview,
 		c.terminalPane(u),
 		f.FlexColumn(
-			c.changesView(),
-			c.directoryView(),
+			c.directoryControls(),
 			c.processRows(),
 			c.processLinks(),
 			f.FlexRow(label("", muted).ID("activity-position").BindText(i.position).MinWidth(f.Px(0)), space(),
@@ -237,16 +237,17 @@ func (c *chats) inspectorPane(u *f.UI) f.Element {
 				c.changeTreeToggle(),
 				chromeHeading("").ID("inspect-heading").BindText(i.heading).Grow(1),
 				f.Button("Summary").ID("session-summary").Small().Variant(f.Ghost).FontSize(metaSize).
-					BindVisible(i.showRecap).WithTooltip("Session changes, checks and outstanding work · /recap").
+					BindVisible(i.showRecap).Description("Session changes, checks and outstanding work · /recap").
 					OnClick(func() { c.openReview(sessionRecap()) }).NoShrink(),
 				f.Button("New output").ID("process-new-output").Small().Variant(f.Ghost).FontSize(metaSize).
-					Padding(spaceXS, 0).Height(f.TextPx(22)).NoShrink().WithTooltip("Catch up to the latest process output").
+					Padding(spaceXS, 0).Height(f.TextPx(22)).NoShrink().Description("Catch up to the latest process output").
 					BindVisible(i.newOutput).OnClick(c.catchUpProcess),
 				// Keep the log viewport steady when the catch-up button appears.
 				f.FlexRow().Height(f.TextPx(22)).BindVisible(i.processes),
 			).Align(f.AlignCenter).NoShrink(),
 			c.planControls(),
-			c.detailView(),
+			f.FlexColumn(tree, c.directoryItems(), c.detailView()).ID("inspector-reader").
+				Gap(spaceSM).Grow(1).Basis(f.Px(0)).MinWidth(f.Px(0)).MinHeight(f.Px(0)),
 		).Gap(spaceSM).Grow(1).Basis(f.Px(0)).BindVisible(i.details),
 	).ID("inspector").Padding(spaceSM).Gap(spaceSM).Width(f.Px(inspectorWidth)).NoShrink().Background(f.Solid(raised))
 }
@@ -323,6 +324,9 @@ func (c *chats) syncInspector() {
 	defer func() { s.presented = s.visit() }()
 	browse := s.tab == InspectorTabs.REVIEW || s.tab == InspectorTabs.AGENTS || s.tab == InspectorTabs.CATALOG || s.tab == InspectorTabs.GIT
 	i.directory.visible.Set(browse)
+	if !browse {
+		i.showList.Set(false)
+	}
 	i.gitVisible.Set(s.tab == InspectorTabs.GIT)
 	plan := s.tab == InspectorTabs.PLAN
 	c.syncPlanControls(t, s.planFilter, plan)
@@ -339,7 +343,15 @@ func (c *chats) syncInspector() {
 	}
 	i.tool.Set(tools && t.LatestCall() != 0)
 	i.files.Set(files && t.FileCount() > 0)
-	i.showTree.Set(i.files.Get() && !s.treeHidden)
+	gitFiles := s.tab == InspectorTabs.GIT && !i.comparing && len(i.entries) > 0
+	i.canToggle.Set(i.files.Get() || gitFiles)
+	i.showTree.Set(i.canToggle.Get() && !s.treeHidden)
+	reader, _ := i.ui.Lookup("inspector-reader")
+	reader.Flex.Direction = f.Column
+	if i.showTree.Get() {
+		reader.Flex.Direction = f.Row
+		i.paths.Root().Flex.Width = f.Px(c.fileRailWidth())
+	}
 	if files {
 		for _, tab := range []InspectorTab{InspectorTabs.DIFF, InspectorTabs.FILE} {
 			widget, _ := i.ui.Lookup(tab.widgetID())
@@ -375,10 +387,10 @@ func (c *chats) syncInspector() {
 	i.showJobs.Set(s.activity.jobs > 0 && !i.moreTools.Get() && !processes)
 	more, _ := i.ui.Lookup("inspector-tools")
 	more.Variant = f.Ghost
-	more.Tooltip = "Show more tools · Review, Processes, Preview and Catalog"
+	more.Tooltip = "More tools"
 	if i.moreTools.Get() {
 		more.Variant = f.Secondary
-		more.Tooltip = "Hide additional inspector tools"
+		more.Tooltip = "Fewer tools"
 	}
 	for _, tab := range []InspectorTab{InspectorTabs.AGENTS, InspectorTabs.REVIEW, InspectorTabs.CATALOG, InspectorTabs.GIT, InspectorTabs.LIVE, InspectorTabs.PLAN, InspectorTabs.CHANGES, InspectorTabs.PROCESSES, InspectorTabs.TERMINALVIEW, InspectorTabs.PREVIEW} {
 		if widget, ok := i.ui.Lookup(tab.widgetID()); ok {
@@ -499,9 +511,6 @@ func (c *chats) syncInspector() {
 		i.outputScroll.follow(i.view)
 	}
 	i.heading.Set(heading)
-	if title, ok := i.ui.Lookup("inspect-heading"); ok {
-		title.Tooltip = heading
-	}
 	i.cache = key
 }
 func (c *chats) activateLine(index int) {
