@@ -139,6 +139,11 @@ func TestGuidanceSourceAnnotatesRetrieveCodePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := ws.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	reg := tools.NewRegistry(code.NewRetrieveCodeTool(ws))
 	guided := NewGuidanceSource(reg, docs)
 	src, err := program.NewSource(guided, program.WithManifest(program.NewManifest(t.Context(), reg, program.Features{})))
@@ -148,6 +153,7 @@ func TestGuidanceSourceAnnotatesRetrieveCodePaths(t *testing.T) {
 
 	const hint = "Applicable guidance (load before changing files in this subtree): `pkg/nested/AGENTS.md`, `pkg/AGENTS.md`"
 	t.Run("direct machine value", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, root, query string
 			paths             []string
@@ -158,6 +164,7 @@ func TestGuidanceSourceAnnotatesRetrieveCodePaths(t *testing.T) {
 			{name: "miss", root: "pkg", query: "zqxvbn"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				result, err := guided.Execute(t.Context(), tools.ToolCall{ToolName: code.ToolNameRetrieveCode, Arguments: tools.ToolParameters{
 					"query": tc.query, "root": tc.root, "output": "json", "max_files": 1, "max_bytes_per_chunk": 20,
 				}})
@@ -189,6 +196,7 @@ func TestGuidanceSourceAnnotatesRetrieveCodePaths(t *testing.T) {
 	})
 
 	t.Run("direct labeled observation", func(t *testing.T) {
+		t.Parallel()
 		client := runnertest.NewClient([][]llm.CompletionChunk{
 			{runnertest.ChunkToolCall("direct", "retrieve_code", `{"query":"Target","root":"pkg","max_files":1,"max_bytes_per_chunk":20}`)},
 			{runnertest.ChunkText("done")},
@@ -232,6 +240,7 @@ else:
 		{name: "program.call_many", script: batch, want: "pkg/nested/second.go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			result, err := src.Execute(t.Context(), tools.ToolCall{ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": tc.script}})
 			if err != nil || !result.Success {
 				t.Fatalf("program: result=%+v err=%v", result, err)
@@ -246,6 +255,7 @@ else:
 	}
 
 	t.Run("model observation", func(t *testing.T) {
+		t.Parallel()
 		encoded, err := json.Marshal(program.Args{Script: batch})
 		if err != nil {
 			t.Fatal(err)
