@@ -1,0 +1,4 @@
+# This directory contains desktop source, not a local runtime workspace.
+!/internal/workspace/
+/internal/workspace/*
+!/internal/workspace/*.go
