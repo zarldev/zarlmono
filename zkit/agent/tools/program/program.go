@@ -116,7 +116,7 @@ func (s *Source) permissions(ctx context.Context, spec tools.ToolSpec) Capabilit
 	c := s.manifest.Resolve(spec)
 	// Compatibility for hosts supplying their own read policy. Such policies
 	// cannot enable shell, file mutation or recursive execution.
-	if s.manifest.local == nil && s.exposure != nil && spec.Name != ToolName && spec.Name != code.ToolNameBash && spec.Name != code.ToolNameEdit && !spec.Manifest.Matches(blockedKinds) {
+	if s.manifest.local == nil && s.exposure != nil && spec.Name != ToolName && spec.Name != code.ToolNameBash && spec.Name != code.ToolNameEdit && spec.Name != code.ToolNameWrite && !spec.Manifest.Matches(blockedKinds) {
 		c.Exposure = s.exposure(spec)
 		c.Nested = c.Call || c.Batch
 		c = c.restrict(spec)
@@ -232,7 +232,7 @@ type programTool struct {
 func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
-ONE program invocation per group. call_many: read-only batches run in parallel; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
+ONE program invocation. call_many: results stay in input order. call(name,args={}): check ok. ? optional.
 `
 
 const lookupExample = `Mixed batch example:
@@ -259,7 +259,7 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 	intro := "Bounded Starlark."
 	limits := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
 	if writes {
-		limits = "No imports, independent I/O, MCP, spawn or recursion."
+		limits = "No imports, raw I/O, MCP, spawn or recursion."
 	}
 	if len(specs) == 0 {
 		return intro + programBody + limits
@@ -301,6 +301,12 @@ emit([r['data'] if r['ok'] and r['name']=='bash' and r['data'].strip().endswith(
 	b.WriteString("\n\nInner tool signatures:")
 	for _, spec := range specs {
 		m := spec.Manifest
+		// File tools retain their complete direct schemas. Do not duplicate
+		// their argument lists and examples in the program description.
+		if m.Direct && m.Effect == tools.EffectFile {
+			fmt.Fprintf(&b, "\n- %s(direct args) [call only]", spec.Name)
+			continue
+		}
 		sig := m.Signature
 		if sig == "" {
 			sig = schemaSignature(spec.Parameters)

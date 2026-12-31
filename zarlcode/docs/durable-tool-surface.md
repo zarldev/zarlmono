@@ -35,8 +35,8 @@ The performance view counts outer calls, nested calls, typed program batches and
 | list_agents, list_skills, list_instructions when registered | no | yes / yes |
 | web_search and web_fetch when enabled and available | no | yes / yes; not assumed deterministic |
 | bash | yes | foreground opt-in / no |
-| hashline edit | yes | anchor edit opt-in / no |
-| write, append, patch, unanchored edits | when registered | no / no |
+| hashline edit, create-only write | yes | when permitted in interactive root Build / no |
+| append, patch, unanchored edits | when registered | no / no |
 | bash_output, list_processes, stop_process | with process manager | no / no |
 | save_plan, save_plan_append, update_plan, set_mode | when registered | no / no |
 | skill_load, skill_create, instruction_load, image_generate | when registered | no / no |
@@ -63,7 +63,7 @@ An embedding host must separately register `engine.NewResultGetTool` behind its 
 - `engine.WithDurableProgramResults(authorize)` requires `WithToolOutputSink`, a session pinned with `WithToolOutputSession`, and the same authorized root task. The host callback receives the operation context and returns a nonempty policy/source revision or an error. Change that revision when access, schema or source semantics change. The guarded `result_get` tool checks authority on every page. New tasks, delegated calls and Plan mode cannot inherit a handle. A database reopen does not extend a handle's 15-minute lifetime or restore a task identity.
 - Successful program emissions over 1 KiB may be shortened only when the original audit envelope is at most 1 MiB and its emitted projection exactly matches the model text. Raw stats, truncated/redacted data, attachments, effects, completion admissions and recovery pages are not substituted. `LiveRunner.ProgramResultSavings()` reports committed handle count and saved model text bytes. A missing reference never triggers a replay.
 
-Open **Ctrl+S → tools → Surface**. `program foreground bash` and `program edit` independently opt in to serial, guarded root Build calls. Both require programmatic tools. They apply next turn with ordinary workspace/global override rules. Write stays direct. Edits use the existing hashline tool and read-before-write policy; after an error, inspect actual effects before retrying. A sequence is not a transaction.
+Open **Ctrl+S → tools → Surface**. With `programmatic tools` enabled, interactive root Build scripts can use `call("write", {"path": path, "content": text})` for new files and `call("edit", args)` with fresh read anchors for existing files. Each call follows the direct tool’s permissions and guardrails. Neither is allowed in `call_many`. The old `program_edit` setting is ignored. `program foreground bash` remains opt-in. After an error, inspect actual effects before retrying. A sequence is not a transaction.
 
 ```python
 # Independent checks: one foreground command per entry, with related reads.

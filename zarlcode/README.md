@@ -130,7 +130,7 @@ show the evidence, and keep the whole run recoverable.
 
 For an authorized implementation, the root agent can use `set_mode` to investigate in Plan and return to Build on the next model request. It cannot lift an inherited read-only restriction. `update_plan` changes the progress checklist, not the workflow.
 
-With programmatic tools enabled (the default), `program` groups related lookups. **Program foreground bash** and **program edit** are separate opt-ins for interactive root Build. A permitted shell entry in `call_many` runs the whole group in order. Keep edits out of batches and check each command before running anything that depends on it. See [tool permissions and examples](docs/durable-tool-surface.md).
+With programmatic tools enabled (the default), `program` groups related lookups. In interactive root Build, it also accepts permitted `edit` and `write` calls one at a time. **Program foreground bash** remains opt-in. A permitted shell entry in `call_many` runs the whole group in order. Check each command before running anything that depends on it. See [tool permissions and examples](docs/durable-tool-surface.md).
 
 The TUI is there to keep the run legible. Tool calls, command output, diffs,
 sub-agent results, context pressure, and changed files are visible while the

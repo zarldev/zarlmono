@@ -16,6 +16,7 @@ type Features struct {
 	Filter         tools.KindFilter
 	ForegroundBash bool
 	AnchorEdit     bool
+	FileCreate     bool
 	ResultGet      bool
 }
 
@@ -49,7 +50,9 @@ func (f Features) Classify(spec tools.ToolSpec) Capability {
 			return direct(spec)
 		}
 	case tools.EffectFile:
-		if !f.AnchorEdit || spec.Name != code.ToolNameEdit || !c.Has(tools.ToolKinds.ANCHORED) {
+		edit := f.AnchorEdit && spec.Name == code.ToolNameEdit && c.Has(tools.ToolKinds.ANCHORED)
+		create := f.FileCreate && spec.Name == code.ToolNameWrite && c.Has(tools.ToolKinds.FILESYSTEM) && c.Has(tools.ToolKinds.MUTATION)
+		if !edit && !create {
 			return direct(spec)
 		}
 	case "":
@@ -134,8 +137,14 @@ func (m Manifest) acceptsEffects(name tools.ToolName, effects []tools.Effect) bo
 		if e.Kind == tools.EffectProcess && (e.Process == nil || e.Process.Background) {
 			return false
 		}
-		if e.Kind == tools.EffectFile && (e.File == nil || e.File.Op != tools.FileModify) {
-			return false
+		if e.Kind == tools.EffectFile {
+			want := tools.FileModify
+			if name == code.ToolNameWrite {
+				want = tools.FileCreate
+			}
+			if e.File == nil || e.File.Op != want {
+				return false
+			}
 		}
 	}
 	return true

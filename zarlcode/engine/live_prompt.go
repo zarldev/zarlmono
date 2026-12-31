@@ -256,7 +256,7 @@ func promptTools(catalogue tools.Catalogue) []promptTool {
 				case tools.EffectProcess:
 					info.ForegroundBash = nested.Manifest.Has(tools.ToolKinds.SHELL)
 				case tools.EffectFile:
-					info.AnchorEdit = nested.Manifest.Has(tools.ToolKinds.ANCHORED)
+					info.AnchorEdit = info.AnchorEdit || nested.Manifest.Has(tools.ToolKinds.ANCHORED)
 				}
 			}
 		}
