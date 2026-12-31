@@ -1,10 +1,12 @@
 #!/bin/sh
-# Keep the prototype independent of the production workspace.
+# Run the desktop with the harness from the same checkout.
 set -eu
 workspace=$(pwd -P)
 cd "$(dirname "$0")"
-# Never substitute the parent monorepo's checkout for released dependencies.
-export GOWORK=off
+# Ignore unrelated parent workspaces. Opt out for release comparisons.
+if [ "${GOWORK:-}" != off ]; then
+    export GOWORK="$PWD/go.work"
+fi
 if command -v fc-match >/dev/null 2>&1; then
     font=$(fc-match -f '%{file}' 'JetBrainsMono Nerd Font Mono:style=Regular')
     if [ -r "$font" ]; then

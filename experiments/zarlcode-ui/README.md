@@ -45,7 +45,7 @@ From this directory, with Go 1.27.5, cgo, a C toolchain, GTK4 and WebKitGTK 6 de
 ./run.sh -history 2500 -calls 1000 -play
 ```
 
-The launcher sets `GOWORK=off` and uses the published zarlcode and zkit modules pinned in `go.mod`. The editor workspace includes only this desktop module. In v0.27.1 direct Bash streams live previews; nested Bash reports starts and settled results. Pass `-mono /path/to/font.ttf` to override the fontconfig selection.
+`./run.sh` and the desktop `go.work` use the engine and Zkit runner in this checkout. To compare the published versions pinned in `go.mod`, run `GOWORK=off ./run.sh -replay`. The installer still uses only those releases. Direct Bash streams live previews; nested Bash reports starts and settled results. Pass `-mono /path/to/font.ttf` to override the fontconfig selection.
 
 ### Install for your Linux account
 
@@ -112,7 +112,7 @@ The launcher detects Fedora's `/usr/lib/libghostty-vt.so.0` and the matching v1.
 ```sh
 git clone --depth 1 --filter=blob:none --sparse --branch v1.4.0 https://github.com/ghostty-org/ghostty.git ../../build/desktop/ghostty-1.4.0
 git -C ../../build/desktop/ghostty-1.4.0 sparse-checkout set include
-export GOWORK=off
+export GOWORK="$PWD/go.work"
 export CGO_LDFLAGS_ALLOW='^-l:libghostty-vt\.so\.0$'
 go test -tags ghostty -race ./...
 ```
@@ -130,9 +130,10 @@ The untagged build omits only the user PTY. Agent shell output does not require 
 ## Verification
 
 ```sh
-export GOWORK=off
-go list -m github.com/zarldev/zarlmono/zarlcode github.com/zarldev/zarlmono/zkit
-go mod tidy -diff
+export GOWORK="$PWD/go.work"
+go list -f '{{.ImportPath}} {{.Dir}}' github.com/zarldev/zarlmono/zarlcode/engine github.com/zarldev/zarlmono/zkit/agent/runner
+GOWORK=off go mod tidy -diff
+GOWORK=off go test -count=1 ./...  # release compatibility
 go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./internal/...
