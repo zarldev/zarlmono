@@ -150,14 +150,25 @@ func countedTab(name string, count int) string {
 	return fmt.Sprintf("%s %d", name, count)
 }
 
-func outputSummary(call session.Call) string {
+// A status-only result adds nothing below the call header. This is a
+// presentation rule, not exit evidence: Inspect still shows the original.
+func inlineOutput(call session.Call) string {
 	if call.Failure != "" {
 		return call.Failure
 	}
-	if call.Output == "" {
-		return callStatus(call)
+	text := strings.TrimSpace(call.Output)
+	if text == callStatus(call) || text == "done" && call.Done {
+		return ""
 	}
-	if v, ok := decodeValue(call.Output); ok {
+	if call.Kind == session.ActivityShell && (text == "[exit 0]" || call.Exit != "" && text == "["+call.Exit+"]") {
+		return ""
+	}
+	return text
+}
+
+func outputSummary(call session.Call) string {
+	text := inlineOutput(call)
+	if v, ok := decodeValue(text); ok {
 		switch x := v.(type) {
 		case []any:
 			return fmt.Sprintf("%d results", len(x))
@@ -165,9 +176,7 @@ func outputSummary(call session.Call) string {
 			return fmt.Sprintf("%d fields", len(x))
 		}
 	}
-	text := strings.TrimSpace(call.Output)
-	if cut := strings.LastIndexByte(text, '\n'); cut >= 0 {
-		text = text[cut+1:]
-	}
-	return text
+	// Start at the first line of actual output, not the shell's exit footer.
+	first, _, _ := strings.Cut(text, "\n")
+	return first
 }

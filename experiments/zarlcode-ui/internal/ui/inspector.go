@@ -549,6 +549,11 @@ func (c *chats) activateLine(index int) {
 			}
 			call := s.thread.Tool(l.call)
 			open := disclosure(s.expanded, l.call, callFailed(call))
+			// No inline content to unfold: go straight to the recorded details.
+			if call.Done && call.ChangeMessage == 0 && call.Kind != session.ActivityImage && inlineOutput(call) == "" {
+				c.pinCall(l.call)
+				return
+			}
 			if call.Kind == session.ActivityImage && !open && !callFailed(call) {
 				// Bound decoded image memory to one disclosure per conversation.
 				for other, open := range s.expanded {

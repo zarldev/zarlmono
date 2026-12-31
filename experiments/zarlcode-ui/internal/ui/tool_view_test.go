@@ -56,6 +56,58 @@ func TestOrderedReadDisclosure(t *testing.T) {
 	}
 }
 
+func TestToolRowsDoNotRepeatStatus(t *testing.T) {
+	launch := sessionLaunch(t, runFixture{})
+	reducer := transcript.NewReducer()
+	for _, event := range []any{
+		transcript.TurnStarted{TurnID: "t"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "empty", ToolID: "empty", Name: "ls"},
+		transcript.ToolFinished{ExecutionID: "empty", ToolID: "empty"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "check", ToolID: "check", Name: "bash"},
+		transcript.ToolOutputUpdated{ExecutionID: "check", ToolID: "check", Output: "compiled packages\nsecond line\n[exit 0]"},
+		transcript.ToolFinished{ExecutionID: "check", ToolID: "check"},
+		transcript.ToolStarted{TurnID: "t", ExecutionID: "status", ToolID: "status", Name: "bash"},
+		transcript.ToolOutputUpdated{ExecutionID: "status", ToolID: "status", Output: "[exit 0]"},
+		transcript.ToolFinished{ExecutionID: "status", ToolID: "status"},
+		transcript.TurnFinished{TurnID: "t"},
+	} {
+		if _, err := reducer.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := db.SessionRecord{ID: "quiet-tools", Workspace: launch.Root, Label: "Recorded commands", Model: "fixture", CreatedAt: time.Now()}
+	update, err := engine.TranscriptUpdate(record, 0, reducer.Thread())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := launch.Store.CommitCompletedTurn(t.Context(), record, update); err != nil {
+		t.Fatal(err)
+	}
+	s := openScreen(t, launch)
+	s.click("recent")
+	s.wait()
+	s.click("inspect-plan")
+	clickNamedRow(t, s, "▸ 2 commands")
+	clickNamedRow(t, s, "▸ ≡ list files")
+	clickNamedRow(t, s, "▸ shell")
+	if got := s.accessible(); !strings.Contains(got, "compiled packages") || strings.Contains(got, "second line") {
+		t.Fatal("expected a short preview of the command output, not its exit footer", got)
+	}
+	pressCommandKey(t, s, f.KeyRight, f.Modifiers{})
+	if got := s.accessible(); !strings.Contains(got, "second line") || !strings.Contains(got, "[exit 0]") {
+		t.Fatal("Inspect lost recorded output", got)
+	}
+	clickNamedRow(t, s, "▸ shell")
+	for _, node := range s.v.UI.AccessibilityTree() {
+		if strings.HasPrefix(node.WidgetID, "conversation::a11y:row:") {
+			switch strings.TrimSpace(node.Name) {
+			case "done", "[exit 0]", "exit 0":
+				t.Errorf("status repeated on its own line: %q", node.Name)
+			}
+		}
+	}
+}
+
 type blockModel struct{ step int }
 
 func (*blockModel) Name() string { return "message-blocks" }

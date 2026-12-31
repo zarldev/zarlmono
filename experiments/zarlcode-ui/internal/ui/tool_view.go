@@ -170,7 +170,7 @@ func (c *chats) addCallDetails(id int) {
 	}
 	if call.Kind == session.ActivityImage && call.Done && !callFailed(call) {
 		c.addImage(id, call.ImagePath)
-	} else {
+	} else if inlineOutput(call) != "" {
 		c.lines = append(c.lines, line{call: id, section: "outcome", code: true})
 	}
 	if call.ChangeMessage != 0 {
