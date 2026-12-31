@@ -97,6 +97,11 @@ func (c SyntaxChunker) ChunkSource(ctx context.Context, docs []SourceDocument) (
 			if err != nil {
 				return nil, err
 			}
+			// Per-file retrieval already owns the complete result. Avoid a
+			// second allocation and copy, preserving nil for empty results.
+			if len(docs) == 1 && len(chunks) != 0 {
+				return chunks, nil
+			}
 			out = append(out, chunks...)
 		}
 	}

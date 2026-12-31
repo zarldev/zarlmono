@@ -1,13 +1,14 @@
 package code
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -175,7 +176,10 @@ func (t *RetrieveCodeTool) Execute(ctx context.Context, call tools.ToolCall) (*t
 	}
 
 	payload := retrieveCodePayload{Query: args.Query, Root: args.Root, Pattern: args.Pattern}
-	docs := make([]airetrieval.SourceDocument, 0, min(len(matches), maxFiles))
+	store := t.ws.lifecycle.retrieval
+	refresh := store.BeginRefresh()
+	scan := retrievalScan{store: store, next: make(map[string]retrievalFile)}
+	files := make([][]searchChunk, 0, min(len(matches), maxFiles))
 	for _, match := range matches {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -186,7 +190,7 @@ func (t *RetrieveCodeTool) Execute(ctx context.Context, call tools.ToolCall) (*t
 		if !args.IncludeTests && strings.HasSuffix(match.Path, "_test.go") {
 			continue
 		}
-		if len(docs) >= maxFiles {
+		if len(files) >= maxFiles {
 			payload.Truncated = true
 			break
 		}
@@ -197,19 +201,23 @@ func (t *RetrieveCodeTool) Execute(ctx context.Context, call tools.ToolCall) (*t
 			payload.Errors = append(payload.Errors, fileMapError{Path: display, Error: readErr.Error()})
 			continue
 		}
-		docs = append(docs, airetrieval.SourceDocument{
-			ID:   airetrieval.DocumentID(display),
-			Text: string(data),
-			Path: display,
-			Ext:  strings.TrimPrefix(filepath.Ext(display), "."),
-		})
+		chunks, err := scan.prepare(ctx, abs, display, data, maxBytes)
+		if err != nil {
+			return tools.Failure(call.ID, tools.Fatal("retrieve_code", err)), nil
+		}
+		files = append(files, chunks)
 	}
-
-	chunks, err := (airetrieval.SyntaxChunker{}).ChunkSource(ctx, docs)
+	payload.Chunks, err = rankRetrieveCode(ctx, args.Query, files, limit)
 	if err != nil {
-		return tools.Failure(call.ID, tools.Fatal("retrieve_code", err)), nil
+		return nil, err
 	}
-	payload.Chunks = rankRetrieveCode(args.Query, chunks, limit, maxBytes)
+	if scan.next != nil && !payload.Truncated && len(payload.Errors) == 0 && !t.ws.lifecycle.closed.Load() {
+		// A newer scan or Close may supersede publication. That does not
+		// invalidate the results built from this request's own reads.
+		if _, err := refresh.Commit(ctx, scan.next); err != nil {
+			return nil, err
+		}
+	}
 	return tools.Success(call.ID, RetrieveCodeResult{Payload: payload, Output: args.Output}), nil
 }
 
@@ -228,47 +236,46 @@ func (t *RetrieveCodeTool) readRetrievalFile(abs, display string) ([]byte, error
 }
 
 type scoredChunk struct {
-	chunk retrieveCodeChunk
-	path  string
-	idx   int
+	file, index int
+	score       int
+	role        retrieveCodeRole
 }
 
-func rankRetrieveCode(query string, docs []airetrieval.SourceChunk, limit, maxBytes int) []retrieveCodeChunk {
+func rankRetrieveCode(ctx context.Context, query string, files [][]searchChunk, limit int) ([]retrieveCodeChunk, error) {
 	tokens := queryTokens(query)
-	scored := make([]scoredChunk, 0, len(docs))
-	for i, doc := range docs {
-		chunk := buildRetrieveCodeChunk(doc, maxBytes)
-		chunk.Role = classifyRetrieveCodeRole(tokens, chunk)
-		chunk.Score = scoreRetrieveCodeChunk(tokens, chunk)
-		if chunk.Score <= 0 {
-			continue
-		}
-		scored = append(scored, scoredChunk{chunk: chunk, path: chunk.Path, idx: i})
+	count := 0
+	for _, file := range files {
+		count += len(file)
 	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		a, b := scored[i].chunk, scored[j].chunk
-		if a.Role != b.Role {
-			return retrieveCodeRoleOrder(a.Role) < retrieveCodeRoleOrder(b.Role)
+	// Sort references, not whole declarations. Copy only the returned chunks
+	// so neither the query's scores nor a caller's edits reach the snapshot.
+	scored := make([]scoredChunk, 0, count)
+	for f, file := range files {
+		for i := range file {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if score := file[i].score(tokens); score > 0 {
+				scored = append(scored, scoredChunk{file: f, index: i, score: score, role: file[i].role(tokens)})
+			}
 		}
-		if a.Score != b.Score {
-			return a.Score > b.Score
+	}
+	slices.SortStableFunc(scored, func(a, b scoredChunk) int {
+		if a.role != b.role {
+			return cmp.Compare(retrieveCodeRoleOrder(a.role), retrieveCodeRoleOrder(b.role))
 		}
-		if a.Path != b.Path {
-			return a.Path < b.Path
+		if a.score != b.score {
+			return cmp.Compare(b.score, a.score)
 		}
-		if a.StartLine != b.StartLine {
-			return a.StartLine < b.StartLine
-		}
-		return scored[i].idx < scored[j].idx
+		left, right := files[a.file][a.index].chunk, files[b.file][b.index].chunk
+		return cmp.Or(strings.Compare(left.Path, right.Path), cmp.Compare(left.StartLine, right.StartLine))
 	})
-	if limit > 0 && len(scored) > limit {
-		scored = scored[:limit]
+	out := make([]retrieveCodeChunk, min(len(scored), limit))
+	for i, s := range scored[:len(out)] {
+		out[i] = files[s.file][s.index].chunk
+		out[i].Role, out[i].Score = s.role, s.score
 	}
-	out := make([]retrieveCodeChunk, 0, len(scored))
-	for _, s := range scored {
-		out = append(out, s.chunk)
-	}
-	return out
+	return out, ctx.Err()
 }
 
 func buildRetrieveCodeChunk(doc airetrieval.SourceChunk, maxBytes int) retrieveCodeChunk {
@@ -290,33 +297,29 @@ func buildRetrieveCodeChunk(doc airetrieval.SourceChunk, maxBytes int) retrieveC
 	}
 }
 
-func scoreRetrieveCodeChunk(tokens []string, chunk retrieveCodeChunk) int {
-	hayPath := strings.ToLower(chunk.Path)
-	hayName := strings.ToLower(chunk.Name + " " + chunk.Receiver + " " + string(chunk.Kind))
-	hayText := strings.ToLower(chunk.Text)
+func (c *searchChunk) score(tokens []string) int {
 	score := 0
 	for _, tok := range tokens {
 		if tok == "" {
 			continue
 		}
-		if strings.Contains(hayPath, tok) {
+		if strings.Contains(c.path, tok) {
 			score += 12
 		}
-		if strings.Contains(hayName, tok) {
+		if strings.Contains(c.signature, tok) {
 			score += 20
 		}
-		score += min(strings.Count(hayText, tok), 12)
+		score += min(strings.Count(c.text, tok), 12)
 	}
 	return score
 }
 
-func classifyRetrieveCodeRole(tokens []string, chunk retrieveCodeChunk) retrieveCodeRole {
-	if strings.HasSuffix(strings.ToLower(chunk.Path), "_test.go") {
+func (c *searchChunk) role(tokens []string) retrieveCodeRole {
+	if strings.HasSuffix(c.path, "_test.go") {
 		return retrieveCodeRoleTest
 	}
-	name := strings.ToLower(chunk.Name)
 	for _, token := range tokens {
-		if name == token {
+		if c.name == token {
 			return retrieveCodeRoleDefinition
 		}
 	}
