@@ -304,9 +304,8 @@ func (g *DecomposeGuardrail) Inspect(
 	// switching tools — switching can't fix args the model keeps getting
 	// wrong.
 	allValidation := bucket.toolValidationFailures[call.ToolName] == toolCount
-	// All of this tool's failures so far were stale-anchor rejections — the
-	// input was fine each time, the target kept moving. Re-reading fixes it;
-	// fixing the format or switching tools does not.
+	// All failures were stale-anchor rejections: recover current anchors,
+	// rather than changing the input format or switching tools.
 	allStale := bucket.toolStaleFailures[call.ToolName] == toolCount
 	// Pre-commit any state mutations the decision needs so we can
 	// safely release the lock before doing slow work (judge calls).
@@ -405,6 +404,9 @@ func (g *DecomposeGuardrail) signatureAdvisory(
 	return formatVerdictAdvisory(original, sigCount, verdict)
 }
 
+const staleAnchorAdvisory = "If the error supplies current anchors that unambiguously cover the intended edit, retry with them; " +
+	"otherwise re-run read only for the missing or ambiguous region. If the file changes again, get fresh anchors. "
+
 // defaultSignatureAdvisory is the unconditional advisory used when no
 // judge is wired or the judge failed. A Validation failure means the
 // tool rejected the input as malformed — repeating it or switching
@@ -416,9 +418,8 @@ func defaultSignatureAdvisory(original string, sigCount int, kind tools.Kind) st
 		return fmt.Sprintf(
 			"%s (advisory: this call has now failed %d times because the target moved "+
 				"under it — the file changed since you last read it, so your line/hash "+
-				"anchors are stale. Re-run read on this file to get fresh anchors, then "+
-				"retry; the input format is fine and switching tools won't help. The "+
-				"original error is the source of truth.)",
+				"anchors are stale. "+staleAnchorAdvisory+
+				"The input format is fine and switching tools won't help. The original error is the source of truth.)",
 			original, sigCount)
 	}
 	if kind == tools.Kinds.VALIDATION {
@@ -448,9 +449,8 @@ func toolNudgeAdvisory(original string, tool tools.ToolName, toolCount int, allV
 	if allStale {
 		return fmt.Sprintf(
 			"%s (advisory: the %q tool has now failed %d times in this task because the "+
-				"target kept moving — your line/hash anchors are stale. Re-run read on the "+
-				"file when the target may have changed underneath you, and always after a stale-anchor rejection, so the anchors are fresh; the input format is fine "+
-				"and switching tools won't help. The original error is the source of truth.)",
+				"target kept moving — your line/hash anchors are stale. "+staleAnchorAdvisory+
+				"The input format is fine and switching tools won't help. The original error is the source of truth.)",
 			original, tool, toolCount)
 	}
 	if allValidation {

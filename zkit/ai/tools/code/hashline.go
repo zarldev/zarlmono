@@ -136,12 +136,12 @@ type EditFileHLArgs struct {
 
 // HashlineEdit describes one edit inside EditFileHLArgs.Edits.
 type HashlineEdit struct {
-	StartLine int    `json:"start_line" doc:"1-based line from read."`
-	StartHash string `json:"start_hash" doc:"3/4-char hash from read."`
-	EndLine   int    `json:"end_line,omitempty" doc:"Inclusive range end; omit for one line."`
-	EndHash   string `json:"end_hash,omitempty" doc:"Hash for end_line."`
-	NewString string `json:"new_string,omitempty" doc:"Replacement/insertion bytes, including intended newlines."`
-	Mode      string `json:"mode,omitempty" enum:"replace,delete,insert_before,insert_after" doc:"replace (default), delete, insert_before, or insert_after."`
+	StartLine int    `json:"start_line" doc:"1-based anchor line."`
+	StartHash string `json:"start_hash" doc:"Copy the 3/4-char base64 anchor hash."`
+	EndLine   int    `json:"end_line,omitempty" doc:"Inclusive range end; omit for inserts."`
+	EndHash   string `json:"end_hash,omitempty" doc:"Hash for end_line; give both or neither."`
+	NewString string `json:"new_string,omitempty" doc:"Text with newlines; empty for delete, nonempty for inserts."`
+	Mode      string `json:"mode,omitempty" enum:"replace,delete,insert_before,insert_after" doc:"Default replace."`
 }
 
 // NewEditFileHLTool returns the hashline edit tool bound to ws.
@@ -150,11 +150,12 @@ func NewEditFileHLTool(ws Workspace) *EditFileHLTool { return &EditFileHLTool{ws
 // Definition advertises edit as a mutating line-anchor edit tool.
 func (t *EditFileHLTool) Definition() tools.ToolSpec {
 	manifest := tools.ExclusiveManifest(tools.EffectFile, tools.ToolKinds.FILESYSTEM, tools.ToolKinds.MUTATION, tools.ToolKinds.ANCHORED)
-	manifest.Example = `Use call("edit", {"path":path,"edits":[{"start_line":line,"start_hash":hash,"new_string":text}]}) with fresh read anchors. Check ok before continuing.`
+	manifest.Example = `r = call("edit", {"path":path,"edits":[{"mode":"insert_after","start_line":line,"start_hash":hash,"new_string":text}]})
+Check r["ok"]. Copy anchors from read or tool results. Omit mode for replace. For a replace/delete range, supply both end fields.`
 	return tools.ToolSpec{
 		Manifest:       manifest,
 		Name:           ToolNameEdit,
-		Description:    "Atomically edit one workspace file with line/hash anchors from read. Supports replace/delete and insert before/after. Re-read after a stale-anchor error.",
+		Description:    "Atomic line/hash edits. On stale, retry if supplied anchors unambiguously cover the edit; else read only missing context. Refresh if changed again.",
 		WorkspaceScope: tools.WorkspaceScopeArgument("path"),
 		Parameters:     tools.SchemaFor[EditFileHLArgs](),
 		Mutates:        true,
@@ -267,7 +268,10 @@ func validateHashlineEditList(path string, edits []HashlineEdit) error {
 func validateHashlineEdit(path string, index int, edit HashlineEdit, mode string) error {
 	prefix := hashlineEditErrorPrefix(path, index)
 	if edit.StartLine <= 0 {
-		return fmt.Errorf("%s: start_line must be positive", prefix)
+		return fmt.Errorf("%s: start_line must be positive; use the 1-based line number from a current anchor", prefix)
+	}
+	if edit.StartHash == "" {
+		return fmt.Errorf("%s: start_hash required; copy the hash for start_line from a current anchor", prefix)
 	}
 	if err := validateHashlineToken(edit.StartHash, "start_hash"); err != nil {
 		return fmt.Errorf("%s: %w", prefix, err)
@@ -285,12 +289,9 @@ func validateHashlineEdit(path string, index int, edit HashlineEdit, mode string
 		return validateHashlineEditRange(prefix, edit)
 	case hashlineModeInsertBefore, hashlineModeInsertAfter:
 		if edit.NewString == "" {
-			return fmt.Errorf("%s: %s mode requires non-empty new_string", prefix, mode)
+			return fmt.Errorf("%s: %s requires non-empty new_string; supply the text to insert", prefix, mode)
 		}
-		if err := validateHashlineInsertExtraRange(prefix, edit); err != nil {
-			return err
-		}
-		return nil
+		return validateHashlineInsertExtraRange(prefix, edit, mode)
 	default:
 		return fmt.Errorf("%s: mode must be one of replace, delete, insert_before, insert_after", prefix)
 	}
@@ -301,10 +302,10 @@ func validateHashlineEditRange(prefix string, edit HashlineEdit) error {
 		return nil
 	}
 	if edit.EndLine <= 0 {
-		return fmt.Errorf("%s: end_line must be positive when end_hash is set", prefix)
+		return fmt.Errorf("%s: end_line must be positive when end_hash is set; copy both fields from the last line or omit both for a single-line edit", prefix)
 	}
 	if edit.EndHash == "" {
-		return fmt.Errorf("%s: end_hash required when end_line is set", prefix)
+		return fmt.Errorf("%s: end_hash required when end_line is set; copy its hash or omit both end fields for a single-line edit", prefix)
 	}
 	if err := validateHashlineToken(edit.EndHash, "end_hash"); err != nil {
 		return fmt.Errorf("%s: %w", prefix, err)
@@ -312,14 +313,14 @@ func validateHashlineEditRange(prefix string, edit HashlineEdit) error {
 	return nil
 }
 
-func validateHashlineInsertExtraRange(prefix string, edit HashlineEdit) error {
+func validateHashlineInsertExtraRange(prefix string, edit HashlineEdit, mode string) error {
 	if edit.EndLine == 0 && edit.EndHash == "" {
 		return nil
 	}
 	if edit.EndLine == edit.StartLine && edit.EndHash == edit.StartHash {
 		return nil
 	}
-	return fmt.Errorf("%s: end_line/end_hash are ignored for insert_before/insert_after; omit them or make them match start_line/start_hash", prefix)
+	return fmt.Errorf("%s: %s uses one anchor; omit end_line and end_hash, keeping start_line, start_hash and new_string", prefix, mode)
 }
 
 func resolveHashlineEdit(path string, lines []hashlineLine, index int, edit HashlineEdit) (resolvedHashlineEdit, error) {
@@ -355,7 +356,7 @@ func resolveHashlineEdit(path string, lines []hashlineLine, index int, edit Hash
 		if endLine < edit.StartLine {
 			return resolvedHashlineEdit{}, tools.Validation(
 				"edit",
-				fmt.Sprintf("%s: end_line %d is before start_line %d", hashlineEditErrorPrefix(path, index), endLine, edit.StartLine),
+				fmt.Sprintf("%s: end_line %d is before start_line %d; use the first and last lines in order", hashlineEditErrorPrefix(path, index), endLine, edit.StartLine),
 			)
 		}
 		resolved.EndLine = endLine
@@ -363,7 +364,7 @@ func resolveHashlineEdit(path string, lines []hashlineLine, index int, edit Hash
 		if resolved.SpliceEnd < resolved.SpliceStart {
 			return resolvedHashlineEdit{}, tools.Stale(
 				"edit",
-				fmt.Sprintf("%q: resolved end anchor precedes start anchor after the file shifted; re-run read on this file and retry with fresh anchors", path),
+				fmt.Sprintf("%s: resolved end anchor precedes start anchor after the file shifted; re-run read only around the intended range for fresh anchors", hashlineEditErrorPrefix(path, index)),
 			)
 		}
 		if mode == hashlineModeDelete {
@@ -495,14 +496,17 @@ func applyResolvedHashlineEdits(body string, edits []resolvedHashlineEdit) strin
 	return updated
 }
 
-const hashlineStaleWindowRadius = 3
+const (
+	hashlineStaleWindowRadius = 3
+	hashlineStaleWindowBytes  = 4096
+)
 
-// hashlineStaleWindow renders a bounded current-file view around the requested
-// anchor position. A stale edit can usually recover from this window without a
-// whole-file read; positions beyond EOF receive the current tail instead.
+// hashlineStaleWindow renders current anchors within three lines of the
+// requested position (or the tail past EOF). Omit the entire window rather
+// than returning a partial anchor when even this narrow excerpt is too large.
 func hashlineStaleWindow(lines []hashlineLine, lineNo, hashLen int) string {
 	if len(lines) == 0 {
-		return "current file is empty"
+		return ""
 	}
 	center := lineNo - 1
 	if center < 0 {
@@ -517,7 +521,12 @@ func hashlineStaleWindow(lines []hashlineLine, lineNo, hashLen int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "current anchors around the requested line (file has %d lines):\n", len(lines))
 	for i := start; i < end; i++ {
-		fmt.Fprintf(&b, "%d:%s|%s\n", i+1, hashlineHash(lines[i].Content, hashLen), lines[i].Content)
+		fmt.Fprintf(&b, "%d:%s|", i+1, hashlineHash(lines[i].Content, hashLen))
+		if b.Len()+len(lines[i].Content)+1 > hashlineStaleWindowBytes {
+			return ""
+		}
+		b.WriteString(lines[i].Content)
+		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -635,10 +644,7 @@ func hashlineEditSummary(edits []resolvedHashlineEdit) string {
 }
 
 func hashlineEditErrorPrefix(path string, index int) string {
-	if index < 0 {
-		return fmt.Sprintf("%q", path)
-	}
-	return fmt.Sprintf("%q edit %d", path, index+1)
+	return fmt.Sprintf("%q: edits[%d]", path, index)
 }
 
 type hashlineLine struct {
@@ -718,25 +724,20 @@ func hashlineHashLen(length int) (int, error) {
 
 func validateHashlineToken(hash, field string) error {
 	if len(hash) != hashlineMinHashLen && len(hash) != hashlineMaxHashLen {
-		return fmt.Errorf("%s must be 3 or 4 base64 SHA-256 characters", field)
+		return fmt.Errorf("%s must be 3 or 4 base64 SHA-256 characters; copy the hash as shown (got %d bytes)", field, len(hash))
 	}
 	for _, r := range hash {
 		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '+' || r == '/' {
 			continue
 		}
-		return fmt.Errorf("%s contains non-base64 character %q", field, r)
+		return fmt.Errorf("%s contains non-base64 character %q; copy the hash as shown", field, r)
 	}
 	return nil
 }
 
-// verifyHashlineAnchor resolves an anchor to its current line. The hash is
-// computed over content, so it identifies the line independently of position:
-// when an earlier edit in the same batch shifts the line number, the fast
-// path misses but a hash scan recovers the intended line. lineNo is the
-// model's positional intent, used only to break ties between duplicate-content
-// lines. A scan that finds nothing means the content itself changed — a stale
-// anchor (re-read needed), reported as Kinds.STALE rather than a malformed-
-// input VALIDATION so guardrails advise re-reading instead of "fix the format".
+// verifyHashlineAnchor tries the requested line in the live file, then
+// looks for that hash at a shifted position. It rejects missing hashes and
+// equally near matches as stale, not malformed input.
 func verifyHashlineAnchor(path, label string, lines []hashlineLine, lineNo int, hash string) (hashlineLine, error) {
 	if lineNo >= 1 && lineNo <= len(lines) {
 		line := lines[lineNo-1]
@@ -745,30 +746,27 @@ func verifyHashlineAnchor(path, label string, lines []hashlineLine, lineNo int, 
 		}
 	}
 	matches := matchHashlineByHash(lines, hash)
+	var reason string
 	switch len(matches) {
 	case 1:
 		return lines[matches[0]], nil
 	case 0:
-		return hashlineLine{}, tools.Stale(
-			"edit",
-			fmt.Sprintf(
-				"%q: %s_line %d no longer matches hash %s — the file changed since it was read.\n%s\nRetry with these anchors if they show the intended region; otherwise re-run read on this file with a narrow range around it.",
-				path, label, lineNo, hash, hashlineStaleWindow(lines, lineNo, len(hash)),
-			),
-		)
+		reason = fmt.Sprintf("%q: %s_line %d no longer matches hash %s — the file changed since it was read.", path, label, lineNo, hash)
 	default:
-		idx, ok := nearestHashlineMatch(matches, lineNo)
-		if !ok {
-			return hashlineLine{}, tools.Stale(
-				"edit",
-				fmt.Sprintf(
-					"%q: %s_line %d hash %s matches %d lines equally far from the anchor.\n%s\nRetry with unambiguous anchors from the current file.",
-					path, label, lineNo, hash, len(matches), hashlineStaleWindow(lines, lineNo, len(hash)),
-				),
-			)
+		if idx, ok := nearestHashlineMatch(matches, lineNo); ok {
+			return lines[idx], nil
 		}
-		return lines[idx], nil
+		reason = fmt.Sprintf("%q: %s_line %d hash %s matches multiple lines equally far from the anchor.", path, label, lineNo, hash)
 	}
+	window := hashlineStaleWindow(lines, lineNo, len(hash))
+	if window == "" {
+		if len(lines) > 0 {
+			return hashlineLine{}, tools.Stale("edit", reason+"\nAnchor excerpt too large; re-run read only around the intended lines for fresh anchors.")
+		}
+		return hashlineLine{}, tools.Stale("edit", reason+"\nThe current file is empty; there are no line anchors. If it changes, re-run read on this file before retrying.")
+	}
+	return hashlineLine{}, tools.Stale("edit", reason+"\n"+window+
+		"\nRetry with these anchors only if they unambiguously cover the intended edit; otherwise re-run read on this file for only the missing or ambiguous region. If the file changes again, get fresh anchors.")
 }
 
 // matchHashlineByHash returns the zero-based indices of every line whose
@@ -783,10 +781,8 @@ func matchHashlineByHash(lines []hashlineLine, hash string) []int {
 	return idxs
 }
 
-// nearestHashlineMatch picks the candidate line index closest to the
-// anchor's line number. It reports ok=false when two candidates are
-// equally near — duplicate content with a drifted anchor is genuinely
-// ambiguous and must be resolved by a fresh read, not a guess.
+// nearestHashlineMatch picks the candidate line index closest to the requested
+// line number. It returns ok=false when two candidates are equally near.
 func nearestHashlineMatch(matches []int, lineNo int) (int, bool) {
 	best, bestDist, tie := matches[0], 0, false
 	for i, idx := range matches {
