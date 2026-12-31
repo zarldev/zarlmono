@@ -225,7 +225,18 @@ func (s *feed) OnToolFailed(ctx context.Context, e runner.ToolFailed) {
 		Kind: platformruntime.EventToolFinished, TaskID: string(e.TaskID), InvocationID: string(e.ExecutionID),
 		CapabilityID: e.ToolName, Status: "failed", Duration: e.Duration.Round(time.Millisecond),
 	})
-	s.finish(finish{key: executionKey(string(e.TaskID), e.ExecutionID, e.ToolID), output: displayText(e.RawOutput), failure: displayText(e.Kind.String() + ": " + e.Error), duration: e.Duration.Round(time.Millisecond)}, e.Effects)
+	event := finish{
+		key:      executionKey(string(e.TaskID), e.ExecutionID, e.ToolID),
+		output:   displayText(e.RawOutput),
+		failure:  displayText(e.Kind.String() + ": " + e.Error),
+		duration: e.Duration.Round(time.Millisecond),
+	}
+	// The pinned standalone runner predates these measurements. Never
+	// reconstruct them by parsing the error text or counting child rows.
+	if diagnostic, ok := any(e).(interface{ ProgramFailureSummary() string }); ok {
+		event.programDiagnostic = diagnostic.ProgramFailureSummary()
+	}
+	s.finish(event, e.Effects)
 }
 func (s *feed) finish(event finish, effects []tools.Effect) {
 	for _, effect := range effects {

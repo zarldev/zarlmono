@@ -308,6 +308,11 @@ func (d *detailRows) tool(call session.Call, tab InspectorTab, output string) {
 	}
 	if call.Failure != "" {
 		d.add(call.Failure, salmon, true)
+		if call.ProgramDiagnostic != "" {
+			d.add(call.ProgramDiagnostic, amber, false)
+		} else if call.Name == "program" {
+			d.add("Failure stage and call counts unknown", muted, false)
+		}
 	}
 	if call.Done {
 		d.title("output")

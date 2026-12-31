@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
@@ -145,6 +147,34 @@ type ToolFailed struct {
 	Sequence          int
 	// ProgramFailure is an optional, content-free diagnosis. An invalid stage means unavailable.
 	ProgramFailure tools.ProgramFailure `json:"-"`
+}
+
+// ProgramFailureSummary reports only measured program diagnostics. It returns
+// an empty string for ordinary failures and events without live measurements.
+// A returned result can itself be a failure; it is not evidence of success.
+func (e ToolFailed) ProgramFailureSummary() string {
+	f := e.ProgramFailure
+	if !f.Stage.IsValid() {
+		return ""
+	}
+	scope := "Program"
+	if e.ParentExecutionID != "" || e.ParentToolID != "" {
+		scope = "Nested call"
+	}
+	stage := strings.ReplaceAll(f.Stage.String(), "_", " ")
+	text := fmt.Sprintf("%s failed during %s. Calls attempted: %d; results returned (including failures): %d.", scope, stage, f.AttemptedCalls, f.ReturnedCalls)
+	if f.SerializedBytes > 0 {
+		text += fmt.Sprintf(" Serialized: %d bytes.", f.SerializedBytes)
+	}
+	if f.LimitBytes > 0 {
+		text += fmt.Sprintf(" Limit: %d bytes.", f.LimitBytes)
+	}
+	if f.ReceiptIssued {
+		text += " Receipt issued. Use program_output_read instead of rerunning."
+	} else if f.Stage == tools.ProgramFailureStages.EMIT && f.LimitBytes > 0 && f.SerializedBytes > f.LimitBytes {
+		text += " No receipt issued. Emit a smaller selection."
+	}
+	return text
 }
 
 // ConversationStarted marks the start of a Run. Prompt carries the
