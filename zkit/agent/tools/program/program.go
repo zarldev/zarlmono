@@ -233,14 +233,18 @@ func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
 ONE program invocation per group. call_many: read-only batches run in parallel; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
+Limit inputs, then emit once with only needed fields. Keep errors and truncation; large batches can exceed the output budget even when each call succeeds.
 `
 
 const lookupExample = `Mixed batch example:
-rs=call_many([{'name':'read','args':{'path':'main.go','limit':40}},{'name':'grep','args':{'pattern':'type Config'}},{'name':'read','args':{'path':'config.go','limit':40}}])
-emit([r['args']['path']+'\n'+r['data'] if r['ok'] and r['name']=='read' else r['data'] if r['ok'] else r for r in rs])
+rs=call_many([{'name':'read','args':{'path':'main.go','limit':20}},{'name':'grep','args':{'pattern':r'type\s+Config\b','max_results':8}},{'name':'read','args':{'path':'config.go','limit':20}}])
+emit([r if not r['ok'] else
+      r['args']['path']+'\n'+r['data'] if r['name']=='read' else
+      {'Hits':[[h['file'],h['line']] for h in (r['data']['Hits'] or [])],'Truncated':r['data']['Truncated']} for r in rs])
 `
 
-const grepGuidance = "Grep data: Hits=[{file,line,text}], Truncated. Preserve errors, paths, anchors, guidance and truncation.\n"
+const grepGuidance = `Grep data: Hits=[{file,line,text}], Truncated. Use raw regex strings like r'type\s+Config\b'. Preserve errors, paths, anchors, guidance and truncation.
+`
 
 func (t programTool) Definition() tools.ToolSpec {
 	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })

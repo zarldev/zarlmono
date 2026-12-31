@@ -183,11 +183,24 @@ func TestProgramSignatureEnumsDefaultsAndReadLimits(t *testing.T) {
 }
 
 func TestProgramCompactExamplesPreserveUsefulData(t *testing.T) {
+	t.Parallel()
 	inner := &fakeSource{tools: map[tools.ToolName]fakeTool{
 		"read": {spec: tools.ToolSpec{Name: "read"}, fn: func(_ context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+			if call.Arguments["path"] == "config.go" {
+				return tools.Failure(call.ID, tools.NotFound("read", "missing config.go")), nil
+			}
 			return tools.Success(call.ID, "1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md"), nil
 		}},
 		"grep": {spec: tools.ToolSpec{Name: "grep"}, fn: func(_ context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+			if call.Arguments["pattern"] != "TODO" {
+				if call.Arguments["pattern"] != `type\s+Config\b` || call.Arguments["max_results"] == nil {
+					t.Errorf("expected raw regex and bounded grep, got %v", call.Arguments)
+				}
+				return tools.Success(call.ID, code.GrepResult{
+					Hits:      []code.GrepHit{{File: "settings.go", Line: 7, Text: strings.Repeat("long line", 8000)}},
+					Truncated: true,
+				}), nil
+			}
 			return tools.Success(call.ID, code.GrepResult{Hits: []code.GrepHit{{File: "main.go", Line: 3, Text: "// TODO"}}, Truncated: true, Pattern: "TODO"}), nil
 		}},
 	}}
@@ -211,6 +224,13 @@ func TestProgramCompactExamplesPreserveUsefulData(t *testing.T) {
 	out := res.Data.(program.Result).Output.([]any)
 	if len(out) != 3 || out[0] != "main.go\n1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md" || out[1].(map[string]any)["Truncated"] != true {
 		t.Fatalf("batch lost path, anchors, guidance or truncation: %v", out)
+	}
+	if got := fmt.Sprint(out[1]); !strings.Contains(got, "settings.go") || !strings.Contains(got, "7") || strings.Contains(got, "long line") {
+		t.Fatalf("want grep locations without line bodies, got %.200s", got)
+	}
+	failure := out[2].(map[string]any)
+	if failure["ok"] != false || !strings.Contains(fmt.Sprint(failure["error"]), "missing config.go") {
+		t.Fatalf("missing read error: %v", failure)
 	}
 	for _, example := range []struct{ marker, script, want string }{
 		{"Read example", `r = call("read", {"path": "main.go", "limit": 80}); emit("main.go\n" + r["data"] if r["ok"] else r)`, "main.go\n1:abc|package main\n[truncated; continue at offset=80]\nApplicable guidance: AGENTS.md"},
