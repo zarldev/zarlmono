@@ -3,6 +3,7 @@ package retrieval
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/zarldev/zarlmono/zkit/sourcecode"
@@ -152,7 +153,7 @@ func (c SyntaxChunker) chunkGoSource(doc SourceDocument, skipGen bool) ([]Source
 		}
 		id := doc.ID
 		if id != "" {
-			id = DocumentID(fmt.Sprintf("%s:%s:%d-%d", doc.ID, sym.Name, sym.StartLine, sym.EndLine))
+			id = syntaxChunkID(doc.ID, sym)
 		}
 		chunks = append(chunks, SourceChunk{
 			ID:       id,
@@ -164,6 +165,10 @@ func (c SyntaxChunker) chunkGoSource(doc SourceDocument, skipGen bool) ([]Source
 		})
 	}
 	return chunks, nil
+}
+
+func syntaxChunkID(parent DocumentID, sym sourcecode.Symbol) DocumentID {
+	return DocumentID(string(parent) + ":" + sym.Name + ":" + strconv.Itoa(sym.StartLine) + "-" + strconv.Itoa(sym.EndLine))
 }
 
 // Chunk splits each document by structural AST boundaries.
@@ -290,7 +295,7 @@ func (c SyntaxChunker) chunkGo(doc Document, skipGen bool) ([]Document, error) {
 		}
 		if doc.ID != "" {
 			chunk.Metadata["parent_id"] = string(doc.ID)
-			chunk.ID = DocumentID(fmt.Sprintf("%s:%s:%d-%d", doc.ID, sym.Name, sym.StartLine, sym.EndLine))
+			chunk.ID = syntaxChunkID(doc.ID, sym)
 		}
 		chunks = append(chunks, chunk)
 	}

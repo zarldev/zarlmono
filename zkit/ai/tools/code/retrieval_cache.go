@@ -78,11 +78,13 @@ func (s *retrievalScan) prepare(ctx context.Context, abs, display string, data [
 			entry := searchChunk{
 				chunk:     chunk,
 				path:      path,
-				name:      strings.ToLower(chunk.Name),
 				signature: strings.ToLower(chunk.Name + " " + chunk.Receiver + " " + string(chunk.Kind)),
 				text:      strings.ToLower(chunk.Text),
 			}
-			file.bytes += len(chunk.ID) + len(chunk.Name) + len(chunk.Receiver) + len(entry.name) + len(entry.signature) + len(entry.text)
+			// Go identifiers contain no spaces. Share the normalized name
+			// with the signature instead of lowercasing and storing it twice.
+			entry.name, _, _ = strings.Cut(entry.signature, " ")
+			file.bytes += len(chunk.ID) + len(chunk.Name) + len(chunk.Receiver) + len(entry.signature) + len(entry.text)
 			if chunk.Truncated {
 				file.bytes += len(chunk.Text)
 			}
