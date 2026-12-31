@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -30,9 +32,9 @@ func retrievalWorkspace(t *testing.T, root string) code.Workspace {
 	return ws
 }
 
-func retrieve(t *testing.T, ws code.Workspace, args tools.ToolParameters) code.RetrieveCodeResult {
+func retrieve(t *testing.T, ws code.Workspace, args tools.ToolParameters, opts ...code.ReadOption) code.RetrieveCodeResult {
 	t.Helper()
-	result, err := code.NewRetrieveCodeTool(ws).Execute(t.Context(), tools.ToolCall{Arguments: args})
+	result, err := code.NewRetrieveCodeTool(ws, opts...).Execute(t.Context(), tools.ToolCall{Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +42,20 @@ func retrieve(t *testing.T, ws code.Workspace, args tools.ToolParameters) code.R
 		t.Fatalf("retrieve %v: %s", args, result.Error)
 	}
 	return result.Data.(code.RetrieveCodeResult)
+}
+
+func checkRetrievalCacheStats(t *testing.T, ws code.Workspace, want code.RetrievalCacheStats) {
+	t.Helper()
+	if got, ok := ws.RetrievalCacheStats(); !ok || got != want {
+		t.Fatalf("cache counters = %+v (available %v), want %+v", got, ok, want)
+	}
+}
+
+func checkRetrieveCodeParity(t *testing.T, got, uncached code.RetrieveCodeResult) {
+	t.Helper()
+	if !reflect.DeepEqual(got, uncached) || !slices.Equal(got.Paths(), uncached.Paths()) || got.String() != uncached.String() {
+		t.Fatalf("cached: %s\nuncached: %s", got, uncached)
+	}
 }
 
 func TestRetrieveCodeFreshness(t *testing.T) {
@@ -96,6 +112,7 @@ func TestRetrieveCodeFreshness(t *testing.T) {
 	if paths := retrieve(t, ws, args).Paths(); len(paths) != 0 {
 		t.Fatalf("after delete: %v", paths)
 	}
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Hits: 1, Misses: 6, Invalidations: 5, Fallbacks: 1})
 }
 
 func TestRetrieveCodeBudgetAndScope(t *testing.T) {
@@ -140,19 +157,62 @@ func TestRetrieveCodeBudgetAndScope(t *testing.T) {
 		t.Fatalf("test scope: %v", paths)
 	}
 	args["max_files"] = 1
-	if result := retrieve(t, ws, args); !result.Payload.Truncated || len(result.Paths()) != 1 {
+	result := retrieve(t, ws, args)
+	if !result.Payload.Truncated || len(result.Paths()) != 1 {
 		t.Fatal("warm query bypassed the file cap")
 	}
+	checkRetrieveCodeParity(t, result, retrieve(t, retrievalWorkspace(t, root), args))
 	args["root"], args["pattern"] = ".", "outside.go"
 	if paths := retrieve(t, ws, args).Paths(); !slices.Equal(paths, []string{"outside.go"}) {
 		t.Fatalf("changed scan root or pattern: %v", paths)
 	}
 }
 
+func TestRetrieveCodeWalkCapAbandonsRefresh(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws := retrievalWorkspace(t, root)
+	writeFileMapFixture(t, root, "target.go", "package demo\nfunc Target() {}\n")
+	args := tools.ToolParameters{"query": "Target"}
+	retrieve(t, ws, args)
+	writeFileMapFixture(t, root, "a_test.go", "package demo\n")
+	writeFileMapFixture(t, root, "b_test.go", "package demo\n")
+
+	// Both entries allowed by the glob cap are filtered as tests; keep the
+	// existing result semantics but don't install the incomplete snapshot.
+	args["max_files"] = 1
+	if got := retrieve(t, ws, args); len(got.Paths()) != 0 || got.Payload.Truncated {
+		t.Fatalf("capped and filtered walk changed result: %s", got)
+	}
+	delete(args, "max_files")
+	retrieve(t, ws, args)
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Hits: 1, Misses: 1, Fallbacks: 1})
+}
+
+func TestRetrieveCodeSandboxOffUsesSeparateInRootSnapshot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws := retrievalWorkspace(t, root)
+	writeFileMapFixture(t, root, "app.go", "package demo\nfunc Target() {}\n")
+	args := tools.ToolParameters{"query": "Target"}
+	want := retrieve(t, ws, args)
+	for range 2 {
+		got := retrieve(t, ws.WithUnrestrictedAccess(), args, code.WithUnrestrictedReads())
+		checkRetrieveCodeParity(t, got, want)
+	}
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Misses: 2, Hits: 1, Invalidations: 1})
+	checkRetrieveCodeParity(t, retrieve(t, ws, args), want)
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Misses: 3, Hits: 1, Invalidations: 2})
+}
+
 func TestRetrieveCodeIsolation(t *testing.T) {
 	t.Parallel()
 	root, other := t.TempDir(), t.TempDir()
 	first, second := retrievalWorkspace(t, root), retrievalWorkspace(t, other)
+	if _, ok := (code.Workspace{}).RetrievalCacheStats(); ok {
+		t.Fatal("zero workspace reported a measurement")
+	}
+	checkRetrievalCacheStats(t, first, code.RetrievalCacheStats{})
 	writeFileMapFixture(t, root, "file.go", "package a\nfunc TokenOne(){}")
 	writeFileMapFixture(t, other, "file.go", "package b\nfunc TokenTwo(){}")
 	call := tools.ToolCall{Arguments: tools.ToolParameters{"query": "Token"}}
@@ -165,8 +225,12 @@ func TestRetrieveCodeIsolation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) && (result == nil || result.Success || !strings.Contains(result.Error, context.Canceled.Error())) {
 		t.Fatalf("cancelled warm lookup: %+v, %v", result, err)
 	}
+	checkRetrievalCacheStats(t, first, code.RetrievalCacheStats{Misses: 1, Fallbacks: 1})
+	retrieve(t, first, call.Arguments)
+	checkRetrievalCacheStats(t, first, code.RetrievalCacheStats{Hits: 1, Misses: 1, Fallbacks: 1})
 	call.Arguments["root"] = other
-	result, err = code.NewRetrieveCodeTool(first.WithUnrestrictedAccess(), code.WithUnrestrictedReads()).Execute(t.Context(), call)
+	unrestricted := first.WithUnrestrictedAccess()
+	result, err = code.NewRetrieveCodeTool(unrestricted, code.WithUnrestrictedReads()).Execute(t.Context(), call)
 	if err != nil || !result.Success || !strings.Contains(result.Data.(code.RetrieveCodeResult).String(), "TokenTwo") {
 		t.Fatalf("authorised read: %+v, %v", result, err)
 	}
@@ -174,14 +238,25 @@ func TestRetrieveCodeIsolation(t *testing.T) {
 	if err != nil || result.Success || result.Err == nil || result.Err.Kind != tools.Kinds.PERMISSION {
 		t.Fatalf("restricted lookup reused external result: %+v, %v", result, err)
 	}
-	if err := first.Close(); err != nil {
+	// Neither the unrestricted bypass nor the rejected root replaces the
+	// restricted snapshot. Only the authorized bypass counts as a fallback.
+	delete(call.Arguments, "root")
+	retrieve(t, first, call.Arguments)
+	want := code.RetrievalCacheStats{Hits: 2, Misses: 1, Fallbacks: 2}
+	checkRetrievalCacheStats(t, unrestricted, want)
+	checkRetrievalCacheStats(t, second, code.RetrievalCacheStats{Misses: 1})
+	if err := unrestricted.Close(); err != nil {
 		t.Fatal(err)
 	}
-	delete(call.Arguments, "root")
 	result, err = code.NewRetrieveCodeTool(first).Execute(t.Context(), call)
-	if err == nil && result.Success {
-		t.Fatal("closed workspace served a cached result")
+	if err != nil || result.Success || result.Err == nil || result.Err.Kind != tools.Kinds.PERMISSION {
+		t.Fatalf("closed workspace: %+v, %v", result, err)
 	}
+	checkRetrievalCacheStats(t, first, want)
+	reopened := retrievalWorkspace(t, root)
+	checkRetrievalCacheStats(t, reopened, code.RetrievalCacheStats{})
+	retrieve(t, reopened, call.Arguments)
+	checkRetrievalCacheStats(t, reopened, code.RetrievalCacheStats{Misses: 1})
 }
 
 func TestRetrieveCodeConcurrentReplacement(t *testing.T) {
@@ -222,6 +297,9 @@ func TestRetrieveCodeConcurrentReplacement(t *testing.T) {
 	if got := retrieve(t, ws, args).Payload.Chunks[0].Name; got != "TokenB" {
 		t.Fatalf("last replacement: %s", got)
 	}
+	if stats, ok := ws.RetrievalCacheStats(); !ok || stats.Hits+stats.Misses != 4*32+2 {
+		t.Fatalf("concurrent cache lookups lost: %+v (available %v)", stats, ok)
+	}
 }
 
 func TestRetrieveCodeQueryParity(t *testing.T) {
@@ -244,10 +322,8 @@ func TestRetrieveCodeQueryParity(t *testing.T) {
 			retrieve(t, warm, tools.ToolParameters{"query": "Other", "include_tests": true})
 			args := tools.ToolParameters{"query": tc.query, "include_tests": true, "output": "json"}
 			got := retrieve(t, warm, args)
-			cold := retrieve(t, retrievalWorkspace(t, root), args)
-			if got.String() != cold.String() || !slices.Equal(got.Payload.Chunks, cold.Payload.Chunks) {
-				t.Fatalf("warm: %s\ncold: %s", got, cold)
-			}
+			uncached := retrieve(t, retrievalWorkspace(t, root), args)
+			checkRetrieveCodeParity(t, got, uncached)
 			var names []string
 			for _, chunk := range got.Payload.Chunks {
 				names = append(names, chunk.Name)
@@ -257,4 +333,88 @@ func TestRetrieveCodeQueryParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRetrieveCodeBranchSwitch(t *testing.T) {
+	t.Parallel()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), gitPath, append([]string{"-C", root}, args...)...)
+		// Do not inherit Git environment overrides that could direct writes
+		// outside the temporary repository or invoke configured hooks.
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test",
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	const a, b = `func Target() string { return "old" }`, `func Target() string { return "new" }`
+	git("init", "-q", "--template=", "-b", "first")
+	writeFileMapFixture(t, root, "target.go", "package demo\n"+a+"\n")
+	git("add", "target.go")
+	git("commit", "-q", "-m", "first fixture")
+	git("switch", "-q", "-c", "second")
+	writeFileMapFixture(t, root, "target.go", "package demo\n"+b+"\n")
+	git("commit", "-aq", "-m", "second fixture")
+
+	ws := retrievalWorkspace(t, root)
+	args := tools.ToolParameters{"query": "Target"}
+	for i, tc := range []struct{ branch, snippet string }{{"first", a}, {"second", b}, {"first", a}} {
+		git("switch", "-q", tc.branch)
+		got := retrieve(t, ws, args)
+		if chunks := got.Payload.Chunks; len(chunks) != 1 || chunks[0].Text != tc.snippet || chunks[0].StartLine != 2 {
+			t.Fatalf("branch %s returned stale declarations: %+v", tc.branch, chunks)
+		}
+		checkRetrieveCodeParity(t, got, retrieve(t, retrievalWorkspace(t, root), args))
+		checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Misses: uint64(i + 1), Invalidations: uint64(i)})
+	}
+}
+
+func TestRetrieveCodeReadErrorAbandonsRefresh(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws := retrievalWorkspace(t, root)
+	const old = "package demo\nfunc TargetB() {}\n"
+	writeFileMapFixture(t, root, "a.go", "package demo\nfunc TargetOld() {}\n")
+	writeFileMapFixture(t, root, "b.go", old)
+	args := tools.ToolParameters{"query": "Target"}
+	retrieve(t, ws, args)
+
+	writeFileMapFixture(t, root, "a.go", "package demo\nfunc TargetNew() {}\n")
+	path := filepath.Join(root, "b.go")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// Keep a glob match whose stat succeeds, but opening it as a file fails.
+	if err := os.Symlink(".", path); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	got := retrieve(t, ws, args)
+	if chunks := got.Payload.Chunks; len(chunks) != 1 || chunks[0].Name != "TargetNew" {
+		t.Fatalf("read failure returned stale chunks: %+v", chunks)
+	}
+	if errs := got.Payload.Errors; len(errs) != 1 || errs[0].Path != "b.go" || errs[0].Error == "" {
+		t.Fatalf("missing current read error: %+v", errs)
+	}
+	checkRetrieveCodeParity(t, got, retrieve(t, retrievalWorkspace(t, root), args))
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Misses: 3, Fallbacks: 1})
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeFileMapFixture(t, root, "b.go", old)
+	if got := retrieve(t, ws, args); !slices.Equal(got.Paths(), []string{"a.go", "b.go"}) || len(got.Payload.Errors) != 0 {
+		t.Fatalf("restored input: %s", got)
+	}
+	// a.go is still a miss: the failed refresh didn't install a partial index.
+	checkRetrievalCacheStats(t, ws, code.RetrievalCacheStats{Hits: 1, Misses: 4, Invalidations: 1, Fallbacks: 1})
 }

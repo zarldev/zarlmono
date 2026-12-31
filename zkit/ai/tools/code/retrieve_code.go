@@ -14,6 +14,7 @@ import (
 
 	airetrieval "github.com/zarldev/zarlmono/zkit/ai/retrieval"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
+	"github.com/zarldev/zarlmono/zkit/cache"
 	"github.com/zarldev/zarlmono/zkit/sourcecode"
 )
 
@@ -170,15 +171,31 @@ func (t *RetrieveCodeTool) Execute(ctx context.Context, call tools.ToolCall) (*t
 	if err != nil {
 		return tools.Failure(call.ID, err), nil
 	}
-	matches, _, err := walkGlobMatches(ctx, t.ws, globArgs, rootAbs, maxFiles+1)
+	lifecycle := t.ws.lifecycle
+	var scan retrievalScan
+	published := false
+	defer func() {
+		if !published {
+			scan.stats.Fallbacks++
+		}
+		lifecycle.retrievalMetrics.record(scan.stats)
+	}()
+
+	matches, walkTruncated, err := walkGlobMatches(ctx, t.ws, globArgs, rootAbs, maxFiles+1)
 	if err != nil {
 		return tools.Failure(call.ID, tools.Fatal("retrieve_code", fmt.Errorf("walk: %w", err))), nil
 	}
 
 	payload := retrieveCodePayload{Query: args.Query, Root: args.Root, Pattern: args.Pattern}
-	store := t.ws.lifecycle.retrieval
-	refresh := store.BeginRefresh()
-	scan := retrievalScan{store: store, next: make(map[string]retrievalFile)}
+	var refresh cache.MemoryRefresh[string, retrievalFile]
+	// Sandbox-off callers can still reuse in-workspace declarations. Keep
+	// external roots out of the cache and never reuse across read policies.
+	if t.ws.contains(rootAbs) {
+		scan.unrestricted = t.allowOutsideWorkspace
+		scan.store = lifecycle.retrieval
+		scan.next = make(map[string]retrievalFile)
+		refresh = lifecycle.retrieval.BeginRefresh()
+	}
 	files := make([][]searchChunk, 0, min(len(matches), maxFiles))
 	for _, match := range matches {
 		if err := ctx.Err(); err != nil {
@@ -211,11 +228,20 @@ func (t *RetrieveCodeTool) Execute(ctx context.Context, call tools.ToolCall) (*t
 	if err != nil {
 		return nil, err
 	}
-	if scan.next != nil && !payload.Truncated && len(payload.Errors) == 0 && !t.ws.lifecycle.closed.Load() {
-		// A newer scan or Close may supersede publication. That does not
-		// invalidate the results built from this request's own reads.
-		if _, err := refresh.Commit(ctx, scan.next); err != nil {
+	if scan.next != nil && !walkTruncated && !payload.Truncated && len(payload.Errors) == 0 && !lifecycle.closed.Load() {
+		previous, err := lifecycle.retrieval.Len(ctx)
+		if err != nil {
 			return nil, err
+		}
+		// A successful commit certifies the old snapshot did not change during
+		// this scan: its entries not reused as hits were replaced or dropped.
+		// Supersession does not invalidate results built from this scan's reads.
+		published, err = refresh.Commit(ctx, scan.next)
+		if err != nil {
+			return nil, err
+		}
+		if published && previous > 0 {
+			scan.stats.Invalidations = uint64(previous) - scan.stats.Hits
 		}
 	}
 	return tools.Success(call.ID, RetrieveCodeResult{Payload: payload, Output: args.Output}), nil
