@@ -151,19 +151,16 @@ func (s *operationalState) topTools() []agentcompact.ToolUsage {
 func (s *operationalState) recordStatus(sequence uint64, call tools.ToolCall, result *tools.ToolResult, dispatchErr error) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	if call.ToolName == code.ToolNameBash && result != nil {
-		command := strings.TrimSpace(call.Arguments.String("command", ""))
-		if IsVerificationCommand(command) {
-			for _, effect := range result.ProcessEffects() {
-				if effect.Background {
-					continue
-				}
-				s.lastVerification = sequence
-				s.verification = &agentcompact.VerificationState{Command: command, Passed: result.Success && effect.ExitCode == 0 && !effect.TimedOut}
-				if s.verification.Passed {
-					s.failures = slices.DeleteFunc(s.failures, func(failure agentcompact.FailureState) bool { return failure.Tool == code.ToolNameBash.String() })
-				}
-				break
+	if result != nil && dispatchErr == nil {
+		for _, effect := range result.ProcessEffects() {
+			check, ok := processCheck(call, effect)
+			if !ok {
+				continue
+			}
+			s.lastVerification = sequence
+			s.verification = &agentcompact.VerificationState{Command: check.command, Passed: result.Success && effect.ExitCode == 0 && !effect.TimedOut}
+			if s.verification.Passed && call.ToolName == code.ToolNameBash {
+				s.failures = slices.DeleteFunc(s.failures, func(failure agentcompact.FailureState) bool { return failure.Tool == code.ToolNameBash.String() })
 			}
 		}
 	}

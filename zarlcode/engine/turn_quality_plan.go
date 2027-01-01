@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"path/filepath"
+	"regexp"
+	"slices"
 	"sync"
 
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
@@ -14,7 +17,7 @@ const finalizePlanCorrection = "Have you marked the plan correctly before callin
 	"If you used update_plan this turn, call update_plan once more so the plan pane matches reality: mark finished steps completed, " +
 	"and if you are intentionally skipping or abandoning a step, say why in explanation. Then give your final answer."
 
-const verifyAfterChangeCorrection = "The workspace changed after the latest successful verification. Run the narrowest relevant check for the changed code, or explain in the final answer why no executable check applies."
+const verifyAfterChangeCorrection = "Some changes still lack a relevant successful check. Verify the remaining changes, or explain in the final answer why no executable check applies."
 
 // FinalizePlanCorrection is the corrective prompt used for incomplete updated plans.
 const FinalizePlanCorrection = finalizePlanCorrection
@@ -110,18 +113,45 @@ func (q *planAwareTurnQuality) inspectEvidence() runner.TurnQualityDecision {
 		return runner.TurnQualityDecision{}
 	}
 	snapshot := q.evidence.Snapshot()
-	if snapshot.LastMutation == 0 || (q.requirement < policy.EvidenceVerification && !hasVerifiableCode(snapshot.MutatedPaths)) {
+	if snapshot.LastMutation == 0 {
 		return runner.TurnQualityDecision{}
 	}
-	if snapshot.LastVerification > snapshot.LastMutation && snapshot.VerificationPassed {
-		return runner.TurnQualityDecision{}
+	if len(snapshot.UnverifiedPaths) == 0 {
+		// A later documentation edit must not invalidate checks of code.
+		if slices.ContainsFunc(snapshot.MutatedPaths, verifiableCode) || q.requirement < policy.EvidenceVerification || (snapshot.LastVerification > snapshot.LastMutation && snapshot.VerificationPassed) {
+			return runner.TurnQualityDecision{}
+		}
 	}
 
 	q.evidenceCorrectionSent = true
 	if snapshot.LastVerification > snapshot.LastMutation && !snapshot.VerificationPassed {
 		return runner.TurnQualityDecision{Correction: "The latest verification command failed: `" + snapshot.VerificationCommand + "`. Address that failure, run a narrower relevant check, or explain the unresolved failure in the final answer."}
 	}
-	return runner.TurnQualityDecision{Correction: verifyAfterChangeCorrection}
+	return runner.TurnQualityDecision{Correction: verifyAfterChangeCorrection + verificationHint(snapshot.UnverifiedPaths)}
+}
+
+// Never turn arbitrary workspace text into a suggested shell command.
+var safeCheckPath = regexp.MustCompile(`^[a-zA-Z0-9_./-]{1,160}$`)
+
+func verificationHint(paths []string) string {
+	if len(paths) == 0 || !filepath.IsLocal(paths[0]) || !safeCheckPath.MatchString(paths[0]) {
+		return ""
+	}
+	path := "./" + paths[0]
+	dir := "./" + filepath.ToSlash(filepath.Dir(paths[0]))
+	if dir == "./." {
+		dir = "."
+	}
+	switch filepath.Ext(path) {
+	case goExtension:
+		return " Start with `go test -C " + dir + " .`."
+	case pythonExtension:
+		return " Start with `python -m pytest " + dir + "`."
+	case jsExtension:
+		return " For a syntax check, use `node --check " + path + "`."
+	default:
+		return " Unverified path: `" + path + "`."
+	}
 }
 
 func (q *planAwareTurnQuality) inspectMalformed(content string, toolCalls []llm.ToolCall) runner.TurnQualityDecision {
