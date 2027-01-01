@@ -566,6 +566,7 @@ func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execut
 	}
 	src = newOperationalSource(src, l.operational)
 	evidence := NewCompletionEvidence()
+	evidence.root = l.ws.OSRoot()
 	group := spawn.NewGroup(
 		spawn.WithMaxConcurrent(policy.spawnConcurrent),
 		spawn.WithMaxRuntime(policy.spawnRuntime),

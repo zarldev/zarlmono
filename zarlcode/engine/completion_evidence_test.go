@@ -170,7 +170,7 @@ func TestEvidenceAwareCompletionCorrectsOnceInsideRunner(t *testing.T) {
 	}
 	foundCorrection := false
 	for _, message := range result.Messages {
-		if message.Role == llm.RoleUser && message.Content == engine.VerifyAfterChangeCorrection {
+		if message.Role == llm.RoleUser && message.Content == engine.VerifyAfterChangeCorrection+" Start with `go test -C ./pkg .`." {
 			foundCorrection = true
 			break
 		}

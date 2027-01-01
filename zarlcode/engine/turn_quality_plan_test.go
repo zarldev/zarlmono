@@ -113,8 +113,9 @@ func TestPlanAwareTurnQuality_RequiresEvidenceAfterCodeMutation(t *testing.T) {
 	evidence.Record(tools.ToolCall{ToolName: code.ToolNameEdit}, tools.Success("", "edited", tools.NewFileEffect(tools.FileModify, "pkg/file.go")), nil)
 	q := NewPlanAwareTurnQualityWithStore(nil, func() bool { return false }, evidence)
 
-	if got := q.Inspect("done", nil); got.Correction != VerifyAfterChangeCorrection {
-		t.Fatalf("correction = %q, want %q", got.Correction, VerifyAfterChangeCorrection)
+	want := VerifyAfterChangeCorrection + " Start with `go test -C ./pkg .`."
+	if got := q.Inspect("done", nil); got.Correction != want {
+		t.Fatalf("correction = %q, want %q", got.Correction, want)
 	}
 	if again := q.Inspect("done with explanation", nil); again.Correction != "" {
 		t.Fatalf("evidence correction should fire once, got %q", again.Correction)
@@ -154,8 +155,9 @@ func TestPlanAwareTurnQuality_RequiresFreshEvidenceAfterLaterMutation(t *testing
 	evidence.Record(tools.ToolCall{ToolName: code.ToolNameEdit}, tools.Success("", "edited again", tools.NewFileEffect(tools.FileModify, "pkg/file.go")), nil)
 	q := NewPlanAwareTurnQualityWithStore(nil, func() bool { return false }, evidence)
 
-	if got := q.Inspect("done", nil); got.Correction != VerifyAfterChangeCorrection {
-		t.Fatalf("stale verification correction = %q, want %q", got.Correction, VerifyAfterChangeCorrection)
+	want := VerifyAfterChangeCorrection + " Start with `go test -C ./pkg .`."
+	if got := q.Inspect("done", nil); got.Correction != want {
+		t.Fatalf("stale verification correction = %q, want %q", got.Correction, want)
 	}
 }
 
