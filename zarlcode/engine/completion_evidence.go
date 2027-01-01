@@ -47,6 +47,10 @@ func NewCompletionEvidence() *CompletionEvidence {
 
 // Record adds the observable effects of one dispatched tool call.
 func (e *CompletionEvidence) Record(call tools.ToolCall, result *tools.ToolResult, dispatchErr error) {
+	e.record(call, result, dispatchErr, false)
+}
+
+func (e *CompletionEvidence) record(call tools.ToolCall, result *tools.ToolResult, dispatchErr error, delegated bool) {
 	if e == nil || dispatchErr != nil || result == nil {
 		return
 	}
@@ -64,6 +68,11 @@ func (e *CompletionEvidence) Record(call tools.ToolCall, result *tools.ToolResul
 		case tools.EffectProcess:
 			if effect.Process != nil {
 				if check, ok := processCheck(call, *effect.Process); ok {
+					// A failed check is quoted in the parent's correction. Share the
+					// recognized tool, not child-provided arguments or command text.
+					if delegated {
+						check.command = check.tool
+					}
 					e.recordCheck(check, result.Success && effect.Process.ExitCode == 0 && !effect.Process.TimedOut)
 				}
 			}
@@ -161,7 +170,7 @@ func (s *evidenceSource) Tools(ctx context.Context) iter.Seq[tools.Tool] {
 
 func (s *evidenceSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	result, err := s.inner.Execute(ctx, call)
-	s.evidence.Record(call, result, err)
+	s.evidence.record(call, result, err, taskscope.DepthFrom(ctx) > 0)
 	return result, err
 }
 

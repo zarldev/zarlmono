@@ -264,7 +264,7 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 			return spawnTarget{}, err
 		}
 	}
-	src = coderunner.CoordinateWorkspace(src, coordinator)
+	src = execution.coordinatedSource(src, coordinator)
 	visible := NewModeFilteredSource(src, l.isPlan)
 	opts = append(opts, runner.WithTools(visible))
 	r := runner.New(runner.ClientFromProvider(prov), opts...)
