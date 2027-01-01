@@ -482,6 +482,16 @@ type turnExecution struct {
 	view      discoveryView
 	profiles  profileLimits
 	auxiliary *auxiliaryCollector
+	evidence  *CompletionEvidence // shared only within this turn’s delegation tree
+}
+
+// Record effects before releasing the workspace lease. Otherwise another
+// agent could edit a checked path between the check and its recording.
+func (execution turnExecution) coordinatedSource(src tools.Source, coordinator *tools.WorkspaceCoordinator) tools.Source {
+	if execution.evidence != nil {
+		src = WithCompletionEvidence(src, execution.evidence)
+	}
+	return coderunner.CoordinateWorkspace(src, coordinator)
 }
 
 func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execution turnExecution, collaboration *swarmTurn, extraOpts ...options.Option[runner.Runner]) (*turn, error) {
@@ -565,8 +575,8 @@ func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execut
 		}
 	}
 	src = newOperationalSource(src, l.operational)
-	evidence := NewCompletionEvidence()
-	evidence.root = l.ws.OSRoot()
+	execution.evidence = NewCompletionEvidence()
+	execution.evidence.root = l.ws.OSRoot()
 	group := spawn.NewGroup(
 		spawn.WithMaxConcurrent(policy.spawnConcurrent),
 		spawn.WithMaxRuntime(policy.spawnRuntime),
@@ -578,14 +588,14 @@ func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execut
 	} else {
 		coordinator = tools.NewWorkspaceCoordinator()
 	}
-	src = coderunner.CoordinateWorkspace(src, coordinator)
+	src = execution.coordinatedSource(src, coordinator)
 	transition := &modeTransition{live: l, group: group}
-	visible := newModeControlSource(NewModeFilteredSource(WithCompletionEvidence(src, evidence), l.isPlan), transition)
+	visible := newModeControlSource(NewModeFilteredSource(src, l.isPlan), transition)
 	opts = append(opts, runner.WithBeforeCatalogue(transition.beforeCatalogue),
 		runner.WithCataloguePrompt(l.promptFunc(view, delivery, execution.request)))
 	opts = append(opts, extraOpts...)
 	opts = append(opts, execution.bound.root...)
-	quality := newRequestTurnQuality(l.planStore, l.isPlan, evidence, execution.request)
+	quality := newRequestTurnQuality(l.planStore, l.isPlan, execution.evidence, execution.request)
 	if delivery.Automatic() {
 		opts = append(opts, runner.WithInputSource(group), runner.WithTurnQuality(quality))
 	} else {
