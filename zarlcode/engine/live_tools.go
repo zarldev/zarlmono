@@ -332,7 +332,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		deps.Extra = append(deps.Extra, hg)
 	}
 
-	guarded, _, err := coderunner.GuardedSource(base, deps, pipeline)
+	guarded, _, err := execution.loop.GuardedSource(base, deps, pipeline)
 	if err != nil {
 		return nil, nil, fmt.Errorf("guarded tool source: %w", err)
 	}
@@ -358,7 +358,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 			return nil, nil, fmt.Errorf("program tool source: %w", err)
 		}
 		if enableOutputRecovery {
-			programtools.WithOutputRetainer(programOutputs)(programSource)
+			programtools.WithOutputRetainer(execution.loop.TrackOutputs(programOutputs))(programSource)
 		}
 		// Program is synthetic and was added after the ordinary source was
 		// guarded. Guard only its outer boundary with a fresh chain; direct tools
@@ -368,7 +368,7 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		// Enforce plan-first there, not against an unrelated empty plan ledger.
 		boundaryDeps := deps
 		boundaryDeps.PlanFirst = false
-		programBoundary, err := sourcechain.New(programSource, boundaryDeps)
+		programBoundary, err := sourcechain.New(execution.loop.Observe(programSource), boundaryDeps)
 		if err != nil {
 			return nil, nil, fmt.Errorf("program boundary guardrails: %w", err)
 		}
@@ -473,6 +473,7 @@ func (t *turn) close(ctx context.Context) {
 // Every runner in a turn inherits the same authority and accounting scope,
 // but constructs fresh, stateful guardrails for its own tools.
 type turnExecution struct {
+	loop      *coderunner.LoopGuard
 	request   policy.RequestPolicy
 	recording turnOptionsFactory
 	bound     turnRecordingOptions
@@ -553,6 +554,8 @@ func (l *LiveRunner) buildTurn(ctx context.Context, spec runner.TaskSpec, execut
 		opts = append(opts, runner.WithToolOutputSink(sink))
 	}
 
+	execution.loop = coderunner.NewLoopGuard(l.ws, l.isPlan, true)
+	opts = append(opts, runner.WithBatchGuard(execution.loop))
 	src, reg, err := l.source(ctx, policy.target.WebSearch, execution, l.mcpExposure)
 	if err != nil {
 		return nil, err

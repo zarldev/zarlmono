@@ -3,6 +3,7 @@ package program
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"slices"
 	"strings"
 	"sync"
@@ -71,6 +72,20 @@ func (s *OutputStore) Retain(ctx context.Context, data []byte) (string, error) {
 	s.entries = append(s.entries, retainedOutput{receipt: receipt, json: string(data), expires: now.Add(outputTTL)})
 	s.bytes += len(data)
 	return receipt, nil
+}
+
+// LiveReceipt resolves a digest of a previously issued handle only while it
+// is still valid in this activation. No content or admission is returned.
+func (s *OutputStore) LiveReceipt(key [sha256.Size]byte) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(time.Now())
+	for _, entry := range s.entries {
+		if sha256.Sum256([]byte(entry.receipt)) == key {
+			return entry.receipt
+		}
+	}
+	return ""
 }
 
 // Close revokes all receipts and releases retained strings. It is idempotent;

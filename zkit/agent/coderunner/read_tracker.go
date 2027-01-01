@@ -17,10 +17,11 @@ import (
 // observation can count toward a loop or establish read-before-write evidence.
 type readTracker struct {
 	tools.Source
-	reads  []tools.ToolName
-	ledger runner.TaskCallLedger
-	mu     sync.Mutex
-	seen   map[taskscope.ID]map[string]readObservation
+	reads         []tools.ToolName
+	ledger        runner.TaskCallLedger
+	batchTracking bool
+	mu            sync.Mutex
+	seen          map[taskscope.ID]map[string]readObservation
 }
 
 type readObservation struct {
@@ -44,9 +45,11 @@ func (s *readTracker) Execute(ctx context.Context, call tools.ToolCall) (*tools.
 		}
 		switch {
 		case spec.ChangesWorkspace():
-			s.clear(taskscope.IDFrom(ctx))
+			if !s.batchTracking {
+				s.clear(taskscope.IDFrom(ctx))
+			}
 		case spec.Manifest.TracksRead() || slices.Contains(s.reads, spec.Name):
-			if s.duplicate(ctx, call, result) {
+			if !s.batchTracking && s.duplicate(ctx, call, result) {
 				return tools.Failure(call.ID, tools.Validation("read", fmt.Sprintf("duplicate call: %q returned the same result repeatedly; use the prior observation or narrow the request", call.ToolName))), nil
 			}
 		default:
@@ -71,12 +74,15 @@ func (s *readTracker) duplicate(ctx context.Context, call tools.ToolCall, result
 		return false
 	}
 	digest := sha256.Sum256(body)
-	key := tools.CallSignature(call)
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(tools.CallSignature(call))))
 	id := taskscope.IDFrom(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.seen[id] == nil {
 		s.seen[id] = make(map[string]readObservation)
+	}
+	if _, found := s.seen[id][key]; !found && len(s.seen[id]) >= windowSize*batchLimit {
+		clear(s.seen[id])
 	}
 	entry := s.seen[id][key]
 	if entry.digest != digest {

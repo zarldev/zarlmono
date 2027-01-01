@@ -66,6 +66,9 @@ func (r *Runner) Run(ctx context.Context, spec TaskSpec) TaskResult {
 	// enforcers) can bucket per-task state.
 	ctx = taskscope.WithDepth(ctx, spec.Depth)
 	ctx = taskscope.WithID(ctx, spec.ID)
+	if r.batchGuard != nil {
+		defer r.batchGuard.ForgetTask(spec.ID)
+	}
 	if tf, ok := r.tools.(interface{ ForgetTask(taskscope.ID) }); ok {
 		defer tf.ForgetTask(spec.ID)
 	}
@@ -291,6 +294,7 @@ iterations:
 			return t.errored(ctx, err)
 		}
 		dispatchStart := time.Now()
+		t.singleCall = len(toolCallOrder) == 1
 		dispatched := t.dispatchBatch(ctx, rawToolCalls, toolCallOrder)
 		dispatchDuration := time.Since(dispatchStart)
 		t.timing.ToolDispatchDuration += dispatchDuration
@@ -372,6 +376,9 @@ iterations:
 		r.publishIterationCompleted(ctx, spec, iter, iterUsage, t.lastUsage, t.messages, t.toolSurface, preparationDuration, dispatchDuration)
 		if uo, ok := r.compactor.(compact.UsageObserver); ok {
 			uo.ObserveUsage(t.lastUsage)
+		}
+		if err := t.settleBatch(ctx); err != nil {
+			return t.errored(ctx, err)
 		}
 	}
 

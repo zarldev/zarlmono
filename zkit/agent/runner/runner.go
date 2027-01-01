@@ -72,6 +72,7 @@ import (
 type Runner struct {
 	client       Client
 	tools        ToolSource
+	batchGuard   BatchGuard
 	template     templates.ChatTemplate
 	providerName string
 	modelName    string

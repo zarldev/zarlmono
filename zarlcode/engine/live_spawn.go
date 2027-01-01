@@ -255,6 +255,8 @@ func (l *LiveRunner) buildAgentRunner(ctx context.Context, group *spawn.Group, c
 		opts = append(opts, runner.WithToolOutputSink(l.toolOutputSink))
 	}
 	execution.delegated = true
+	execution.loop = coderunner.NewLoopGuard(l.ws, l.isPlan, true)
+	opts = append(opts, runner.WithBatchGuard(execution.loop))
 	src, reg, err := l.source(ctx, webSearch, execution, l.childMCPExposure())
 	if err != nil {
 		return spawnTarget{}, err

@@ -8,6 +8,7 @@ import (
 	"github.com/zarldev/zarlmono/zarlcode/catalog"
 	"github.com/zarldev/zarlmono/zarlcode/home"
 	"github.com/zarldev/zarlmono/zarlcode/prompts"
+	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	"github.com/zarldev/zarlmono/zkit/agent/guardrails"
 	"github.com/zarldev/zarlmono/zkit/agent/inference"
 	"github.com/zarldev/zarlmono/zkit/agent/policy"
@@ -124,6 +125,7 @@ func (l *LiveRunner) Inspect(ctx context.Context) Inspection {
 	ins.Hooks = slices.Clone(view.hooks)
 
 	execution := turnExecution{request: ins.RequestPolicy, view: view, profiles: newProfileLimits(view)}
+	execution.loop = coderunner.NewLoopGuard(l.ws, l.isPlan, false)
 	src, reg, err := l.source(ctx, webSearch, execution, l.mcpExposure)
 	if err != nil {
 		ins.Errors = append(ins.Errors, "source: "+err.Error())
