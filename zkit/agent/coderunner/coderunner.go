@@ -500,14 +500,31 @@ func GuardedSource(
 	pipeline sourcechain.Pipeline,
 	extraReads ...tools.ToolName,
 ) (tools.Source, []string, error) {
+	return guardedSource(base, deps, pipeline, nil, extraReads)
+}
+
+// GuardedSource binds direct and nested observations to the same guard as
+// the runner. Read-before-write evidence remains a separate authority.
+func (g *LoopGuard) GuardedSource(base tools.Source, deps guardrails.Deps, pipeline sourcechain.Pipeline) (tools.Source, []string, error) {
+	return guardedSource(base, deps, pipeline, g, nil)
+}
+
+func guardedSource(base tools.Source, deps guardrails.Deps, pipeline sourcechain.Pipeline, guard *LoopGuard, extraReads []tools.ToolName) (tools.Source, []string, error) {
 	var ledger runner.TaskCallLedger
 	if deps.ReadBeforeWriteMode != guardrails.ReadBeforeWriteOff {
 		ledger = runner.NewMemoryTaskCallLedger()
 		deps.ExtraEvidence = ledger
 	}
+	if guard != nil {
+		// Observe only calls admitted by the chain, before decompose rewrites
+		// failures. A memo hit outside this source never reaches the ledger.
+		base = guard.Observe(base)
+	}
 	chain, err := sourcechain.New(pipeline.Wrap(base), deps)
 	if err != nil {
 		return nil, nil, err
 	}
-	return newReadTracker(chain.Source, extraReads, ledger), chain.GuardrailNames, nil
+	tracker := newReadTracker(chain.Source, extraReads, ledger)
+	tracker.batchTracking = guard != nil
+	return tracker, chain.GuardrailNames, nil
 }

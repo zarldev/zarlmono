@@ -66,9 +66,7 @@ func (r *Runner) Run(ctx context.Context, spec TaskSpec) TaskResult {
 	// enforcers) can bucket per-task state.
 	ctx = taskscope.WithDepth(ctx, spec.Depth)
 	ctx = taskscope.WithID(ctx, spec.ID)
-	if tf, ok := r.tools.(interface{ ForgetTask(taskscope.ID) }); ok {
-		defer tf.ForgetTask(spec.ID)
-	}
+	defer r.forgetTask(spec.ID)
 
 	maxIter := cmp.Or(spec.MaxIterations, r.maxIterations)
 
@@ -291,6 +289,7 @@ iterations:
 			return t.errored(ctx, err)
 		}
 		dispatchStart := time.Now()
+		t.singleCall = len(toolCallOrder) == 1
 		dispatched := t.dispatchBatch(ctx, rawToolCalls, toolCallOrder)
 		dispatchDuration := time.Since(dispatchStart)
 		t.timing.ToolDispatchDuration += dispatchDuration
@@ -373,10 +372,23 @@ iterations:
 		if uo, ok := r.compactor.(compact.UsageObserver); ok {
 			uo.ObserveUsage(t.lastUsage)
 		}
+		if err := t.settleBatch(ctx); err != nil {
+			return t.errored(ctx, err)
+		}
 	}
 
 	// Loop exited without terminal condition.
 	return t.maxedOut(ctx)
+}
+
+// Release per-task state on every exit, including setup failure and cancellation.
+func (r *Runner) forgetTask(id taskscope.ID) {
+	if r.batchGuard != nil {
+		defer r.batchGuard.ForgetTask(id)
+	}
+	if tf, ok := r.tools.(interface{ ForgetTask(taskscope.ID) }); ok {
+		tf.ForgetTask(id)
+	}
 }
 
 // upstreamToolCallJSONRecoveryMessage is the corrective user turn injected

@@ -52,6 +52,9 @@ func (t *taskRun) drainSteered(ctx context.Context) {
 	}
 	before := len(t.messages)
 	for message := range t.r.steerer.Drain(ctx) {
+		if message.Role == llm.RoleUser && t.r.batchGuard != nil {
+			t.r.batchGuard.ForgetTask(t.spec.ID)
+		}
 		t.messages = append(t.messages, message)
 	}
 	if len(t.messages) > before {

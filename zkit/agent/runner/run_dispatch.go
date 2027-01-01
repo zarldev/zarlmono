@@ -183,6 +183,13 @@ func (t *taskRun) dispatch(
 			return res, res, parameters, false, nil
 		}
 	}
+	if t.singleCall && r.batchGuard != nil && ctx.Err() == nil {
+		if err := r.batchGuard.CheckSingle(ctx, call); err != nil {
+			res := tools.Failure(call.ID, err)
+			r.publishToolFinished(ctx, spec, call, res, res, 0, nil)
+			return res, res, parameters, false, nil
+		}
+	}
 	startTS := time.Now()
 	execCtx := ctx
 	toolTimeout := r.toolTimeout(name)

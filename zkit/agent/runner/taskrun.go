@@ -74,7 +74,8 @@ type loopState struct {
 // stream-error ladder read it from the receiver instead of 9-element
 // signatures.
 type taskRun struct {
-	r *Runner
+	r          *Runner
+	singleCall bool // fixed until dispatchBatch joins every worker
 
 	// Immutable for the life of the run.
 	spec    TaskSpec

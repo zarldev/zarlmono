@@ -355,7 +355,7 @@ func schemaSignature(schema llm.Schema) string {
 				field += " = " + string(encoded)
 			}
 		}
-		if name == "offset" && property.Description != "" {
+		if name == argOffset && property.Description != "" {
 			field += " (" + property.Description + ")"
 		}
 		fields = append(fields, field)

@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	builtinCall     = "call"
-	builtinCallMany = "call_many"
-	builtinEmit     = "emit"
+	builtinCall      = "call"
+	builtinCallMany  = "call_many"
+	builtinEmit      = "emit"
+	builtinResultGet = "result_get"
+	argOffset        = "offset"
 )
 
 type nestedCall struct {
@@ -116,7 +118,7 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 	}
 	predeclared["true"] = starlark.True
 	predeclared["false"] = starlark.False
-	predeclared["result_get"] = r.newBuiltin("result_get", tools.ProgramFailureStages.CALLVALIDATION, r.resultGetBuiltin)
+	predeclared[builtinResultGet] = r.newBuiltin(builtinResultGet, tools.ProgramFailureStages.CALLVALIDATION, r.resultGetBuiltin)
 	if r.source.manifest.Enabled(code.ToolNameBash) {
 		predeclared["bash"] = r.newBuiltin("bash", tools.ProgramFailureStages.CALLVALIDATION, r.bashBuiltin)
 	}
@@ -244,7 +246,7 @@ func (r *runner) singleCall(name tools.ToolName, params tools.ToolParameters) (s
 		r.executeNested(nc, errObj)
 		return nil, errObj
 	}
-	if name == "result_get" || name == ToolNameOutputRead {
+	if name == builtinResultGet || name == ToolNameOutputRead {
 		r.recoveryRead = true
 	}
 	res := r.executeNested(nc, nil)
@@ -256,19 +258,19 @@ func (r *runner) singleCall(name tools.ToolName, params tools.ToolParameters) (s
 func (r *runner) resultGetBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var handle string
 	var offset, limit int
-	if err := starlark.UnpackArgs("result_get", args, kwargs, "handle", &handle, "offset?", &offset, "limit?", &limit); err != nil {
+	if err := starlark.UnpackArgs(builtinResultGet, args, kwargs, "handle", &handle, argOffset+"?", &offset, "limit?", &limit); err != nil {
 		return nil, err
 	}
 	params := starlark.NewDict(3)
 	for _, item := range []struct {
 		key   string
 		value starlark.Value
-	}{{"handle", starlark.String(handle)}, {"offset", starlark.MakeInt(offset)}, {"limit", starlark.MakeInt(limit)}} {
+	}{{"handle", starlark.String(handle)}, {argOffset, starlark.MakeInt(offset)}, {"limit", starlark.MakeInt(limit)}} {
 		if err := params.SetKey(starlark.String(item.key), item.value); err != nil {
 			return nil, err
 		}
 	}
-	return r.callBuiltin(thread, starlark.Tuple{starlark.String("result_get"), params}, nil)
+	return r.callBuiltin(thread, starlark.Tuple{starlark.String(builtinResultGet), params}, nil)
 }
 
 func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
