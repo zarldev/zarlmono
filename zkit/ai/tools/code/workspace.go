@@ -4,6 +4,7 @@
 package code
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/zarldev/zarlmono/zkit/cache"
 	"github.com/zarldev/zarlmono/zkit/filesystem"
 	"github.com/zarldev/zarlmono/zkit/zsync"
 )
@@ -47,9 +49,11 @@ type Workspace struct {
 }
 
 type workspaceLifecycle struct {
-	once   sync.Once
-	closed atomic.Bool
-	err    error
+	once             sync.Once
+	closed           atomic.Bool
+	err              error
+	retrieval        *cache.MemoryCache[string, retrievalFile]
+	retrievalMetrics retrievalCacheMetrics
 }
 
 // NewWorkspace returns a Workspace rooted at the given absolute path.
@@ -73,7 +77,8 @@ func NewWorkspace(root string) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, fmt.Errorf("workspace open root %q: %w", resolved, err)
 	}
-	return Workspace{root: resolved, osRoot: r, pathLocks: &pathLockMap{}, lifecycle: &workspaceLifecycle{}}, nil
+	lifecycle := &workspaceLifecycle{retrieval: cache.NewMemoryCache[string, retrievalFile]()}
+	return Workspace{root: resolved, osRoot: r, pathLocks: &pathLockMap{}, lifecycle: lifecycle}, nil
 }
 
 // Close releases the root handle exactly once across all Workspace copies.
@@ -84,9 +89,23 @@ func (w Workspace) Close() error {
 	}
 	w.lifecycle.once.Do(func() {
 		w.lifecycle.closed.Store(true)
-		w.lifecycle.err = w.osRoot.Close()
+		w.lifecycle.err = errors.Join(w.lifecycle.retrieval.Clear(context.Background()), w.osRoot.Close())
 	})
 	return w.lifecycle.err
+}
+
+// RetrievalCacheStats returns a snapshot of this workspace's counters and
+// whether measurement is available. Workspace copies share counters, and
+// Close preserves the final counts without retaining cached file data. A
+// zero Workspace has no measurements; a newly opened workspace has zeros.
+func (w Workspace) RetrievalCacheStats() (RetrievalCacheStats, bool) {
+	if w.lifecycle == nil {
+		return RetrievalCacheStats{}, false
+	}
+	metrics := &w.lifecycle.retrievalMetrics
+	metrics.mu.Lock()
+	defer metrics.mu.Unlock()
+	return metrics.stats, true
 }
 
 func (w Workspace) checkOpen() error {

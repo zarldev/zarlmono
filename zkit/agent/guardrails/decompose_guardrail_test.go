@@ -29,7 +29,7 @@ func validationFailing(msg string) *tools.ToolResult {
 
 // staleFailing is a failed result classified as a stale-anchor rejection
 // (Kind=Stale): well-formed args whose target moved since the file was read.
-// The advisory text must steer toward re-reading, not fixing the format.
+// Recovery should use current anchors, not change the input format.
 func staleFailing() *tools.ToolResult {
 	const msg = "hash mismatch"
 	return &tools.ToolResult{Success: false, Error: msg, Err: tools.Stale("decompose", msg)}
@@ -280,35 +280,21 @@ func TestDecomposeGuardrail_AllValidationToolNudgePointsAtFormat(t *testing.T) {
 	}
 }
 
-func TestDecomposeGuardrail_StaleSignatureAdvisoryPointsAtReread(t *testing.T) {
-	// The same edit fails three times because the anchor went stale: the
-	// advisory must tell the model to re-read the file, NOT to fix its input
-	// format or switch tools — the args were fine each time.
+func TestDecomposeGuardrail_StaleSignatureAdvisoryOffersConditionalRecovery(t *testing.T) {
+	// The same edit fails three times; only the third adds an advisory.
 	g := guardrails.NewDecomposeGuardrail(0)
 	call := callWithArgs("edit", "c", tools.ToolParameters{"path": "README.md", "start_line": 141})
-
-	_ = g.Inspect(t.Context(), call, staleFailing(), nil)
-	_ = g.Inspect(t.Context(), call, staleFailing(), nil)
+	for i := range 2 {
+		if err := g.Inspect(t.Context(), call, staleFailing(), nil); err != nil {
+			t.Errorf("failure %d: want pass-through, got %v", i+1, err)
+		}
+	}
 	err := g.Inspect(t.Context(), call, staleFailing(), nil)
-
-	e, ok := errors.AsType[*tools.Error](err)
-	if !ok {
-		t.Fatalf("err is %T, want *tools.Error", err)
-	}
-	if !strings.HasPrefix(e.Reason, "hash mismatch") {
-		t.Errorf("Reason = %q, advisory must lead with the original error", e.Reason)
-	}
-	if !strings.Contains(strings.ToLower(e.Reason), "re-run read") {
-		t.Errorf("Reason = %q, stale advisory should tell the model to re-read", e.Reason)
-	}
-	if strings.Contains(e.Reason, "malformed") {
-		t.Errorf("Reason = %q, stale advisory must not blame the input as malformed", e.Reason)
-	}
+	assertStaleRecoveryAdvisory(t, err, "this call has now failed 3 times")
 }
 
-func TestDecomposeGuardrail_AllStaleToolNudgePointsAtReread(t *testing.T) {
-	// Four distinct edits, every one a stale-anchor rejection: the tool-wide
-	// nudge must point at re-reading, never at switching tools or the format.
+func TestDecomposeGuardrail_AllStaleToolNudgeOffersConditionalRecovery(t *testing.T) {
+	// Four distinct edits trigger the tool-wide nudge, not a signature nudge.
 	g := guardrails.NewDecomposeGuardrail(0)
 	for _, ln := range []int{10, 20, 30} {
 		call := callWithArgs("edit", "c", tools.ToolParameters{"path": "README.md", "start_line": ln})
@@ -318,16 +304,34 @@ func TestDecomposeGuardrail_AllStaleToolNudgePointsAtReread(t *testing.T) {
 	}
 	call := callWithArgs("edit", "c", tools.ToolParameters{"path": "README.md", "start_line": 40})
 	err := g.Inspect(t.Context(), call, staleFailing(), nil)
+	assertStaleRecoveryAdvisory(t, err, `the "edit" tool has now failed 4 times`)
+}
 
+func assertStaleRecoveryAdvisory(t *testing.T, err error, trigger string) {
+	t.Helper()
 	e, ok := errors.AsType[*tools.Error](err)
 	if !ok {
 		t.Fatalf("err is %T, want *tools.Error", err)
 	}
-	if !strings.Contains(strings.ToLower(e.Reason), "re-run read") {
-		t.Errorf("Reason = %q, all-stale nudge should tell the model to re-read", e.Reason)
+	if e.Kind != tools.Kinds.VALIDATION {
+		t.Errorf("kind = %s, want VALIDATION advisory", e.Kind)
+	}
+	if !strings.HasPrefix(e.Reason, "hash mismatch") {
+		t.Errorf("Reason = %q, advisory must lead with the original error", e.Reason)
+	}
+	for _, want := range []string{
+		trigger,
+		"If the error supplies current anchors that unambiguously cover the intended edit, retry with them",
+		"otherwise re-run read only for the missing or ambiguous region",
+		"If the file changes again, get fresh anchors",
+		"The original error is the source of truth",
+	} {
+		if !strings.Contains(e.Reason, want) {
+			t.Errorf("Reason = %q, want %q", e.Reason, want)
+		}
 	}
 	if strings.Contains(e.Reason, "switching to a different tool") || strings.Contains(e.Reason, "malformed") {
-		t.Errorf("Reason = %q, all-stale nudge must not suggest switching tools or blame the format", e.Reason)
+		t.Errorf("Reason = %q, stale advisory must not suggest switching tools or blame the format", e.Reason)
 	}
 }
 

@@ -1,10 +1,14 @@
 package code_test
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -686,6 +690,158 @@ func TestEditFileHLTool_RejectsStaleHashWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestEditFileHLTool_StaleWindowRetryVerifiesCurrentFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		beforeRetry string
+		want        string
+		wantStale   string
+	}{
+		{name: "sufficient without a read", beforeRetry: "alpha\nbeta\ngamma\n", want: "alpha\nUPDATED\n"},
+		{name: "file changed again", beforeRetry: "alpha\nbeta\nnew gamma\n", want: "alpha\nbeta\nnew gamma\n", wantStale: "end_line 3 no longer matches"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ws, root := mustWS(t)
+			path := filepath.Join(root, "stale.txt")
+			const body = "alpha\nbeta\ngamma\n"
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			tool := code.NewEditFileHLTool(ws)
+			args := code.EditFileHLArgs{Path: "stale.txt", Edits: []code.HashlineEdit{{
+				StartLine: 2, StartHash: testHashlineHash("old beta", 3),
+				EndLine: 3, EndHash: testHashlineHash("old gamma", 3), NewString: "UPDATED\n",
+			}}}
+			res := execTyped(t, tool, args)
+			assertStaleHashlineResult(t, res, "Retry with these anchors only if they unambiguously cover the intended edit", "If the file changes again, get fresh anchors")
+			if got := readFile(t, path); got != body {
+				t.Fatalf("initial rejection wrote file: %q", got)
+			}
+			args.Edits[0].StartHash = hashlineReportedHash(t, res.Error, "2:", "beta")
+			args.Edits[0].EndHash = hashlineReportedHash(t, res.Error, "3:", "gamma")
+			if tc.beforeRetry != body {
+				if err := os.WriteFile(path, []byte(tc.beforeRetry), 0o644); err != nil {
+					t.Fatalf("change file before retry: %v", err)
+				}
+			}
+			res = execTyped(t, tool, args)
+			if tc.wantStale != "" {
+				assertStaleHashlineResult(t, res, tc.wantStale, "|new gamma")
+			} else if !res.Success {
+				t.Fatalf("retry rejected: %s", res.Error)
+			}
+			if got := readFile(t, path); got != tc.want {
+				t.Errorf("content = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEditFileHLTool_StaleWindowMissingRangeEnd(t *testing.T) {
+	t.Parallel()
+	ws, root := mustWS(t)
+	path := filepath.Join(root, "range.txt")
+	body := "keep\nstart\n" + strings.Repeat("middle\n", 8) + "end\nkeep too\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	tool := code.NewEditFileHLTool(ws)
+	args := code.EditFileHLArgs{Path: "range.txt", Edits: []code.HashlineEdit{{
+		StartLine: 2, StartHash: testHashlineHash("old start", 4),
+		EndLine: 11, EndHash: testHashlineHash("old end", 4), NewString: "UPDATED\n",
+	}}}
+	res := execTyped(t, tool, args)
+	assertStaleHashlineResult(t, res, "otherwise re-run read on this file for only the missing or ambiguous region")
+	if strings.Contains(res.Error, "|end\n") {
+		t.Fatalf("stale window unexpectedly includes distant range end: %s", res.Error)
+	}
+	if got := readFile(t, path); got != body {
+		t.Fatalf("initial rejection wrote file: %q", got)
+	}
+	args.Edits[0].StartHash = hashlineReportedHash(t, res.Error, "2:", "start")
+	read := execTyped(t, code.NewReadFileHLTool(ws), code.ReadFileHLArgs{Path: args.Path, Offset: 10, Limit: 1})
+	if !read.Success {
+		t.Fatalf("read missing range end: %s", read.Error)
+	}
+	args.Edits[0].EndHash = hashlineReportedHash(t, read.Data.(string), "11:", "end")
+	if res := execTyped(t, tool, args); !res.Success {
+		t.Fatalf("retry rejected: %s", res.Error)
+	}
+	if got, want := readFile(t, path), "keep\nUPDATED\nkeep too\n"; got != want {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+}
+
+func TestEditFileHLTool_StaleWithoutWindowDoesNotOfferWindowRetry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		edit code.HashlineEdit
+		want string
+	}{
+		{
+			name: "empty file", edit: code.HashlineEdit{StartLine: 2, StartHash: testHashlineHash("absent", 4)},
+			want: "The current file is empty; there are no line anchors",
+		},
+		{
+			name: "oversized excerpt", body: "small\n" + strings.Repeat("é", 2048) + "\n",
+			edit: code.HashlineEdit{StartLine: 1, StartHash: testHashlineHash("absent", 4)},
+			want: "Anchor excerpt too large; re-run read only around the intended lines",
+		},
+		{
+			name: "shifted endpoints reverse order", body: "end\ninterior\nstart\n",
+			edit: code.HashlineEdit{StartLine: 1, StartHash: testHashlineHash("start", 4), EndLine: 3, EndHash: testHashlineHash("end", 4)},
+			want: "resolved end anchor precedes start anchor after the file shifted; re-run read only around the intended range",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ws, root := mustWS(t)
+			path := filepath.Join(root, "stale.txt")
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			res := execTyped(t, code.NewEditFileHLTool(ws), code.EditFileHLArgs{Path: "stale.txt", Edits: []code.HashlineEdit{tc.edit}})
+			assertStaleHashlineResult(t, res, tc.want)
+			if strings.Contains(res.Error, "current anchors around") || strings.Contains(res.Error, "Retry with these anchors") {
+				t.Errorf("diagnostic implies a nonexistent window: %s", res.Error)
+			}
+			if got := readFile(t, path); got != tc.body {
+				t.Errorf("stale rejection wrote file: %q, want %q", got, tc.body)
+			}
+		})
+	}
+}
+
+func assertStaleHashlineResult(t *testing.T, res *tools.ToolResult, wants ...string) {
+	t.Helper()
+	if res.Success || res.Err == nil || res.Err.Kind != tools.Kinds.STALE {
+		t.Fatalf("edit result = %+v, want STALE", res)
+	}
+	for _, want := range wants {
+		if !strings.Contains(res.Error, want) {
+			t.Errorf("diagnostic = %q, want %q", res.Error, want)
+		}
+	}
+}
+
+func hashlineReportedHash(t *testing.T, output, linePrefix, text string) string {
+	t.Helper()
+	for row := range strings.Lines(output) {
+		if anchor, ok := strings.CutPrefix(row, linePrefix); ok {
+			hash, content, ok := strings.Cut(strings.TrimSuffix(anchor, "\n"), "|")
+			if ok && content == text {
+				return hash
+			}
+		}
+	}
+	t.Fatalf("missing reported anchor for %s%q in %q", linePrefix, text, output)
+	return ""
+}
+
 func TestEditFileHLTool_StaleLinePastEOFReturnsTailAnchors(t *testing.T) {
 	t.Parallel()
 	ws, root := mustWS(t)
@@ -702,17 +858,14 @@ func TestEditFileHLTool_StaleLinePastEOFReturnsTailAnchors(t *testing.T) {
 			NewString: "replacement\n",
 		}},
 	})
-	if res.Success {
-		t.Fatal("expected stale hash rejection")
-	}
-	for _, want := range []string{
+	assertStaleHashlineResult(t, res,
+		"start_line 99 no longer matches",
 		"file has 3 lines",
-		"2:" + testHashlineHash("two", 4) + "|two",
-		"3:" + testHashlineHash("three", 4) + "|three",
-	} {
-		if !strings.Contains(res.Error, want) {
-			t.Fatalf("tail recovery missing %q: %s", want, res.Error)
-		}
+		"2:"+testHashlineHash("two", 4)+"|two",
+		"3:"+testHashlineHash("three", 4)+"|three",
+	)
+	if got, want := readFile(t, path), "one\ntwo\nthree\n"; got != want {
+		t.Errorf("out-of-range rejection wrote file: %q, want %q", got, want)
 	}
 }
 
@@ -762,11 +915,9 @@ func TestEditFileHLTool_AmbiguousDriftedDuplicateNeedsReread(t *testing.T) {
 			NewString: "X\n",
 		}},
 	})
-	if res.Success {
-		t.Fatalf("expected ambiguous-anchor refusal, file now: %q", readFile(t, path))
-	}
-	if res.Err == nil || res.Err.Kind != tools.Kinds.STALE {
-		t.Fatalf("expected STALE kind, got %v (%s)", res.Err, res.Error)
+	assertStaleHashlineResult(t, res, "equally far from the anchor", "only if they unambiguously cover the intended edit", "missing or ambiguous region")
+	if got, want := readFile(t, path), "same\nchanged\nsame\n"; got != want {
+		t.Errorf("ambiguous rejection wrote file: %q, want %q", got, want)
 	}
 }
 
@@ -870,6 +1021,219 @@ func TestEditFileHLTool_RejectsInvalidAnchorShape(t *testing.T) {
 	if !strings.Contains(res.Error, "start_hash must be 3 or 4") {
 		t.Fatalf("unexpected error: %s", res.Error)
 	}
+}
+
+func TestEditFileHLTool_MalformedBatchIdentifiesEditAndCorrection(t *testing.T) {
+	t.Parallel()
+	beta := testHashlineHash("beta", 4)
+	gamma := testHashlineHash("gamma", 4)
+	for _, tc := range []struct {
+		name string
+		edit tools.ToolParameters
+		want string
+	}{
+		{name: "missing start_line", edit: tools.ToolParameters{"start_hash": beta}, want: "start_line must be positive; use the 1-based line number"},
+		{name: "missing start_hash", edit: tools.ToolParameters{"start_line": 2}, want: "start_hash required; copy the hash for start_line"},
+		{name: "long start_hash", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta + "a"}, want: "start_hash must be 3 or 4 base64 SHA-256 characters; copy the hash as shown"},
+		{name: "short end_hash", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "end_line": 3, "end_hash": "aa"}, want: "end_hash must be 3 or 4 base64 SHA-256 characters; copy the hash as shown"},
+		{name: "end_line without end_hash", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "end_line": 3}, want: "end_hash required when end_line is set; copy its hash or omit both end fields"},
+		{name: "end_hash without end_line", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "end_hash": gamma, "mode": "delete"}, want: "end_line must be positive when end_hash is set; copy both fields"},
+		{name: "insert range", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "end_line": 3, "end_hash": gamma, "mode": "insert_after", "new_string": "added\n"}, want: "insert_after uses one anchor; omit end_line and end_hash"},
+		{name: "insert mismatched redundant anchor", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "end_line": 2, "end_hash": gamma, "mode": "insert_before", "new_string": "added\n"}, want: "insert_before uses one anchor; omit end_line and end_hash"},
+		{name: "empty insert", edit: tools.ToolParameters{"start_line": 2, "start_hash": beta, "mode": "insert_before"}, want: "insert_before requires non-empty new_string; supply the text to insert"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ws, root := mustWS(t)
+			path := filepath.Join(root, "shape.txt")
+			const body = "alpha\nbeta\ngamma\n"
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			res := execTyped(t, code.NewEditFileHLTool(ws), tools.ToolParameters{
+				"path": "shape.txt",
+				"edits": []tools.ToolParameters{
+					{"start_line": 1, "start_hash": testHashlineHash("alpha", 4), "new_string": "ALPHA\n"},
+					tc.edit,
+				},
+			})
+			if res.Success || res.Err == nil || res.Err.Kind != tools.Kinds.VALIDATION {
+				t.Fatalf("edit result = %+v, want VALIDATION", res)
+			}
+			if want := `"shape.txt": edits[1]: ` + tc.want; !strings.Contains(res.Error, want) {
+				t.Errorf("diagnostic = %q, want %q", res.Error, want)
+			}
+			if got := readFile(t, path); got != body {
+				t.Errorf("invalid second edit wrote file: %q, want %q", got, body)
+			}
+		})
+	}
+}
+
+func TestEditFileHLTool_ValidAnchorShapesInOneBatch(t *testing.T) {
+	t.Parallel()
+	ws, root := mustWS(t)
+	path := filepath.Join(root, "shape.txt")
+	if err := os.WriteFile(path, []byte("alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	res := execTyped(t, code.NewEditFileHLTool(ws), code.EditFileHLArgs{
+		Path: "shape.txt",
+		Edits: []code.HashlineEdit{
+			{StartLine: 1, StartHash: testHashlineHash("alpha", 4), Mode: "insert_after", NewString: "added\n"},
+			{StartLine: 2, StartHash: testHashlineHash("beta", 3), EndLine: 3, EndHash: testHashlineHash("gamma", 3), NewString: "replaced\n"},
+			{StartLine: 4, StartHash: testHashlineHash("delta", 4), EndLine: 5, EndHash: testHashlineHash("epsilon", 4), Mode: "delete"},
+			{StartLine: 6, StartHash: testHashlineHash("zeta", 4), EndLine: 6, EndHash: testHashlineHash("zeta", 4), Mode: "insert_before", NewString: "redundant\n"},
+		},
+	})
+	if !res.Success {
+		t.Fatalf("valid batch rejected: %s", res.Error)
+	}
+	if got, want := readFile(t, path), "alpha\nadded\nreplaced\nredundant\nzeta\n"; got != want {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+}
+
+// Compare anchor-row cost and coverage against the live ±3 error window. The
+// candidate is intentionally test-only; fixture targets do not drive expansion.
+func TestEditFileHLTool_SyntheticStaleWindowComparison(t *testing.T) {
+	// Keep the cases sequential: each contributes to the same comparison.
+	var baseline, adaptive staleWindowMetrics
+	for _, tc := range []struct {
+		name         string
+		requested    []staleWindowSpan
+		targets      []int
+		longLine     int
+		wantBase     int // expected number of rows rendered by the existing window
+		wantRows     int // expected number of rows rendered by the candidate
+		wantCoverage int
+		wantCapped   string
+	}{
+		{name: "single nearby", requested: []staleWindowSpan{{20, 0}}, targets: []int{20}, wantBase: 7, wantRows: 7, wantCoverage: 1},
+		{name: "shifted range", requested: []staleWindowSpan{{20, 26}}, targets: []int{25, 31}, wantBase: 7, wantRows: 19, wantCoverage: 2},
+		{name: "overlapping windows", requested: []staleWindowSpan{{20, 21}, {25, 26}}, targets: []int{20, 21, 25, 26}, wantBase: 7, wantRows: 13, wantCoverage: 4},
+		{name: "drift beyond maximum", requested: []staleWindowSpan{{20, 26}}, targets: []int{38, 44}, wantBase: 7, wantRows: 19},
+		{name: "line budget", requested: []staleWindowSpan{{20, 40}, {60, 67}}, targets: []int{20, 40, 60, 67}, wantBase: 7, wantCapped: "line cap"},
+		{name: "byte budget", requested: []staleWindowSpan{{20, 26}}, targets: []int{25, 31}, longLine: 24, wantBase: 7, wantCapped: "byte cap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, root := mustWS(t)
+			var body strings.Builder
+			for i := 1; i <= 100; i++ {
+				fmt.Fprintf(&body, "synthetic row %03d", i)
+				if i == tc.longLine {
+					body.WriteString(strings.Repeat("x", 2_000))
+				}
+				body.WriteByte('\n')
+			}
+			args := code.EditFileHLArgs{Path: "window.txt"}
+			if err := os.WriteFile(filepath.Join(root, args.Path), []byte(body.String()), 0o644); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			for _, span := range tc.requested {
+				edit := code.HashlineEdit{StartLine: span.lo, StartHash: testHashlineHash("old "+strconv.Itoa(span.lo), 4), NewString: "updated\n"}
+				if span.hi != 0 {
+					edit.EndLine, edit.EndHash = span.hi, testHashlineHash("old "+strconv.Itoa(span.hi), 4)
+				}
+				args.Edits = append(args.Edits, edit)
+			}
+			res := execTyped(t, code.NewEditFileHLTool(ws), args)
+			assertStaleHashlineResult(t, res, "current anchors around the requested line")
+			read := execTyped(t, code.NewReadFileHLTool(ws), code.ReadFileHLArgs{Path: args.Path})
+			if !read.Success {
+				t.Fatalf("read fixture: %s", read.Error)
+			}
+			rows := hashlineAnchorRows(read.Data.(string))
+			base := hashlineAnchorRows(res.Error)
+			candidate, capped := adaptiveStaleRows(rows, tc.requested)
+			oldStats := measureStaleRows(rows, base, tc.targets)
+			newStats := measureStaleRows(rows, candidate, tc.targets)
+			if oldStats.lines != tc.wantBase || newStats.lines != tc.wantRows || newStats.covered != tc.wantCoverage || capped != tc.wantCapped {
+				t.Errorf("baseline %+v, adaptive %+v cap %q; want %d baseline rows, %d adaptive rows, %d covered and cap %q", oldStats, newStats, capped, tc.wantBase, tc.wantRows, tc.wantCoverage, tc.wantCapped)
+			}
+			t.Logf("baseline %+v; adaptive %+v; %d required anchors; cap=%q", oldStats, newStats, len(tc.targets), capped)
+			baseline.add(oldStats)
+			adaptive.add(newStats)
+		})
+	}
+	t.Logf("totals (anchor rows only): baseline %+v; adaptive %+v", baseline, adaptive)
+	if baseline.complete != 1 || adaptive.complete != 3 {
+		t.Errorf("complete cases: baseline %d, adaptive %d, want 1 and 3", baseline.complete, adaptive.complete)
+	}
+}
+
+type staleWindowSpan struct{ lo, hi int } // 1-based inclusive; hi=0 when no end was supplied
+
+// Radius grows with a requested range (3..10), not a single-line edit. Merge
+// the windows at both endpoints and across edits before applying shared caps.
+// The candidate emits no partial window on budget exhaustion.
+func adaptiveStaleRows(rows []string, requested []staleWindowSpan) ([]string, string) {
+	const maxLines, maxBytes = 40, 1_200
+	var windows []staleWindowSpan
+	for _, span := range requested {
+		radius := min(10, max(3, span.hi-span.lo))
+		for _, line := range []int{span.lo, span.hi} {
+			if line == 0 {
+				continue
+			}
+			center := min(line, len(rows))
+			windows = append(windows, staleWindowSpan{max(1, center-radius), min(len(rows), center+radius)})
+		}
+	}
+	slices.SortFunc(windows, func(a, b staleWindowSpan) int { return cmp.Compare(a.lo, b.lo) })
+	var selected []string
+	through, bytes := 0, 0
+	for _, window := range windows {
+		for i := max(window.lo, through+1); i <= window.hi; i++ {
+			if len(selected) == maxLines {
+				return nil, "line cap"
+			}
+			row := rows[i-1]
+			bytes += len(row)
+			if bytes > maxBytes {
+				return nil, "byte cap"
+			}
+			selected = append(selected, row)
+		}
+		through = max(through, window.hi)
+	}
+	return selected, ""
+}
+
+func hashlineAnchorRows(output string) []string {
+	var rows []string
+	for row := range strings.Lines(output) {
+		line, hashAndText, _ := strings.Cut(row, ":")
+		if _, err := strconv.Atoi(line); err == nil && strings.Contains(hashAndText, "|") {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+type staleWindowMetrics struct{ lines, bytes, covered, complete int }
+
+func measureStaleRows(rows, selected []string, targets []int) staleWindowMetrics {
+	stats := staleWindowMetrics{lines: len(selected)}
+	for _, row := range selected {
+		stats.bytes += len(row)
+	}
+	for _, line := range targets {
+		if slices.Contains(selected, rows[line-1]) {
+			stats.covered++
+		}
+	}
+	if stats.covered == len(targets) {
+		stats.complete = 1
+	}
+	return stats
+}
+
+func (s *staleWindowMetrics) add(m staleWindowMetrics) {
+	s.lines += m.lines
+	s.bytes += m.bytes
+	s.covered += m.covered
+	s.complete += m.complete
 }
 
 func testHashlineHash(content string, length int) string {

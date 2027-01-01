@@ -25,8 +25,8 @@ type decomposeBucket struct {
 	// toolStaleFailures counts, per tool, how many of that tool's failures
 	// were Kind=Stale — the args were well-formed but the target moved
 	// under them (e.g. a line/hash anchor went stale because the file
-	// changed since it was read). The fix is to re-read the target, not to
-	// fix the input format or switch tools, so the advisory branches on this.
+	// changed since it was read). The fix is to obtain current anchors, not
+	// to fix the input format or switch tools.
 	toolStaleFailures map[tools.ToolName]int
 	toolNudged        map[tools.ToolName]bool
 	triggered         int

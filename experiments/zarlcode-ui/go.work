@@ -1,0 +1,9 @@
+go 1.27.5
+
+// Desktop development follows the engine and runner in this checkout.
+// The release installer builds with GOWORK=off and verifies go.mod pins.
+use (
+	.
+	../../zarlcode
+	../../zkit
+)
