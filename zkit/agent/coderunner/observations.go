@@ -67,7 +67,11 @@ func (g *LoopGuard) revision(path string) digest {
 	if err != nil || !info.Mode().IsRegular() {
 		return digest{}
 	}
-	return hash([]any{info.Size(), info.ModTime().UnixNano(), info.Mode(), fileRevision(info)})
+	revision := fileRevision(info)
+	if revision == nil {
+		return digest{}
+	}
+	return hash([]any{info.Size(), info.ModTime().UnixNano(), info.Mode(), revision})
 }
 
 func (s *observedSource) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {

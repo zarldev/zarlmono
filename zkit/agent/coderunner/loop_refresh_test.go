@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -75,7 +76,7 @@ func TestLoopOverlapStillAllowsNewRange(t *testing.T) {
 	ctx := taskscope.WithID(t.Context(), "overlap")
 	for fresh := 9; fresh < 14; fresh++ {
 		for i := range 9 {
-			loopTraceExecute(t, src, ctx, loopTraceRead(fmt.Sprint(i), i))
+			loopTraceExecute(t, src, ctx, loopTraceRead(strconv.Itoa(i), i))
 		}
 		loopTraceExecute(t, src, ctx, loopTraceRead("new", fresh))
 		loopTraceQuiet(t, "nine familiar ranges plus one new range", g.FinishBatch(ctx))

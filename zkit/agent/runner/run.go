@@ -66,12 +66,7 @@ func (r *Runner) Run(ctx context.Context, spec TaskSpec) TaskResult {
 	// enforcers) can bucket per-task state.
 	ctx = taskscope.WithDepth(ctx, spec.Depth)
 	ctx = taskscope.WithID(ctx, spec.ID)
-	if r.batchGuard != nil {
-		defer r.batchGuard.ForgetTask(spec.ID)
-	}
-	if tf, ok := r.tools.(interface{ ForgetTask(taskscope.ID) }); ok {
-		defer tf.ForgetTask(spec.ID)
-	}
+	defer r.forgetTask(spec.ID)
 
 	maxIter := cmp.Or(spec.MaxIterations, r.maxIterations)
 
@@ -384,6 +379,16 @@ iterations:
 
 	// Loop exited without terminal condition.
 	return t.maxedOut(ctx)
+}
+
+// Release per-task state on every exit, including setup failure and cancellation.
+func (r *Runner) forgetTask(id taskscope.ID) {
+	if r.batchGuard != nil {
+		defer r.batchGuard.ForgetTask(id)
+	}
+	if tf, ok := r.tools.(interface{ ForgetTask(taskscope.ID) }); ok {
+		tf.ForgetTask(id)
+	}
 }
 
 // upstreamToolCallJSONRecoveryMessage is the corrective user turn injected

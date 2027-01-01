@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,7 +71,7 @@ func TestLoopRecoveryBoundary(t *testing.T) {
 			var turns [][]llm.CompletionChunk
 			for i, pair := range []string{a + "," + b, b + "," + a, a, a} {
 				script := `emit(call_many([` + pair + `]))`
-				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(fmt.Sprint(i), "program", fmt.Sprintf(`{"script":%q}`, script))})
+				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(strconv.Itoa(i), "program", fmt.Sprintf(`{"script":%q}`, script))})
 			}
 			turns = append(turns, []llm.CompletionChunk{runnertest.ChunkText("done")})
 			sink := &runnertest.Sink{}

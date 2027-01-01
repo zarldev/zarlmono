@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,7 +207,10 @@ func TestRepeatedProgramDispatch(t *testing.T) {
 				}),
 				tools.New(tools.ToolSpec{Name: "bash", AffectsWorkspace: true, Manifest: code.BashManifest()}, func(context.Context, struct {
 					Command string `json:"command"`
-				}) (string, error) { commands++; return "PASS [exit 0]", nil }),
+				}) (string, error) {
+					commands++
+					return "PASS [exit 0]", nil
+				}),
 			)
 			src, _, err := guard.GuardedSource(reg, guardrails.Deps{WorkspaceRoot: ws.Root()}, sourcechain.Pipeline{})
 			if err != nil {
@@ -219,7 +223,7 @@ func TestRepeatedProgramDispatch(t *testing.T) {
 			var turns [][]llm.CompletionChunk
 			for i, pair := range [][2]string{{"a", "b"}, {"b", "a"}, {"a", "b"}} {
 				script := fmt.Sprintf(`emit([call("read",{"path":%q}),call("read",{"path":%q}),call("bash",{"command":"smoke"})])`, pair[0], pair[1])
-				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(fmt.Sprint(i), "program", fmt.Sprintf(`{"script":%q}`, script))})
+				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(strconv.Itoa(i), "program", fmt.Sprintf(`{"script":%q}`, script))})
 			}
 			turns = append(turns, []llm.CompletionChunk{runnertest.ChunkText("done")})
 			sink := &runnertest.Sink{}

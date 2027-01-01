@@ -44,7 +44,7 @@ func LiteralReads(script string) ([]tools.ToolCall, bool) {
 		}
 		name := readIdent(assign.LHS)
 		switch name {
-		case "", builtinCall, builtinCallMany, builtinEmit, "bash", "result_get", "true", "false":
+		case "", builtinCall, builtinCallMany, builtinEmit, "bash", builtinResultGet, "true", "false":
 			return nil, false
 		}
 		if starlark.Universe.Has(name) || plan.locals[name] != 0 {
@@ -171,7 +171,7 @@ func literalReadRequest(name, args syntax.Expr) (tools.ToolCall, bool) {
 		switch key {
 		case "path":
 			continue
-		case "offset", "limit", "hash_len":
+		case argOffset, "limit", "hash_len":
 			n, ok := readInt(expr)
 			if !ok || int64(int(n)) != n || (key == "hash_len" && n != 0 && n != 3 && n != 4) {
 				return tools.ToolCall{}, false
@@ -191,7 +191,10 @@ func readDict(expr syntax.Expr, maxEntries int) map[string]syntax.Expr {
 	}
 	out := make(map[string]syntax.Expr, len(dict.List))
 	for _, item := range dict.List {
-		entry := item.(*syntax.DictEntry) // DictExpr contains only DictEntry nodes.
+		entry, ok := item.(*syntax.DictEntry)
+		if !ok {
+			return nil
+		}
 		key, ok := readString(entry.Key)
 		if !ok || out[key] != nil {
 			return nil
@@ -206,7 +209,8 @@ func readString(expr syntax.Expr) (string, bool) {
 	if !ok || lit.Token != syntax.STRING {
 		return "", false
 	}
-	return lit.Value.(string), true
+	value, ok := lit.Value.(string)
+	return value, ok
 }
 
 func readInt(expr syntax.Expr) (int64, bool) {
