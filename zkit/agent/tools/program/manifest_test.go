@@ -138,3 +138,48 @@ args={"path":"fixture.txt","edits":[{"start_line":1,"start_hash":%s,"new_string"
 		})
 	}
 }
+
+func TestProgramWrite(t *testing.T) {
+	root := t.TempDir()
+	ws, err := code.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	reg := tools.NewRegistry(code.NewWriteTool(ws))
+	guarded, _, err := coderunner.GuardedSource(reg, guardrails.Deps{WorkspaceRoot: root, ReadBeforeWriteMode: guardrails.ReadBeforeWriteStrict}, sourcechain.Pipeline{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	src, err := program.NewSource(guarded, program.WithManifest(program.NewManifest(ctx, reg, program.Features{FileCreate: true})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const args = `{"path":"new.txt","content":"original"}`
+	const create = `emit(call("write", ` + args + `))`
+	run := func(script string) *tools.ToolResult {
+		t.Helper()
+		result, err := src.Execute(ctx, tools.ToolCall{ID: "p", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	batch := run(`emit(call_many([{"name":"write","args":` + args + `}]))`)
+	if batch.Success || batch.Err == nil || batch.Err.Kind != tools.Kinds.PERMISSION || len(batch.FileEffects()) != 0 {
+		t.Fatalf("batched write: %+v", batch)
+	}
+	created := run(create)
+	effects := created.FileEffects()
+	if !created.Success || !strings.Contains(fmt.Sprint(created.Data), `"ok":true`) || len(effects) != 1 || effects[0].Op != tools.FileCreate || effects[0].Path != "new.txt" {
+		t.Fatalf("create: %+v", created)
+	}
+	existing := run(`emit(call("write", {"path":"new.txt","content":"overwrite"}))`)
+	if !existing.Success || !strings.Contains(fmt.Sprint(existing.Data), `"ok":false`) || len(existing.FileEffects()) != 0 {
+		t.Fatalf("existing path: %+v", existing)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "new.txt")); err != nil || string(got) != "original" {
+		t.Fatalf("file = %q, err = %v", got, err)
+	}
+}

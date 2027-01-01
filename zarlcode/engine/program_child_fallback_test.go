@@ -18,7 +18,7 @@ func TestFallbackExploreProgramWithRootOptIns(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	settings := newMCPSettings(t)
 	for key, value := range map[string]string{
-		prefs.KeyProgramForegroundBash: "on", prefs.KeyProgramEdit: "on", prefs.KeySpawnFallback: "parent",
+		prefs.KeyProgramForegroundBash: "on", prefs.KeySpawnFallback: "parent",
 		prefs.KeySpawnDefaultExploreProvider:   prefs.ActiveModelTarget,
 		prefs.KeySpawnDefaultVerifyProvider:    prefs.ActiveModelTarget,
 		prefs.KeySpawnDefaultImplementProvider: prefs.ActiveModelTarget,
@@ -42,7 +42,7 @@ func TestFallbackExploreProgramWithRootOptIns(t *testing.T) {
 			for _, tool := range req.Tools {
 				if tool.Function.Name == "program" {
 					desc := tool.Function.Description
-					if !strings.Contains(desc, "\n- read(") || strings.Contains(desc, "\n- bash(") || strings.Contains(desc, "\n- edit(") {
+					if !strings.Contains(desc, "\n- read(") || strings.Contains(desc, "\n- bash(") || strings.Contains(desc, "\n- edit(") || strings.Contains(desc, "\n- write(") {
 						t.Errorf("fallback program capabilities: %s", desc)
 					}
 				}
@@ -60,7 +60,7 @@ func TestFallbackExploreProgramWithRootOptIns(t *testing.T) {
 		switch rootRequests {
 		case 1:
 			for _, tool := range req.Tools {
-				if tool.Function.Name == "program" && (!strings.Contains(tool.Function.Description, "\n- bash(") || !strings.Contains(tool.Function.Description, "\n- edit(")) {
+				if tool.Function.Name == "program" && (!strings.Contains(tool.Function.Description, "\n- bash(") || !strings.Contains(tool.Function.Description, "\n- edit(") || !strings.Contains(tool.Function.Description, "\n- write(")) {
 					t.Error("root opt-ins were not active")
 				}
 			}

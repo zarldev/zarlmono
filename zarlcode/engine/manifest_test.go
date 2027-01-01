@@ -60,15 +60,17 @@ func TestManifestInventory(t *testing.T) {
 	live.SetPlanMode(false)
 	var base [32]byte
 	for _, tc := range []struct {
-		name       string
-		bash, edit string
-	}{{"default", "off", "off"}, {"shell", "on", "off"}, {"edit only", "off", "on"}, {"both", "on", "on"}} {
+		name, bash string
+		deny       tools.ToolName
+	}{
+		{name: "default", bash: "off"},
+		{name: "shell", bash: "on"},
+		{name: "deny edit", bash: "off", deny: "edit"},
+		{name: "deny write", bash: "off", deny: "write"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for key, value := range map[string]string{prefs.KeyProgramForegroundBash: tc.bash, prefs.KeyProgramEdit: tc.edit} {
-				if err := settings.Svc.SetSetting(ctx, prefs.ScopeWorkspace, key, value); err != nil {
-					t.Fatal(err)
-				}
-			}
+			setMCPSetting(t, settings, prefs.KeyProgramForegroundBash, tc.bash)
+			ctx := runner.WithToolGate(ctx, func(spec tools.ToolSpec) bool { return spec.Name != tc.deny })
 			ins := live.Inspect(ctx)
 			assertNoInspectionErrors(t, ins)
 			surface := ins.Surface
@@ -95,26 +97,35 @@ func TestManifestInventory(t *testing.T) {
 				if m.Cache.AllowReplay || m.Cache.AllowReuse {
 					t.Errorf("implicit reuse %s", e.Name)
 				}
-				if tc.name == "both" {
+				if tc.name == "shell" {
 					t.Logf("%s kinds=%v direct=%t nested=%t call=%t batch=%t serial=%t schema=%d description=%d", e.Name, m.Kinds, m.Direct, m.Nested, m.Call, m.Batch, m.Serial, e.SchemaBytes, e.DescriptionBytes)
 				}
 			}
-			want := 0
-			if tc.edit == "on" {
-				want++
+			want := 2
+			if tc.deny != "" {
+				want--
 			}
 			if tc.bash == "on" {
 				want++
 			}
-			matches := surface.Filter(tools.KindFilter{Any: []tools.ToolKind{tools.ToolKinds.ANCHORED, tools.ToolKinds.SHELL}, All: []tools.ToolKind{tools.ToolKinds.MUTATION}, Uses: []tools.ToolUsage{tools.ToolUsages.SERIAL, tools.ToolUsages.SINGLE}})
+			matches := surface.Filter(tools.KindFilter{All: []tools.ToolKind{tools.ToolKinds.MUTATION}, Uses: []tools.ToolUsage{tools.ToolUsages.SERIAL, tools.ToolUsages.SINGLE}})
 			if len(matches) != want {
 				t.Fatalf("serial mutation count %d want %d", len(matches), want)
 			}
 			if strings.Contains(ins.PromptSystem, "bash(command)") != (tc.bash == "on") {
 				t.Fatal("shell instructions disagree with manifest")
 			}
-			if strings.Contains(ins.PromptSystem, `call("edit", args)`) != (tc.edit == "on") {
+			if strings.Contains(ins.PromptSystem, `call("edit", args)`) != (tc.deny != "edit") {
 				t.Fatal("edit instructions disagree with manifest")
+			}
+			for _, spec := range ins.Tools {
+				if spec.Name == "program" {
+					for _, name := range []tools.ToolName{"write", "edit"} {
+						if strings.Contains(spec.Description, "\n- "+name.String()+"(") != (tc.deny != name) {
+							t.Errorf("nested %s disagrees with gate", name)
+						}
+					}
+				}
 			}
 			wire, err := json.Marshal(ins.Tools)
 			if err != nil {

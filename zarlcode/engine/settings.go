@@ -533,11 +533,6 @@ func (s *Settings) ProgrammaticTools(ctx context.Context) bool {
 	return s.setting(ctx, prefs.KeyProgrammaticTools, "on") == "on"
 }
 
-// ProgramEdit enables single, guarded anchor edits in root Build scripts.
-func (s *Settings) ProgramEdit(ctx context.Context) bool {
-	return s.setting(ctx, prefs.KeyProgramEdit, "off") == "on"
-}
-
 // ProgramForegroundBash opts into guarded foreground shell calls from program.
 func (s *Settings) ProgramForegroundBash(ctx context.Context) bool {
 	return s.setting(ctx, prefs.KeyProgramForegroundBash, "off") == "on"

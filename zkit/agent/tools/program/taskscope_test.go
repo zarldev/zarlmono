@@ -66,7 +66,7 @@ func TestProgramEnumerationNarrowsTaskScope(t *testing.T) {
 	if err := reg.Register(tools.New(receipt, func(context.Context, struct{}) (string, error) { return "receipt", nil })); err != nil {
 		t.Fatal(err)
 	}
-	ceiling := program.NewManifest(ctx, reg, program.Features{ForegroundBash: true, AnchorEdit: true, ResultGet: true})
+	ceiling := program.NewManifest(ctx, reg, program.Features{ForegroundBash: true, AnchorEdit: true, FileCreate: true, ResultGet: true})
 	src, err := program.NewSource(reg, program.WithManifest(ceiling))
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestProgramEnumerationNarrowsTaskScope(t *testing.T) {
 				if !effective.Enabled("read") || spec.ChangesWorkspace() != tc.root || spec.DispatchBarrier != tc.root || (spec.Access() == tools.WorkspaceAccesses.WRITE) != tc.root {
 					t.Fatalf("program scope: %+v", spec)
 				}
-				for _, name := range []tools.ToolName{"bash", "edit", "result_get"} {
+				for _, name := range []tools.ToolName{"bash", "edit", "write", "result_get"} {
 					if effective.Enabled(name) != tc.root || strings.Contains(spec.Description, "\n- "+name.String()+"(") != tc.root {
 						t.Errorf("%s disagrees with root=%t", name, tc.root)
 					}
@@ -106,7 +106,7 @@ func TestProgramEnumerationNarrowsTaskScope(t *testing.T) {
 					}
 				}
 			}
-			if !found || !direct["bash"] || !direct["edit"] || !direct["result_get"] {
+			if !found || !direct["bash"] || !direct["edit"] || !direct["write"] || !direct["result_get"] {
 				t.Fatalf("direct tools no longer left to host gate: %v", direct)
 			}
 			result, err := src.Execute(tc.ctx, tools.ToolCall{ID: "read", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": `emit(call_many([{"name":"ls"},{"name":"ls"}]))`}})

@@ -177,7 +177,6 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 	enableWeb, enableMCP, enableBackground, enableProgrammatic := true, true, true, true
 	enableComputer, enableOutputRecovery := true, false
 	foregroundBash := l.programForegroundBash
-	anchorEdit := false
 	programParallel := 0
 	if l.settings != nil {
 		sctx := ctx
@@ -188,7 +187,6 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		enableComputer = l.settings.EnableComputer(sctx)
 		enableOutputRecovery = l.settings.ProgramOutputRecovery(sctx)
 		foregroundBash = foregroundBash || l.settings.ProgramForegroundBash(sctx)
-		anchorEdit = l.settings.ProgramEdit(sctx)
 		programParallel = l.settings.ProgrammaticParallelCalls(sctx)
 	}
 	pmArg := l.pm
@@ -349,7 +347,12 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 			}
 		}
 		root := !execution.headless && !execution.delegated
-		manifest := programtools.NewManifest(ctx, reg, programtools.Features{ForegroundBash: root && foregroundBash, AnchorEdit: root && anchorEdit, ResultGet: root && durable})
+		manifest := programtools.NewManifest(ctx, reg, programtools.Features{
+			ForegroundBash: root && foregroundBash,
+			AnchorEdit:     root,
+			FileCreate:     root,
+			ResultGet:      root && durable,
+		})
 		programSource, err := programtools.NewSource(guarded,
 			programtools.WithManifest(manifest),
 			programtools.WithLimits(programLimits),
@@ -363,8 +366,8 @@ func (l *LiveRunner) source(ctx context.Context, webSearch tools.Tool, execution
 		// Program is synthetic and was added after the ordinary source was
 		// guarded. Guard only its outer boundary with a fresh chain; direct tools
 		// keep using the original chain, while nested program calls re-enter it.
-		// The synthetic wrapper reserves exclusive access when shell is enabled,
-		// but only the inner chain sees update_plan and the actual bash command.
+		// The synthetic wrapper reserves exclusive access for file or shell calls,
+		// but only the inner chain sees update_plan and the actual operation.
 		// Enforce plan-first there, not against an unrelated empty plan ledger.
 		boundaryDeps := deps
 		boundaryDeps.PlanFirst = false

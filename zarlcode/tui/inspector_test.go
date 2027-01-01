@@ -65,8 +65,15 @@ func TestInspectorManifestFilters(t *testing.T) {
 		ui.Update(tea.KeyPressMsg{Code: 'f'})
 	}
 	view = ansi.Strip(ui.View().Content)
-	if !strings.Contains(view, "serial calls · 1/") || !strings.Contains(view, "bash · direct advertised, nested eligible, single call, ordered call_many, serial, nested root only") {
-		t.Fatalf("incorrect serial filter:\n%s", view)
+	for _, want := range []string{
+		"serial calls · 3/",
+		"bash · direct advertised, nested eligible, single call, ordered call_many, serial, nested root only",
+		"edit · direct advertised, nested eligible, single call, no batch, serial, nested root only",
+		"write · direct advertised, nested eligible, single call, no batch, serial, nested root only",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("serial filter missing %q:\n%s", want, view)
+		}
 	}
 }
 

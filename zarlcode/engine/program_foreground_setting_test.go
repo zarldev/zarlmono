@@ -52,8 +52,14 @@ func TestProgramForegroundBashSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, spec := range live.Inspect(ctx).Tools {
-		if spec.Name == "program" && (spec.AffectsWorkspace || strings.Contains(spec.Description, "bash(command")) {
+		if spec.Name != "program" {
+			continue
+		}
+		if strings.Contains(spec.Description, "\n- bash(") {
 			t.Fatal("workspace override did not withdraw nested shell")
+		}
+		if !spec.AffectsWorkspace || !strings.Contains(spec.Description, "\n- write(") {
+			t.Fatal("shell override also withdrew file changes")
 		}
 	}
 }

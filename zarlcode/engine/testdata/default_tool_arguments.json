@@ -551,10 +551,11 @@
           "script"
         ],
         "type": "object"
-      }
+      },
+      "affects_workspace": true
     },
     "scope_paths": null,
-    "dispatch_barrier": false
+    "dispatch_barrier": true
   },
   {
     "spec": {
