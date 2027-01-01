@@ -67,12 +67,12 @@ func nativePreview(root string) error {
 		}
 	}))
 	defer local.Close()
-	store, err := db.Open(context.Background(), filepath.Join(root, "state.db"))
+	app := application.New(application.Options{Name: "zarlcode preview fixture"})
+	store, err := db.Open(app.Context(), filepath.Join(root, "state.db"))
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	app := application.New(application.Options{Name: "zarlcode preview fixture"})
 	content := window.Retained(func() (*window.View, error) {
 		v, err := ui.NewSessions(session.Launch{Root: root, Store: store}, "preview fixture", "")
 		if err != nil {
