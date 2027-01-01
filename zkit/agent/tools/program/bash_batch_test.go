@@ -3,6 +3,7 @@ package program_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,54 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProgramPollsManagedProcessOutput(t *testing.T) {
+	ws, err := code.NewWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	pm := code.NewProcessManager(ws)
+	t.Cleanup(func() { pm.Close(context.WithoutCancel(t.Context())) })
+	reg := tools.NewRegistry()
+	coderunner.RegisterStandardTools(reg, ws, pm)
+	manifest := program.NewManifest(t.Context(), reg, program.Features{ForegroundBash: true})
+	src, err := program.NewSource(reg, program.WithManifest(manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := pm.StartProcessContext(t.Context(), `printf 'old\napi_key=firstsecretvalue\n'; echo 'api_key=secondsecretvalue' >&2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.Wait(id); err != nil {
+		t.Fatal(err)
+	}
+	const script = `
+first = call('bash_output', {'process_id':%q, 'max_lines':1})
+if not first['ok']:
+    emit(first['error'])
+else:
+    snap = first['data']
+    args = {'process_id':snap['process_id'], 'stdout_cursor':snap['stdout_cursor'],
+            'stderr_cursor':snap['stderr_cursor'], 'output':'json'}
+    more = call_many([{'name':'bash_output', 'args':args}])[0]
+    redacted = ['api_key=[REDACTED]']
+    emit(not snap['running'] and snap['exit_code'] == 0 and
+         snap['stdout'] == redacted and snap['stderr'] == redacted and
+         more['ok'] and not more['data']['stdout'] and not more['data']['stderr'])`
+	res, err := src.Execute(t.Context(), tools.ToolCall{ID: "poll", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": fmt.Sprintf(script, id)}})
+	if err != nil || !res.Success || res.Data.(program.Result).Output != true {
+		t.Fatalf("nested poll: %v, %v", res, err)
+	}
+	direct, err := src.Execute(t.Context(), tools.ToolCall{ID: "direct", ToolName: code.ToolNameBashOutput, Arguments: tools.ToolParameters{"process_id": id}})
+	if err != nil || !direct.Success {
+		t.Fatalf("direct poll: %v, %v", direct, err)
+	}
+	if _, ok := direct.Data.(code.BashOutputResult); !ok {
+		t.Fatalf("direct poll data: got %T, want code.BashOutputResult", direct.Data)
 	}
 }
 

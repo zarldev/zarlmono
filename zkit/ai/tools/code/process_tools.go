@@ -47,8 +47,11 @@ func NewBashOutputTool(m *ProcessManager) *BashOutputTool { return &BashOutputTo
 // stdout/stderr cursors, max_lines, and a labeled|json output enum;
 // polling never mutates.
 func (*BashOutputTool) Definition() tools.ToolSpec {
+	manifest := tools.ReadManifest(tools.ToolKinds.PROCESS)
+	manifest.Direct = true
+	manifest.Example = "Poll a direct background bash process. Data is a snapshot with running, exit_code, stdout, stderr and both cursors."
 	return tools.ToolSpec{
-		Manifest:        tools.DirectManifest(tools.ToolKinds.PROCESS, tools.ToolKinds.INSPECTION),
+		Manifest:        manifest,
 		Name:            ToolNameBashOutput,
 		WorkspaceAccess: tools.WorkspaceAccesses.READ,
 		Description: "Poll a background process for new stdout/stderr lines since the last cursor. " +
@@ -62,7 +65,7 @@ func (*BashOutputTool) Definition() tools.ToolSpec {
 	}
 }
 
-// BashOutputResult is bash_output's structured Data: the polled snapshot
+// BashOutputResult is a direct bash_output call's structured Data: the polled snapshot
 // plus the requested output mode. A consumer renders from Snapshot
 // directly; the model sees String(): labelled sections or the JSON
 // snapshot, per Output.
@@ -77,9 +80,7 @@ type BashOutputResult struct {
 // command that prints a token) doesn't bypass redaction on its way into the
 // conversation history.
 func (r BashOutputResult) String() string {
-	snap := r.Snapshot
-	snap.Stdout = redactLines(snap.Stdout)
-	snap.Stderr = redactLines(snap.Stderr)
+	snap := r.Snapshot.redacted()
 	if r.Output == tools.OutputJSON {
 		b, err := json.Marshal(snap)
 		if err != nil {
@@ -88,6 +89,12 @@ func (r BashOutputResult) String() string {
 		return string(b)
 	}
 	return renderBashOutputLabeled(snap)
+}
+
+func (s OutputSnapshot) redacted() OutputSnapshot {
+	s.Stdout = redactLines(s.Stdout)
+	s.Stderr = redactLines(s.Stderr)
+	return s
 }
 
 // redactLines returns a redacted copy of lines (the input slice is not
@@ -124,9 +131,9 @@ func pollBashOutput(mgr *ProcessManager, args BashOutputArgs) (OutputSnapshot, e
 // Execute requires process_id, defaults max_lines to 1000, and reads
 // the incremental snapshot from the process manager at the supplied
 // cursors (negative cursors read from the start; unknown ids are
-// NotFound). The result's String() redacts secrets line by line before
-// the model sees the output.
-func (t *BashOutputTool) Execute(_ context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
+// NotFound). Nested calls serialize Data without calling String, so they
+// receive the redacted snapshot rather than the direct rendering wrapper.
+func (t *BashOutputTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.ToolResult, error) {
 	args, derr := tools.DecodeArgs[BashOutputArgs](call.Arguments)
 	if derr != nil {
 		return tools.Failure(call.ID, derr), nil
@@ -134,6 +141,9 @@ func (t *BashOutputTool) Execute(_ context.Context, call tools.ToolCall) (*tools
 	snap, err := pollBashOutput(t.mgr, args)
 	if err != nil {
 		return tools.Failure(call.ID, err), nil
+	}
+	if tools.ToolUsageFromContext(ctx) != tools.ToolUsages.DIRECT {
+		return tools.Success(call.ID, snap.redacted()), nil
 	}
 	return tools.Success(call.ID, BashOutputResult{Snapshot: snap, Output: args.Output.Resolve()}), nil
 }
