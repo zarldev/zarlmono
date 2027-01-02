@@ -11,12 +11,12 @@
     "test:install:ci": "playwright install --with-deps chromium"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.43.3",
-    "astro": "7.5.3"
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.5"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.66.0"
+    "@playwright/test": "1.66.1"
   },
   "overrides": {
     "postcss-nested@6.2.0": {
