@@ -3,13 +3,13 @@ module github.com/zarldev/zarlmono/zarlcode
 go 1.27.5
 
 require (
-	charm.land/bubbletea/v2 v2.4.1
-	charm.land/glamour/v2 v2.1.0
-	charm.land/lipgloss/v2 v2.1.1
+	charm.land/bubbletea/v2 v2.4.2
+	charm.land/glamour/v2 v2.3.0
+	charm.land/lipgloss/v2 v2.1.2
 	github.com/atotto/clipboard v0.1.4
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
-	github.com/charmbracelet/x/ansi v0.12.2
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229025949-248a43a2084f
+	github.com/charmbracelet/x/ansi v0.12.4
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
@@ -26,8 +26,7 @@ require (
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.8 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
-	github.com/alecthomas/chroma/v2 v2.27.0 // indirect
-	github.com/alecthomas/repr v0.5.4 // indirect
+	github.com/alecthomas/chroma/v3 v3.0.0 // indirect
 	github.com/anthropics/anthropic-sdk-go v1.82.0 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.49.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.29 // indirect
