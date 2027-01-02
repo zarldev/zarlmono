@@ -9,7 +9,7 @@ go 1.27.5
 require (
 	github.com/google/uuid v1.6.0
 	github.com/joho/godotenv v1.5.1
-	github.com/parquet-go/parquet-go v0.34.1
+	github.com/parquet-go/parquet-go v0.34.2
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/zarldev/zarlmono/zarlcode v0.27.0
 	github.com/zarldev/zarlmono/zkit v0.27.0
@@ -31,10 +31,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.6 // indirect
 	github.com/aws/smithy-go v1.28.12 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
-	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
+	github.com/bmatcuk/doublestar/v4 v4.10.9 // indirect
 	github.com/buger/jsonparser v1.6.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/charmbracelet/x/ansi v0.12.2 // indirect
+	github.com/charmbracelet/x/ansi v0.12.4 // indirect
 	github.com/chromedp/cdproto v0.162.7 // indirect
 	github.com/chromedp/chromedp v0.25.0 // indirect
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
