@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	programtools "github.com/zarldev/zarlmono/zkit/agent/tools/program"
+	"github.com/zarldev/zarlmono/zkit/ai/tools"
 )
 
 // ToolArgHint derives the short argument from already redacted parameters.
@@ -113,6 +114,14 @@ func stringArg(values map[string]any, key string) string {
 }
 
 func programArgHint(params map[string]any) string {
+	if entries, ok := params["calls"].([]any); ok && len(entries) != 0 {
+		var inspection programtools.Inspection
+		for _, entry := range entries {
+			item, _ := entry.(map[string]any)
+			inspection.Calls = append(inspection.Calls, programtools.InspectedCall{Name: tools.ToolName(stringArg(item, "name"))})
+		}
+		return programInspectionHint(inspection)
+	}
 	script, ok := params["script"].(string)
 	if !ok || strings.TrimSpace(script) == "" {
 		return ""

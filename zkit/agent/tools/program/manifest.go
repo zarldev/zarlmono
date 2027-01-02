@@ -108,6 +108,9 @@ func (c Capability) restrict(spec tools.ToolSpec) Capability {
 
 func (c Capability) admit(ctx context.Context, nc nestedCall) *tools.Error {
 	if !c.Allows(tools.ToolUsages.NESTED) || (!nc.Batch && !c.Allows(tools.ToolUsages.SINGLE)) {
+		if nc.Name == code.ToolNameBash {
+			return tools.Permission(op, `tool "bash" is not allowed from program; use standalone bash only if offered in this mode`)
+		}
 		return tools.Permission(op, fmt.Sprintf("tool %q is not allowed from program", nc.Name))
 	}
 	if nc.Batch && !c.Allows(tools.ToolUsages.BATCH) {

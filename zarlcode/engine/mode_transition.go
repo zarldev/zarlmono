@@ -4,19 +4,24 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/spawn"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
+	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 	"github.com/zarldev/zarlmono/zkit/options"
 )
 
 // ToolNameSetMode requests an automatic workflow transition at the next request.
 const ToolNameSetMode tools.ToolName = "set_mode"
 
-const modePlan = "plan"
+const (
+	modePlan              = "plan"
+	planBackgroundWarning = "Plan governs new actions only; existing managed background processes are not stopped and may still write."
+)
 
 // WithReadOnlyTasks fixes an inspect-only authority ceiling for this live runner.
 // Neither autonomous transitions nor manual mode changes can remove it. Plan
@@ -51,9 +56,10 @@ type modeRequest struct {
 }
 
 type pendingMode struct {
-	plan       bool
-	reason     string
-	generation uint64
+	plan              bool
+	reason            string
+	generation        uint64
+	existingProcesses []code.ProcessID
 }
 
 // modeTransition is owned by one turn. Children may borrow the parent's runner,
@@ -109,13 +115,21 @@ func (m *modeTransition) request(ctx context.Context, args modeRequest) (string,
 	if m.changes >= 4 {
 		return "", tools.Budget(string(ToolNameSetMode), "four mode changes already applied; finish in the current mode")
 	}
-	// Background processes outlive dispatch. Do not announce Plan while a prior
-	// shell may still be writing. The model can stop/join them and retry in Build.
-	if plan && m.backgroundRunning() {
-		return "", tools.Permission(string(ToolNameSetMode), "stop running background processes before entering Plan")
+	pending := &pendingMode{plan: plan, reason: args.Reason, generation: m.generation}
+	if plan {
+		// Only processes already running at acceptance may carry on into Plan.
+		for _, p := range m.backgroundProcesses() {
+			if p.Running {
+				pending.existingProcesses = append(pending.existingProcesses, p.ID)
+			}
+		}
 	}
-	m.pending = &pendingMode{plan: plan, reason: args.Reason, generation: m.generation}
-	return "transition pending; remaining calls in this batch are refused; reissue them after the automatic next request", nil
+	m.pending = pending
+	result := "transition pending; remaining calls in this batch are refused; reissue them after the automatic next request"
+	if len(pending.existingProcesses) > 0 {
+		result += ". " + planBackgroundWarning
+	}
+	return result, nil
 }
 
 func (m *modeTransition) beforeCatalogue(ctx context.Context) error {
@@ -156,18 +170,30 @@ func (m *modeTransition) apply(ctx context.Context) error {
 	m.live.mu.Lock()
 	var event *ModeChanged
 	if p := m.pending; p != nil && p.generation == m.live.modeGeneration {
-		// A child may have started a background process while settling. Such
-		// processes belong to the application, not the turn, and cannot be joined
-		// by the spawn group. Fail closed rather than publish a false downgrade.
-		if p.plan && m.backgroundRunning() {
-			m.live.mu.Unlock()
-			m.mu.Unlock()
-			return tools.Permission(string(ToolNameSetMode), "background process still running after children settled; remain in Build")
+		reason := p.reason
+		if p.plan {
+			// A settling child may have started a process that outlives it.
+			// Do not apply Plan while any newly started process is still running.
+			existingRunning := false
+			for _, proc := range m.backgroundProcesses() {
+				if !proc.Running {
+					continue
+				}
+				if !slices.Contains(p.existingProcesses, proc.ID) {
+					m.live.mu.Unlock()
+					m.mu.Unlock()
+					return tools.Permission(string(ToolNameSetMode), "new background process still running after children settled; remain in Build")
+				}
+				existingRunning = true
+			}
+			if existingRunning {
+				reason += " — " + planBackgroundWarning
+			}
 		}
 		m.live.target.Plan = p.plan
 		m.live.modeGeneration++
 		m.changes++
-		event = &ModeChanged{TaskID: string(m.taskID), Plan: p.plan, Reason: p.reason, Generation: m.live.modeGeneration}
+		event = &ModeChanged{TaskID: string(m.taskID), Plan: p.plan, Reason: reason, Generation: m.live.modeGeneration}
 	}
 	m.pending = nil
 	m.generation = m.live.modeGeneration
@@ -181,16 +207,12 @@ func (m *modeTransition) apply(ctx context.Context) error {
 	return nil
 }
 
-func (m *modeTransition) backgroundRunning() bool {
+// backgroundProcesses snapshots the application-owned manager while m.live.mu is held.
+func (m *modeTransition) backgroundProcesses() []code.ProcessInfo {
 	if m.live.pm == nil {
-		return false
+		return nil
 	}
-	for _, p := range m.live.pm.List() {
-		if p.Running {
-			return true
-		}
-	}
-	return false
+	return m.live.pm.List()
 }
 
 type modeControlSource struct {

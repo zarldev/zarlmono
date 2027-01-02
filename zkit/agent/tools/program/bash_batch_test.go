@@ -14,9 +14,10 @@ import (
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
+	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
+func shellBatchSource(t *testing.T, enabled bool, opts ...options.Option[program.Source]) (*program.Source, string) {
 	t.Helper()
 	root := t.TempDir()
 	ws, err := code.NewWorkspace(root)
@@ -27,7 +28,7 @@ func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
 	reg := tools.NewRegistry()
 	coderunner.RegisterStandardTools(reg, ws, nil)
 	manifest := program.NewManifest(t.Context(), reg, program.Features{ForegroundBash: enabled, AnchorEdit: true})
-	src, err := program.NewSource(reg, program.WithManifest(manifest))
+	src, err := program.NewSource(reg, append([]options.Option[program.Source]{program.WithManifest(manifest)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,18 +83,15 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 					t.Fatalf("unexpected shell guidance for %s: %s", tc.name, description)
 				}
 			}
-			_, example, found := strings.Cut(description, "Ordered batch example:\n")
-			if found != (tc.wantCalls > 0) || strings.Contains(description, "'name':'bash'") != found {
-				t.Fatalf("example disagrees with roster or budget: %s", description)
-			}
-			if !found {
+			if tc.wantCalls == 0 {
 				return
 			}
-			script, _, _ := strings.Cut(example, "\nMax ")
-			if strings.Count(script, "call_many(") != 1 || strings.Count(script, "'name':'bash'") != 2 {
-				t.Fatalf("want two shell checks in one batch: %s", script)
+			calls := []program.BatchCall{{Name: "bash", Args: tools.ToolParameters{"command": "pwd"}}}
+			if tc.wantCalls == 3 {
+				calls = append(calls, program.BatchCall{Name: "read", Args: tools.ToolParameters{"path": "go.mod", "limit": 10}})
 			}
-			res, err := src.Execute(t.Context(), tools.ToolCall{ID: "example", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+			calls = append(calls, program.BatchCall{Name: "bash", Args: tools.ToolParameters{"command": "git --version"}})
+			res, err := src.Execute(t.Context(), tools.ToolCall{ID: "example", ToolName: program.ToolName, Arguments: tools.ToolParameters{"calls": calls}})
 			if err != nil || !res.Success {
 				t.Fatalf("shell example: %v, %v", res, err)
 			}
@@ -103,8 +101,9 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 				t.Fatalf("want %d ordered calls, got %+v", tc.wantCalls, got)
 			}
 			for _, index := range []int{0, len(output) - 1} {
-				text, ok := output[index].(string)
-				if !ok || !strings.HasSuffix(strings.TrimSpace(text), "[exit 0]") {
+				row := output[index].(map[string]any)
+				text, ok := row["data"].(string)
+				if !ok || row["ok"] != true || !strings.HasSuffix(strings.TrimSpace(text), "[exit 0]") {
 					t.Fatalf("command %d: %v", index, output[index])
 				}
 			}

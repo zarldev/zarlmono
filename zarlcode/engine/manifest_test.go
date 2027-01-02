@@ -133,6 +133,7 @@ func TestProgramMultiCommandWire(t *testing.T) {
 		profile engine.PromptProfile
 		script  string
 	}{
+		{name: "structured ordered batch", profile: engine.PromptProfiles.LEAN, script: `{"calls":[{"name":"bash","args":{"command":"printf first"}},{"name":"bash","args":{"command":"printf second"}}]}`},
 		{name: "compact ordered batch", profile: engine.PromptProfiles.LEAN, script: `{"script":"emit(call_many([{'name':'bash','args':{'command':c}} for c in ['printf first','printf second']]))"}`},
 		{name: "standard sequential helpers", profile: engine.PromptProfiles.STANDARD, script: `{"script":"emit([bash(c)['data'] for c in ['printf first', 'printf second']])"}`},
 	} {
@@ -158,14 +159,14 @@ func testProgramMultiCommandWire(t *testing.T, profile engine.PromptProfile, scr
 			if !requestHasTool(req, "program") || !requestHasTool(req, "bash") {
 				t.Error("expected direct shell and program on the wire")
 			}
-			if len(req.Messages) == 0 || !strings.Contains(req.Messages[0].Content, "prefer one `call_many` for independent foreground checks") {
+			if len(req.Messages) == 0 || !strings.Contains(req.Messages[0].Content, "prefer one `calls` batch for independent foreground checks") {
 				t.Error("missing ordered shell routing in system prompt")
 			}
 			for _, tool := range req.Tools {
 				if tool.Function.Name == "program" {
 					desc := tool.Function.Description
-					if !strings.Contains(desc, "Ordered batch example:") || strings.Count(desc, "'name':'bash'") != 2 ||
-						!strings.Contains(desc, "'name':'read'") || strings.Contains(desc, "emit([bash(") ||
+					if !strings.Contains(desc, "- bash(") || !strings.Contains(desc, "- read(") ||
+						!strings.Contains(desc, "entire list in order") || strings.Contains(desc, "emit([bash(") ||
 						strings.Contains(desc, "single-call") || strings.Contains(desc, "background?") {
 						t.Error("misleading program guidance")
 					}
