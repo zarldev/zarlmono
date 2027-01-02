@@ -155,6 +155,113 @@ func TestAutonomousModesContinueOneTask(t *testing.T) {
 	}
 }
 
+func TestAutonomousPlanPreservesExistingBackgroundProcess(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	ws, err := code.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := code.NewProcessManager(ws)
+	t.Cleanup(func() { pm.Close(context.WithoutCancel(t.Context())) })
+	id, err := pm.StartProcessContext(t.Context(), "exec sleep 60")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	requests := 0
+	sink := &modeControlSink{}
+	provider := modeProvider(func(_ context.Context, req llm.CompletionRequest) llm.CompletionStream {
+		requests++
+		switch requests {
+		case 1:
+			assertModeRequest(t, req, false)
+			return modeCalls(modeCall("plan", "plan"))
+		case 2:
+			assertModeRequest(t, req, true)
+			if result := modeResult(req.Messages, "plan"); !strings.Contains(result, "may still write") {
+				t.Errorf("set_mode result did not disclose ongoing writes: %q", result)
+			}
+			return modeCalls(
+				namedModeCall("write", "write", `{"path":"ordinary.txt","content":"denied"}`),
+				namedModeCall("bash", "bash", `{"command":"sleep 60","background":true}`),
+			)
+		default:
+			for _, id := range []string{"write", "bash"} {
+				if result := modeResult(req.Messages, id); !strings.Contains(result, "not callable in PLAN mode") {
+					t.Errorf("%s result did not enforce Plan: %q", id, result)
+				}
+			}
+			return modeCalls()
+		}
+	})
+	live := modeLive(t, root, provider, engine.WithProcessManager(pm), engine.WithLiveSink(sink))
+	if err := live.RunTurn(t.Context(), "Investigate while the preview is running."); err != nil {
+		t.Fatal(err)
+	}
+	if mode := live.AppliedMode(); requests != 3 || !mode.Plan || mode.Generation != 1 {
+		t.Errorf("requests=%d mode=%+v, want three requests and one change to Plan", requests, mode)
+	}
+	if len(sink.changes) != 1 || !sink.changes[0].Plan || !strings.Contains(sink.changes[0].Reason, "may still write") {
+		t.Errorf("mode changes=%+v, want Plan with an ongoing-writes warning", sink.changes)
+	}
+	if processes := live.ProcessList(); len(processes) != 1 || processes[0].ID != id || !processes[0].Running {
+		t.Errorf("processes=%+v, want only original process %s still running", processes, id)
+	}
+	if _, err := os.Stat(filepath.Join(root, "ordinary.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat ordinary.txt after Plan dispatch: %v, want not exist", err)
+	}
+}
+
+func TestAutonomousPlanRejectsNewBackgroundProcess(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	ws, err := code.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := code.NewProcessManager(ws)
+	t.Cleanup(func() { pm.Close(context.WithoutCancel(t.Context())) })
+	existingID, err := pm.StartProcessContext(t.Context(), "exec sleep 60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newID code.ProcessID
+	sink := &modeControlSink{finished: func(e runner.ToolCompleted) {
+		if e.ToolName == string(engine.ToolNameSetMode) {
+			// Start after set_mode has accepted the request but before it can apply.
+			started, err := pm.StartProcessContext(t.Context(), "exec sleep 60")
+			if err != nil {
+				t.Error(err)
+			}
+			newID = started
+		}
+	}}
+	requests := 0
+	provider := modeProvider(func(_ context.Context, _ llm.CompletionRequest) llm.CompletionStream {
+		requests++
+		if requests == 1 {
+			return modeCalls(modeCall("plan", "plan"))
+		}
+		return modeCalls()
+	})
+	live := modeLive(t, root, provider, engine.WithProcessManager(pm), engine.WithLiveSink(sink))
+	res := live.RunHeadless(t.Context(), "Investigate after current work settles.", 3)
+	var toolErr *tools.Error
+	if !errors.As(res.Err, &toolErr) || toolErr.Kind != tools.Kinds.PERMISSION || toolErr.Op != string(engine.ToolNameSetMode) {
+		t.Fatalf("result error=%v, want set_mode permission error", res.Err)
+	}
+	if mode := live.AppliedMode(); requests != 1 || mode.Plan || mode.Generation != 0 || len(sink.changes) != 0 {
+		t.Errorf("requests=%d mode=%+v changes=%+v, want no change from Build", requests, mode, sink.changes)
+	}
+	for _, id := range []code.ProcessID{existingID, newID} {
+		proc, err := pm.Info(id)
+		if err != nil || !proc.Running {
+			t.Errorf("process %s: %+v, err=%v; want still running", id, proc, err)
+		}
+	}
+}
+
 func TestModeCeilingAndNestedControl(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
