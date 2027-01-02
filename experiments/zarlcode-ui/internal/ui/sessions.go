@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	f "github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/window"
@@ -632,7 +633,7 @@ func (c *chats) projectHistory() {
 	entries := make([]ActivityEntry, t.Len())
 	for i := range entries {
 		entries[i].Who, entries[i].Text = t.Message(i)
-		if entries[i].Who == "tool" {
+		if entries[i].Who == "tool" || entries[i].Who == "control failure" {
 			entries[i].ID = t.CallAt(i)
 			if entries[i].ID != 0 {
 				entries[i].Call = t.Tool(entries[i].ID)
@@ -725,7 +726,13 @@ func (c *chats) projectHistory() {
 			}
 		case "control failure":
 			flushBlock()
-			c.lines = append(c.lines, line{text: "Control failed · " + friendlyName(e.Text) + " · inspect", controlID: t.CallAt(i), heading: true, tint: salmon})
+			text := "↗ " + friendlyName(e.Text) + " failed"
+			if reason := strings.Join(strings.Fields(ansi.Strip(e.Call.Failure)), " "); reason != "" {
+				text += ": " + reason
+			}
+			for part := range strings.SplitSeq(ansi.Wrap(text, c.columns, ""), "\n") {
+				c.lines = append(c.lines, line{text: part, controlID: e.ID, heading: true, tint: salmon})
+			}
 		default:
 			flushBlock()
 			if e.Who == "you" && len(c.lines) > 0 {

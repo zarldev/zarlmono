@@ -341,7 +341,8 @@ func (c *chats) syncInspector() {
 			}
 		}
 	}
-	i.tool.Set(tools && t.LatestCall() != 0)
+	// A pinned control can be the only call; controls don't advance LatestCall.
+	i.tool.Set(tools && (s.pinned != 0 || t.LatestCall() != 0))
 	i.files.Set(files && t.FileCount() > 0)
 	gitFiles := s.tab == InspectorTabs.GIT && !i.comparing && len(i.entries) > 0
 	i.canToggle.Set(i.files.Get() || gitFiles)
