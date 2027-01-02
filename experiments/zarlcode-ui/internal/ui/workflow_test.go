@@ -22,6 +22,7 @@ const workflowReason = "Collect evidence first and compare the two approaches be
 
 type workflowFixture struct {
 	runFixture
+	reason    string
 	requested bool
 }
 
@@ -32,13 +33,35 @@ func (m *workflowFixture) Complete(ctx context.Context, req llm.CompletionReques
 	m.requested = true
 	return func(yield func(llm.CompletionChunk, error) bool) {
 		yield(llm.CompletionChunk{ToolCalls: []llm.ToolCall{{ID: "set-plan", Type: "function", Function: llm.ToolCallFunction{
-			Name: "set_mode", Arguments: `{"mode":"plan","reason":"` + workflowReason + `"}`,
+			Name: "set_mode", Arguments: `{"mode":"plan","reason":"` + m.reason + `"}`,
 		}}}}, nil)
 	}
 }
 
+func TestWorkflowFailureShowsReasonAndOpensCall(t *testing.T) {
+	s := openScreen(t, sessionLaunch(t, &workflowFixture{reason: ""}))
+	s.click("start-prompt")
+	s.v.UI.TextInput("Review the two approaches")
+	s.frames(2)
+	s.click("start-new")
+	s.wait()
+
+	if got := s.text("workflow-mode"); got != "Build" {
+		t.Fatalf("mode after rejected change = %q, want Build", got)
+	}
+	got := strings.Join(strings.Fields(s.accessible()), " ")
+	if !strings.Contains(got, "reason must contain") || strings.Contains(got, "set mode · inspect") {
+		t.Fatalf("expected the rejection reason in the conversation: %s", got)
+	}
+	clickNamedRow(t, s, "↗ set mode failed")
+	s.click("inspect-input")
+	if got := s.accessible(); !strings.Contains(got, "plan") {
+		t.Fatalf("missing requested mode in failed call input: %s", got)
+	}
+}
+
 func TestWorkflowHarnessChangeAndRestore(t *testing.T) {
-	launch := sessionLaunch(t, &workflowFixture{})
+	launch := sessionLaunch(t, &workflowFixture{reason: workflowReason})
 	settings, _, err := launch.Prepare(t.Context(), launch.Root)
 	if err != nil {
 		t.Fatal(err)
