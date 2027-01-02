@@ -10,6 +10,7 @@ import (
 
 	f "github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/zarldev/zarlmono/zarlcode/prefs"
+	"github.com/zarldev/zarlmono/zkit/agent/runner"
 	"github.com/zarldev/zarlmono/zkit/ai/llm"
 )
 
@@ -195,6 +196,31 @@ func (m *batchFixture) Complete(_ context.Context, _ llm.CompletionRequest) llm.
 			return
 		}
 		yield(llm.CompletionChunk{ToolCalls: []llm.ToolCall{{ID: "batch", Type: "function", Function: llm.ToolCallFunction{Name: "program", Arguments: args}}}}, nil)
+	}
+}
+
+func TestActivityReportsUndispatchedCommands(t *testing.T) {
+	if _, ok := any(runner.ToolFailed{}).(interface{ NestedCallSkipped() bool }); !ok {
+		t.Skip("standalone runner lacks nested dispatch measurements")
+	}
+	const args = `{"script":"emit(call_many([{'name':'bash','args':{'command':'pwd','timeout_seconds':180}},{'name':'bash','args':{'command':'git status'}}]))"}`
+	launch := sessionLaunch(t, &batchFixture{firstArgs: args})
+	settings, _, err := launch.Prepare(t.Context(), launch.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Svc.SetSetting(t.Context(), prefs.ScopeWorkspace, prefs.KeyProgramForegroundBash, "on"); err != nil {
+		t.Fatal(err)
+	}
+	s := openScreen(t, launch)
+	s.click("start-prompt")
+	s.v.UI.TextInput("Check the workspace")
+	s.frames(2)
+	s.click("start-new")
+	s.wait()
+	got := strings.Join(strings.Fields(s.accessible()), " ")
+	if !strings.Contains(got, "program failed · 2 skipped") || !strings.Contains(got, "git status · skipped") || strings.Contains(got, "2 failed") {
+		t.Fatalf("expected a failed program and two skipped commands: %s", got)
 	}
 }
 

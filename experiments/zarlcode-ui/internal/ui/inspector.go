@@ -256,6 +256,8 @@ func callState(call session.Call) ActivityState {
 	switch {
 	case !call.Done:
 		return ActivityStates.RUNNING
+	case call.SkipReason != "":
+		return ActivityStates.SKIPPED
 	case callFailed(call):
 		return ActivityStates.FAILED
 	case call.Process != "":

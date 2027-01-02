@@ -12,4 +12,5 @@ const (
 	done                            // done
 	failed                          // failed
 	background                      // background
+	skipped                         // skipped
 )

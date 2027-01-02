@@ -184,7 +184,7 @@ func (c *chats) paintLine(r *f.Renderer, index int, b f.Rect, state f.VirtualRow
 			outcome = c.inspector.groups[l.call].Status
 		}
 		l.tint = steel
-		if outcome == ActivityStates.FAILED || outcome == ActivityStates.RUNNING {
+		if outcome == ActivityStates.FAILED || outcome == ActivityStates.RUNNING || outcome == ActivityStates.SKIPPED {
 			l.tint = visualStatus(outcome).Color
 		} else if l.section != "" {
 			l.tint = ink

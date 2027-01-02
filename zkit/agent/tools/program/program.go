@@ -70,7 +70,8 @@ type Limits struct {
 	MaxParallelCalls   int
 	MaxToolResultBytes int
 	MaxOutputBytes     int
-	Timeout            time.Duration
+	// Timeout is the wall-time budget shared by the script and its nested calls.
+	Timeout time.Duration
 }
 
 // Policy decides whether a currently visible inner tool may be called from a
@@ -246,7 +247,7 @@ const grepGuidance = `Grep data: Hits=[{file,line,text}], Truncated. Regex: r'\s
 
 func (t programTool) Definition() tools.ToolSpec {
 	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })
-	description := nestedToolDescription(t.allowed, writes, t.source.limits.MaxToolCalls)
+	description := nestedToolDescription(t.allowed, writes, t.source.limits)
 	return tools.ToolSpec{
 		Manifest:         tools.DirectManifest(tools.ToolKinds.INTERPRETER, tools.ToolKinds.ORCHESTRATION),
 		Name:             ToolName,
@@ -257,14 +258,15 @@ func (t programTool) Definition() tools.ToolSpec {
 	}
 }
 
-func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) string {
+func nestedToolDescription(specs []tools.ToolSpec, writes bool, limits Limits) string {
 	intro := "Bounded Starlark."
-	limits := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
+	restrictions := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
 	if writes {
-		limits = "No imports, independent I/O, MCP, spawn or recursion."
+		restrictions = "No imports, independent I/O, MCP, spawn or recursion."
 	}
+	budget := fmt.Sprintf("Max %d calls; %gs shared wall time.", limits.MaxToolCalls, limits.Timeout.Seconds())
 	if len(specs) == 0 {
-		return intro + programBody + limits
+		return intro + programBody + budget + " " + restrictions
 	}
 	specs = slices.Clone(specs)
 	slices.SortFunc(specs, func(a, b tools.ToolSpec) int {
@@ -284,22 +286,26 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 		}
 	}
 	switch {
-	case shell && maxCalls >= 2:
-		b.WriteString("Prefer one call_many for independent foreground checks, one entry per command. Bash orders the list.\nOrdered batch example:\n")
+	case shell && limits.MaxToolCalls >= 2:
+		b.WriteString("Batch short independent checks, one entry per command.\nOrdered batch example:\n")
 		b.WriteString(`rs=call_many([{'name':'bash','args':{'command':'pwd'}},`)
-		if read && maxCalls >= 3 {
+		if read && limits.MaxToolCalls >= 3 {
 			b.WriteString(`{'name':'read','args':{'path':'go.mod','limit':10}},`)
 		}
 		b.WriteString(`{'name':'bash','args':{'command':'git --version'}}])
 emit([r['data'] if r['ok'] and r['name']=='bash' and r['data'].strip().endswith('[exit 0]') and 'timeout' not in r['data'] else r for r in rs])
 `)
-	case read && grep && maxCalls >= 3:
+	case read && grep && limits.MaxToolCalls >= 3:
 		b.WriteString(lookupExample)
 	}
 	if grep {
 		b.WriteString(grepGuidance)
 	}
-	fmt.Fprintf(&b, "Max %d calls. %s", maxCalls, limits)
+	b.WriteString(budget)
+	if shell {
+		b.WriteString(" Use standalone bash for long checks.")
+	}
+	b.WriteString(" " + restrictions)
 	b.WriteString("\n\nInner tool signatures:")
 	for _, spec := range specs {
 		m := spec.Manifest
@@ -451,6 +457,29 @@ func (s *Source) findAllowed(ctx context.Context, nc nestedCall) *tools.Error {
 		return s.permissions(ctx, spec).admit(ctx, nc)
 	}
 	return tools.NotFound(op, fmt.Sprintf("tool %q is not visible", name))
+}
+
+// preflightNested checks the shared ceiling, not the time remaining: explicit
+// shell timeouts are ceilings, not reservations. The runner's context still
+// bounds the combined actual runtime.
+func (s *Source) preflightNested(ctx context.Context, nc nestedCall) *tools.Error {
+	if err := s.findAllowed(ctx, nc); err != nil {
+		return err
+	}
+	if s.manifest.local[nc.Name].Effect != tools.EffectProcess {
+		return nil
+	}
+	if _, explicit := nc.Args["timeout_seconds"]; !explicit {
+		return nil
+	}
+	args, err := tools.DecodeArgs[code.BashArgs](nc.Args)
+	if err != nil {
+		return tools.Validation(op, "invalid bash timeout_seconds")
+	}
+	if int64(args.TimeoutSeconds) > int64(s.limits.Timeout/time.Second) {
+		return tools.Budget(op, fmt.Sprintf("bash timeout_seconds=%d exceeds the shared program budget of %gs; use standalone bash for long checks", args.TimeoutSeconds, s.limits.Timeout.Seconds()))
+	}
+	return nil
 }
 
 func contextError(err error) *tools.Error {

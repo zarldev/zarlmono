@@ -28,6 +28,7 @@ type activityStatesContainer struct {
 	DONE       ActivityState
 	FAILED     ActivityState
 	BACKGROUND ActivityState
+	SKIPPED    ActivityState
 }
 
 // ActivityStates is a main entry point using the ActivityState type.
@@ -48,6 +49,9 @@ var ActivityStates = activityStatesContainer{
 	BACKGROUND: ActivityState{
 		activityState: background,
 	},
+	SKIPPED: ActivityState{
+		activityState: skipped,
+	},
 }
 
 // invalidActivityState is an invalid sentinel value for ActivityState
@@ -64,6 +68,7 @@ func (a activityStatesContainer) allSlice() []ActivityState {
 		ActivityStates.DONE,
 		ActivityStates.FAILED,
 		ActivityStates.BACKGROUND,
+		ActivityStates.SKIPPED,
 	}
 }
 
@@ -165,6 +170,7 @@ var activityStatesNameMap = map[string]ActivityState{
 	"done":       ActivityStates.DONE,
 	"failed":     ActivityStates.FAILED,
 	"background": ActivityStates.BACKGROUND,
+	"skipped":    ActivityStates.SKIPPED,
 }
 
 // stringToActivityState converts a string representation of an enum value into its ActivityState representation
@@ -218,6 +224,12 @@ func numberToActivityState[T interface {
 			return nil
 		}
 		return &result
+	case 5:
+		result := ActivityStates.SKIPPED
+		if !result.IsValid() {
+			return nil
+		}
+		return &result
 	default:
 		return nil
 	}
@@ -237,6 +249,7 @@ type ActivityStateMatcher interface {
 	Done()
 	Failed()
 	Background()
+	Skipped()
 }
 
 // MatchActivityState dispatches to the matcher method for the given enum value.
@@ -258,6 +271,8 @@ func MatchActivityState(en ActivityState, matcher ActivityStateMatcher) error {
 		matcher.Failed()
 	case ActivityStates.BACKGROUND:
 		matcher.Background()
+	case ActivityStates.SKIPPED:
+		matcher.Skipped()
 	default:
 		return fmt.Errorf("unhandled ActivityState: %v", en)
 	}
@@ -279,6 +294,7 @@ var validActivityStates = map[ActivityState]bool{
 	ActivityStates.DONE:       true,
 	ActivityStates.FAILED:     true,
 	ActivityStates.BACKGROUND: true,
+	ActivityStates.SKIPPED:    true,
 }
 
 // IsValid checks whether the ActivityStates value is valid.
@@ -306,7 +322,7 @@ func (a *ActivityState) UnmarshalText(by []byte) error {
 }
 
 // activitystateNames is a constant string containing the canonical names for all enum values.
-const activitystateNames = "unknownrunningdonefailedbackground"
+const activitystateNames = "unknownrunningdonefailedbackgroundskipped"
 
 // activitystateNamesMap is a map of enum values to their canonical absolute
 // name positions within the activitystateNames string slice
@@ -316,6 +332,7 @@ var activitystateNamesMap = map[ActivityState]string{
 	ActivityStates.DONE:       activitystateNames[14:18],
 	ActivityStates.FAILED:     activitystateNames[18:24],
 	ActivityStates.BACKGROUND: activitystateNames[24:34],
+	ActivityStates.SKIPPED:    activitystateNames[34:41],
 }
 
 // String implements the Stringer interface.
@@ -334,10 +351,11 @@ func _() {
 	// An "invalid array index" compiler error signifies that the constant values have changed.
 	// Re-run the goenums command to generate them again.
 	// Does not identify newly added constant values unless order changes
-	var x [5]struct{}
+	var x [6]struct{}
 	_ = x[unknown]
 	_ = x[running-1]
 	_ = x[done-2]
 	_ = x[failed-3]
 	_ = x[background-4]
+	_ = x[skipped-5]
 }

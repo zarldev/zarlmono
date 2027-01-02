@@ -33,9 +33,9 @@ Preferences when the matching tools are present:
   Keep `bash` for real shell work such as git, builds, tests, generators, package
   managers, and benchmarks. Keep `edit`/`write` for actual file changes.
 {{- if .ProgramForegroundBash }}
-  In root Build, prefer one `call_many` for independent foreground checks, including
-  multiple `bash` commands and any related reads. Use a separate entry per command,
-  not a shell loop or a series of direct calls. A `bash` entry runs the entire list in order;
+  In root Build, prefer one `call_many` for independent foreground checks that fit
+  the shared `program` deadline. Run long checks directly with standalone `bash`.
+  Use one entry per command. A `bash` entry runs the entire list in order;
   a failure need not stop it. For dependencies use separate `bash(command)` calls.
   Check each result for `ok`, final `[exit 0]` and no timeout in `data` before proceeding.
   Standalone or background commands stay direct. Never nest delegated shell work.
