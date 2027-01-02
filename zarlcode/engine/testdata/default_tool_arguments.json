@@ -543,13 +543,41 @@
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "calls": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "args": {
+                  "additionalProperties": {},
+                  "type": "object"
+                },
+                "name": {
+                  "enum": [
+                    "file_map",
+                    "glob",
+                    "grep",
+                    "list_agents",
+                    "list_instructions",
+                    "list_skills",
+                    "ls",
+                    "read",
+                    "retrieve_code",
+                    "web_fetch"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "script": {
             "type": "string"
           }
         },
-        "required": [
-          "script"
-        ],
         "type": "object"
       }
     },

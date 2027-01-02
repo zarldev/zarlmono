@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -90,8 +91,12 @@ func newRunner(ctx context.Context, source *Source, callID tools.ToolCallID, sta
 	}
 }
 
-func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *tools.Error) {
+func (r *runner) run(args Args) (any, []tools.AdmissionReference, Stats, *tools.Error) {
 	defer r.cancel()
+	if args.Calls != nil {
+		return r.runBatch(args.Calls)
+	}
+	script := args.Script
 	if len(script) > r.source.limits.MaxScriptBytes {
 		r.failure = tools.ProgramFailure{Stage: tools.ProgramFailureStages.PARSE, LimitBytes: r.source.limits.MaxScriptBytes}
 		return nil, nil, r.stats(), tools.Budget(op, fmt.Sprintf("script exceeds %d bytes", r.source.limits.MaxScriptBytes))
@@ -132,7 +137,14 @@ func (r *runner) run(script string) (any, []tools.AdmissionReference, Stats, *to
 		if errObj := r.takeScriptError(); errObj != nil {
 			return nil, nil, r.stats(), errObj
 		}
-		return nil, nil, r.stats(), tools.Validation(op, err.Error())
+		message := err.Error()
+		switch {
+		case strings.Contains(message, "cannot reassign global"):
+			message += "; use a fresh variable or move reassignment inside a function"
+		case strings.Contains(message, "undefined: isinstance"):
+			message += `; use type(x) == "dict" (or "list", "string", "int")`
+		}
+		return nil, nil, r.stats(), tools.Validation(op, message)
 	}
 	if r.ctx.Err() != nil {
 		return nil, nil, r.stats(), contextError(r.ctx.Err())
@@ -273,6 +285,49 @@ func (r *runner) resultGetBuiltin(thread *starlark.Thread, args starlark.Tuple, 
 	return r.callBuiltin(thread, starlark.Tuple{starlark.String(builtinResultGet), params}, nil)
 }
 
+// runBatch skips interpretation. Every returned envelope is delivered intact,
+// so admission does not need the script path's projection tracking.
+func (r *runner) runBatch(entries []BatchCall) (any, []tools.AdmissionReference, Stats, *tools.Error) {
+	limits := r.source.limits
+	r.failure.Stage = tools.ProgramFailureStages.CALLVALIDATION
+	if len(entries) > limits.MaxToolCalls {
+		return nil, nil, r.stats(), tools.Budget(op, fmt.Sprintf("call batch exceeds %d total calls", limits.MaxToolCalls))
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return nil, nil, r.stats(), tools.Validation(op, err.Error())
+	}
+	if len(encoded) > limits.MaxScriptBytes {
+		r.failure.LimitBytes = limits.MaxScriptBytes
+		return nil, nil, r.stats(), tools.Budget(op, fmt.Sprintf("calls exceed %d bytes", limits.MaxScriptBytes))
+	}
+	results, denied := r.dispatchBatch(entries)
+	if denied != nil {
+		return nil, nil, r.stats(), denied
+	}
+	if err := r.ctx.Err(); err != nil {
+		r.failure.Stage = tools.ProgramFailureStages.DISPATCH
+		return nil, nil, r.stats(), contextError(err)
+	}
+	var refs []tools.AdmissionReference
+	for _, result := range results {
+		r.collectAnnotations(result)
+		refs = append(refs, result.AdmissionReferences...)
+	}
+	out, diagnosis, err := r.normalizeOutput(results)
+	if err != nil {
+		r.failure = diagnosis
+		if cause := r.takeScriptError(); cause != nil {
+			return nil, nil, r.stats(), cause
+		}
+		return nil, nil, r.stats(), tools.Budget(op, err.Error())
+	}
+	if err := r.ctx.Err(); err != nil {
+		r.failure = diagnosis
+		return nil, nil, r.stats(), contextError(err)
+	}
+	return out, refs, r.stats(), nil
+}
 func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var list *starlark.List
 	if err := starlark.UnpackArgs(builtinCallMany, args, kwargs, "calls", &list); err != nil {
@@ -281,8 +336,7 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 	if list.Len() > r.source.limits.MaxToolCalls {
 		return nil, r.setScriptError(tools.Budget(op, fmt.Sprintf("call batch exceeds %d total calls", r.source.limits.MaxToolCalls)))
 	}
-	calls := make([]nestedCall, 0, list.Len())
-	ordered := false
+	entries := make([]BatchCall, 0, list.Len())
 	for i := range list.Len() {
 		raw, err := fromStarlark(list.Index(i))
 		if err != nil {
@@ -304,23 +358,43 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 			}
 			params = tools.ToolParameters(am)
 		}
-		// Foreground bash is an ordered single call, never a parallel grant.
-		// Leave reads and other entries subject to normal batch admission.
-		tool := tools.ToolName(name)
-		shell := r.source.manifest.local[tool].Effect == tools.EffectProcess
-		ordered = ordered || shell
-		calls = append(calls, nestedCall{Name: tool, Args: params, Batch: !shell})
+		entries = append(entries, BatchCall{Name: tools.ToolName(name), Args: params})
 	}
-	seqs := r.reserveSequences(len(calls))
-	for i := range calls {
-		calls[i].Sequence = seqs[i]
+	results, denied := r.dispatchBatch(entries)
+	if denied != nil {
+		return nil, r.setScriptError(denied)
+	}
+	vals := make([]starlark.Value, 0, len(results))
+	for _, res := range results {
+		v, err := r.nestedResultValue(res)
+		if err != nil {
+			return nil, err
+		}
+		vals = append(vals, v)
+	}
+	return starlark.NewList(vals), nil
+}
+
+// dispatchBatch preflights the entire list before any tool can have effects.
+func (r *runner) dispatchBatch(entries []BatchCall) ([]nestedResult, *tools.Error) {
+	calls := make([]nestedCall, len(entries))
+	seqs := r.reserveSequences(len(entries))
+	ordered := false
+	for i, entry := range entries {
+		if entry.Name == "" {
+			return nil, tools.Validation(op, fmt.Sprintf("calls entry %d requires a name", i))
+		}
+		// Foreground bash is an ordered single call, never a parallel grant.
+		shell := r.source.manifest.local[entry.Name].Effect == tools.EffectProcess
+		ordered = ordered || shell
+		calls[i] = nestedCall{Name: entry.Name, Args: entry.Args, Sequence: seqs[i], Batch: !shell}
 	}
 	for _, call := range calls {
 		if errObj := r.source.findAllowed(r.ctx, call); errObj != nil {
 			for _, rejected := range calls {
 				r.executeNested(rejected, errObj)
 			}
-			return nil, r.setScriptError(errObj)
+			return nil, errObj
 		}
 	}
 	if errObj := r.reserveCalls(len(calls)); errObj != nil {
@@ -351,16 +425,7 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 			return nil, contextError(err)
 		}
 	}
-
-	vals := make([]starlark.Value, 0, len(results))
-	for _, res := range results {
-		v, err := r.nestedResultValue(res)
-		if err != nil {
-			return nil, err
-		}
-		vals = append(vals, v)
-	}
-	return starlark.NewList(vals), nil
+	return results, nil
 }
 
 func (r *runner) emitBuiltin(thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -482,7 +547,9 @@ func (r *runner) executeNested(nc nestedCall, rejected *tools.Error) nestedResul
 	r.mu.Unlock()
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		errObj := contextError(ctxErr)
-		r.thread.Cancel(ctxErr.Error())
+		if r.thread != nil {
+			r.thread.Cancel(ctxErr.Error())
+		}
 		execErr = errObj
 		kind = errObj.Kind
 		out = nestedFailure(nc, errObj.Error())
@@ -556,6 +623,15 @@ func nestedSuccess(call nestedCall, data any) nestedResult {
 	return nestedResult{OK: true, Name: call.Name, Args: call.Args, Sequence: call.Sequence, Data: data}
 }
 
+// Collect guidance in declaration order, after any parallel workers have joined.
+func (r *runner) collectAnnotations(res nestedResult) {
+	for _, annotation := range res.displayAnnotations {
+		if !slices.Contains(r.displayAnnotations, annotation) {
+			r.displayAnnotations = append(r.displayAnnotations, annotation)
+		}
+	}
+}
+
 func nestedFailure(call nestedCall, msg string) nestedResult {
 	return nestedResult{OK: false, Name: call.Name, Args: call.Args, Sequence: call.Sequence, Error: msg}
 }
@@ -573,13 +649,7 @@ func (r *runner) nestedResultValue(res nestedResult) (starlark.Value, error) {
 		r.failure.Stage = tools.ProgramFailureStages.NESTEDRESULTCONVERSION
 		return nil, err
 	}
-	// Display guidance even when the script emits a transformed value or a
-	// scalar. Batch results reach this point in call order, not finish order.
-	for _, annotation := range res.displayAnnotations {
-		if !slices.Contains(r.displayAnnotations, annotation) {
-			r.displayAnnotations = append(r.displayAnnotations, annotation)
-		}
-	}
+	r.collectAnnotations(res)
 	if len(res.AdmissionReferences) == 0 {
 		return envelope, nil
 	}

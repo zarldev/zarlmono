@@ -192,10 +192,7 @@ func (g *LoopGuard) CheckSingle(ctx context.Context, call tools.ToolCall) error 
 	calls := []tools.ToolCall{call}
 	if call.ToolName == program.ToolName {
 		var ok bool
-		if len(call.Arguments) != 1 {
-			return nil
-		}
-		calls, ok = program.LiteralReads(call.Arguments.String("script", ""))
+		calls, ok = program.LiteralReadCalls(call.Arguments)
 		if !ok {
 			return nil
 		}

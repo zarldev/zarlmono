@@ -28,12 +28,12 @@ Preferences when the matching tools are present:
   entries through the relevant list/load tool.
 {{- if .ProgrammaticTools }}
 - `program` replaces direct read/search/catalogue tools. Use `program` by default
-  for independent lookups: batch reads with `call_many`, check each result, and
-  `emit` compact structured evidence with paths, anchors, errors and truncation.
+  for independent lookups: use `calls`, check errors and truncation. Narrow reads
+  and searches at the source. Preserve paths and anchors.
   Keep `bash` for real shell work such as git, builds, tests, generators, package
   managers, and benchmarks. Keep `edit`/`write` for actual file changes.
 {{- if .ProgramForegroundBash }}
-  In root Build, prefer one `call_many` for independent foreground checks, including
+  In root Build, prefer one `calls` batch for independent foreground checks, including
   multiple `bash` commands and any related reads. Use a separate entry per command,
   not a shell loop or a series of direct calls. A `bash` entry runs the entire list in order;
   a failure need not stop it. For dependencies use separate `bash(command)` calls.

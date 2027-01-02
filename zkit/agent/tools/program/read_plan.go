@@ -11,6 +11,29 @@ import (
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
 )
 
+// LiteralReadCalls identifies complete read-only requests in either wire format.
+// A mixed batch must never be skipped because some of its reads are redundant.
+func LiteralReadCalls(params tools.ToolParameters) ([]tools.ToolCall, bool) {
+	if len(params) != 1 {
+		return nil, false
+	}
+	if script, ok := params["script"].(string); ok {
+		return LiteralReads(script)
+	}
+	args, err := tools.DecodeArgs[Args](params)
+	if err != nil || len(args.Calls) == 0 || len(args.Calls) > defaultLimits().MaxToolCalls {
+		return nil, false
+	}
+	reads := make([]tools.ToolCall, 0, len(args.Calls))
+	for _, entry := range args.Calls {
+		if entry.Name != code.ToolNameRead {
+			return nil, false
+		}
+		reads = append(reads, tools.ToolCall{ToolName: entry.Name, Arguments: entry.Args})
+	}
+	return reads, true
+}
+
 // LiteralReads returns the nested read requests of a simple, complete program,
 // in declaration order and with their original arguments. It recognizes one
 // literal call or nonempty call_many, followed by a single emit (optionally

@@ -1,5 +1,5 @@
-// Package program exposes a provider-neutral programmatic tool that runs a
-// bounded Starlark script over an allowlisted inner tool source.
+// Package program executes structured batches or bounded Starlark scripts
+// over the same allowlisted inner tool source.
 package program
 
 import (
@@ -27,9 +27,16 @@ const ToolName tools.ToolName = "program"
 
 const op = "program"
 
-// Args are the program tool arguments.
+// Args selects either a structured batch or a bounded Starlark script.
 type Args struct {
-	Script string `json:"script" doc:"Starlark; batch related reads, emit once."`
+	Calls  []BatchCall `json:"calls,omitempty" doc:"Preferred: independent batch."`
+	Script string      `json:"script,omitempty" doc:"Instead: Starlark for logic; emit once."`
+}
+
+// BatchCall uses the same name and arguments as one call_many entry.
+type BatchCall struct {
+	Name tools.ToolName       `json:"name"`
+	Args tools.ToolParameters `json:"args,omitempty"`
 }
 
 // Result is the structured successful output returned by the program tool.
@@ -232,12 +239,7 @@ type programTool struct {
 func (t programTool) NestedDefinitions() []tools.ToolSpec { return t.allowed }
 
 const programBody = `
-ONE program invocation per group. call_many: read-only batches run in parallel; results stay in input order. Dependencies: call(name,args={}) -> {ok,data,error}; check ok first. ? optional.
-`
-
-const lookupExample = `Mixed batch example:
-rs=call_many([{'name':'read','args':{'path':'main.go','limit':40}},{'name':'grep','args':{'pattern':'type Config'}},{'name':'read','args':{'path':'config.go','limit':40}}])
-emit([r['args']['path']+'\n'+r['data'] if r['ok'] and r['name']=='read' else r['data'] if r['ok'] else r for r in rs])
+ONE program invocation; results stay in input order. Script: call(name,args={}), call_many(calls); check ok. ? optional.
 `
 
 const grepGuidance = "Grep data: Hits=[{file,line,text}], Truncated. Preserve errors, paths, anchors, guidance and truncation.\n"
@@ -245,18 +247,38 @@ const grepGuidance = "Grep data: Hits=[{file,line,text}], Truncated. Preserve er
 func (t programTool) Definition() tools.ToolSpec {
 	writes := slices.ContainsFunc(t.allowed, func(spec tools.ToolSpec) bool { return spec.Manifest.Effect != "" })
 	description := nestedToolDescription(t.allowed, writes, t.source.limits.MaxToolCalls)
+	params := tools.SchemaFor[Args]()
+	var names []string
+	for _, spec := range t.allowed {
+		m := spec.Manifest
+		if m.Batch || (m.Effect == tools.EffectProcess && m.Call) {
+			names = append(names, spec.Name.String())
+		}
+	}
+	if len(names) == 0 {
+		delete(params.Properties, "calls")
+		params.Required = []string{"script"}
+	} else {
+		slices.Sort(names)
+		fields := params.Properties["calls"].Items.Properties
+		name := fields["name"]
+		for _, n := range names {
+			name.Enum = append(name.Enum, n)
+		}
+		fields["name"] = name
+	}
 	return tools.ToolSpec{
 		Manifest:         tools.DirectManifest(tools.ToolKinds.INTERPRETER, tools.ToolKinds.ORCHESTRATION),
 		Name:             ToolName,
 		Description:      description,
-		Parameters:       tools.SchemaFor[Args](),
+		Parameters:       params,
 		AffectsWorkspace: writes,
 		DispatchBarrier:  writes,
 	}
 }
 
 func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) string {
-	intro := "Bounded Starlark."
+	intro := `type(x)=='dict', not isinstance; lo <= x and x <= hi; raw r'\.go$'.`
 	limits := "No imports, I/O, shell, mutation, MCP, spawn or recursion."
 	if writes {
 		limits = "No imports, independent I/O, MCP, spawn or recursion."
@@ -270,29 +292,17 @@ func nestedToolDescription(specs []tools.ToolSpec, writes bool, maxCalls int) st
 	})
 	var b strings.Builder
 	b.WriteString(intro + programBody)
-	var read, grep, shell bool
+	var grep, shell bool
 	for _, spec := range specs {
 		switch spec.Name {
-		case code.ToolNameRead:
-			read = spec.Manifest.Batch
 		case code.ToolNameGrep:
 			grep = spec.Manifest.Batch
 		case code.ToolNameBash:
 			shell = spec.Manifest.Effect == tools.EffectProcess && spec.Manifest.Allows(tools.ToolUsages.SINGLE)
 		}
 	}
-	switch {
-	case shell && maxCalls >= 2:
-		b.WriteString("When shell is permitted, prefer one call_many for independent foreground checks, one entry per command. A bash entry orders the whole list.\nOrdered batch example:\n")
-		b.WriteString(`rs=call_many([{'name':'bash','args':{'command':'pwd'}},`)
-		if read && maxCalls >= 3 {
-			b.WriteString(`{'name':'read','args':{'path':'go.mod','limit':10}},`)
-		}
-		b.WriteString(`{'name':'bash','args':{'command':'git --version'}}])
-emit([r['data'] if r['ok'] and r['name']=='bash' and r['data'].strip().endswith('[exit 0]') and 'timeout' not in r['data'] else r for r in rs])
-`)
-	case read && grep && maxCalls >= 3:
-		b.WriteString(lookupExample)
+	if shell {
+		b.WriteString("Bash: require [exit 0] and no timeout.\n")
 	}
 	if grep {
 		b.WriteString(grepGuidance)
@@ -375,14 +385,23 @@ func (t programTool) Execute(ctx context.Context, call tools.ToolCall) (*tools.T
 		return result, nil
 	}
 
-	if parseErr := validateScript(args.Script); parseErr != nil {
-		metadata.SetError(parseErr)
-		result := failure(call.ID, parseErr, metadata.SetExecutionTime(time.Since(started)))
-		result.ProgramFailure.Stage = tools.ProgramFailureStages.PARSE
+	hasScript := strings.TrimSpace(args.Script) != ""
+	if hasScript == (args.Calls != nil) || (!hasScript && len(args.Calls) == 0) {
+		errObj := tools.Validation(op, "provide either nonempty calls or a script, not both")
+		result := failure(call.ID, errObj, metadata.SetError(errObj).SetExecutionTime(time.Since(started)))
+		result.ProgramFailure.Stage = tools.ProgramFailureStages.CALLVALIDATION
 		return result, nil
 	}
+	if hasScript {
+		if parseErr := validateScript(args.Script); parseErr != nil {
+			metadata.SetError(parseErr)
+			result := failure(call.ID, parseErr, metadata.SetExecutionTime(time.Since(started)))
+			result.ProgramFailure.Stage = tools.ProgramFailureStages.PARSE
+			return result, nil
+		}
+	}
 	runner := newRunner(ctx, t.source, call.ID, started)
-	output, references, stats, runErr := runner.run(args.Script)
+	output, references, stats, runErr := runner.run(args)
 	metadata["nested_events"] = true
 	metadata["tool_calls"] = stats.ToolCalls
 	metadata["parallel_batches"] = stats.ParallelBatches
@@ -424,8 +443,13 @@ func validateScript(script string) *tools.Error {
 		return nil
 	}
 	message := err.Error()
-	if strings.Contains(message, "invalid escape sequence") {
+	switch {
+	case strings.Contains(message, "got for, want"):
+		message += `; use [expr for x in items] or pass structured calls instead of a script`
+	case strings.Contains(message, "invalid escape sequence"):
 		message += `; Starlark strings only accept supported escapes—use a raw string such as r"..." for regex patterns, or double the backslash in a quoted string`
+	case strings.Contains(message, "does not associate with"):
+		message += `; split chained comparisons with and, e.g. lo <= x and x <= hi`
 	}
 	return tools.Validation(op, message)
 }

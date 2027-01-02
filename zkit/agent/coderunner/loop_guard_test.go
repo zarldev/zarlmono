@@ -43,8 +43,15 @@ func (c *loopDispatchCounts) Record(_ context.Context, out runner.ToolOutput) er
 }
 
 func TestLoopRecoveryBoundary(t *testing.T) {
-	for _, enforce := range []bool{false, true} {
-		t.Run(fmt.Sprintf("enforce=%t", enforce), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		enforce, structured bool
+	}{
+		{name: "trace script"}, {name: "guard script", enforce: true},
+		{name: "trace calls", structured: true}, {name: "guard calls", enforce: true, structured: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enforce := tc.enforce
 			root := t.TempDir()
 			for _, path := range []string{"a", "b"} {
 				if err := os.WriteFile(filepath.Join(root, path), []byte("canary-secret"), 0600); err != nil {
@@ -71,7 +78,11 @@ func TestLoopRecoveryBoundary(t *testing.T) {
 			var turns [][]llm.CompletionChunk
 			for i, pair := range []string{a + "," + b, b + "," + a, a, a} {
 				script := `emit(call_many([` + pair + `]))`
-				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(strconv.Itoa(i), "program", fmt.Sprintf(`{"script":%q}`, script))})
+				args := fmt.Sprintf(`{"script":%q}`, script)
+				if tc.structured {
+					args = `{"calls":[` + pair + `]}`
+				}
+				turns = append(turns, []llm.CompletionChunk{runnertest.ChunkToolCall(strconv.Itoa(i), "program", args)})
 			}
 			turns = append(turns, []llm.CompletionChunk{runnertest.ChunkText("done")})
 			sink := &runnertest.Sink{}

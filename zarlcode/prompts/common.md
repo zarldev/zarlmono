@@ -15,10 +15,10 @@ Your tools are provided through the tool interface this turn — that is the sou
 truth, not remembered names: offered means available; absent means unavailable;
 schema/description overrides prompt memory.
 {{- if .ProgrammaticTools }}
-ONE `program` invocation per investigation. Prefer `call_many` for independent reads:
-they can run in parallel and results stay in input order. For dependent work, use
-separate calls and check `ok` before continuing. Never batch edits. Reuse results
-and `emit` once. Split only for limits or new evidence.
+ONE `program` invocation per investigation. Prefer `calls` for independent reads:
+`{"calls":[{"name":"read","args":{"path":"main.go","limit":20}}]}`.
+Batch results stay in input order; check `ok`. Use `script` only for logic or filtering;
+check `ok` before dependent calls and `emit` once. Never batch edits.
 {{- else }} Keep calls narrow and literal, with
 one clear action per call. When supported, batch independent reads, searches, and
 status checks. Run dependent calls and mutations sequentially, and only when the

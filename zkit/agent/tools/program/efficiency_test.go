@@ -36,11 +36,10 @@ func TestProgramMixedLookupExample(t *testing.T) {
 	t.Cleanup(func() { _ = ws.Close() })
 	reg := tools.NewRegistry(code.NewReadTool(ws), code.NewGrepTool(ws))
 	for _, tc := range []struct {
-		name        string
-		budget      int
-		showExample bool
+		name   string
+		budget int
 	}{
-		{name: "mixed batch", budget: 3, showExample: true},
+		{name: "mixed batch", budget: 3},
 		{name: "insufficient budget", budget: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,15 +56,21 @@ func TestProgramMixedLookupExample(t *testing.T) {
 					desc = spec.Description
 				}
 			}
-			_, example, found := strings.Cut(desc, "Mixed batch example:\n")
-			if found != tc.showExample || !strings.Contains(desc, "ONE program invocation") {
-				t.Fatalf("unexpected batching guidance: %s", desc)
+			if !strings.Contains(desc, "ONE program invocation") {
+				t.Fatalf("missing batching guidance: %s", desc)
 			}
-			if !found {
+			calls := []program.BatchCall{
+				{Name: "read", Args: tools.ToolParameters{"path": "main.go", "limit": 20}},
+				{Name: "grep", Args: tools.ToolParameters{"pattern": "type Config", "max_results": 8}},
+				{Name: "read", Args: tools.ToolParameters{"path": "config.go", "limit": 20}},
+			}
+			res, err := src.Execute(ctx, tools.ToolCall{ID: "one", ToolName: program.ToolName, Arguments: tools.ToolParameters{"calls": calls}})
+			if tc.budget < len(calls) {
+				if err != nil || res.Err == nil || res.Err.Kind != tools.Kinds.BUDGET || res.ProgramFailure.AttemptedCalls != 0 {
+					t.Fatalf("batch limit: %+v, %v", res, err)
+				}
 				return
 			}
-			script, _, _ := strings.Cut(example, "\nGrep data:")
-			res, err := src.Execute(ctx, tools.ToolCall{ID: "one", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,15 +200,17 @@ func TestProgramCompactExamplesPreserveUsefulData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var description string
 	for tool := range src.Tools(t.Context()) {
-		description = tool.Definition().Description
+		desc := tool.Definition().Description
+		for _, hint := range []string{`lo <= x and x <= hi`, `r'\.go$'`, `not isinstance`} {
+			if !strings.Contains(desc, hint) {
+				t.Errorf("missing script guidance %q", hint)
+			}
+		}
 	}
-	_, example, found := strings.Cut(description, "Mixed batch example:\n")
-	if !found {
-		t.Fatal("missing mixed batch example")
-	}
-	script, _, _ := strings.Cut(example, "\nGrep data:")
+	const script = `rs=call_many([{'name':'read','args':{'path':'main.go','limit':20}},{'name':'grep','args':{'pattern':r'type\s+Config\b','max_results':8}},{'name':'read','args':{'path':'config.go','limit':20}}])
+emit([r if not r['ok'] else r['args']['path']+'\n'+r['data'] if r['name']=='read' else
+{'at':[[h['file'],h['line']] for h in (r['data']['Hits'] or [])],'Truncated':r['data']['Truncated']} for r in rs])`
 	res, err := src.Execute(t.Context(), tools.ToolCall{ID: "batch", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
 	if err != nil || !res.Success {
 		t.Fatalf("batch example: result=%+v err=%v", res, err)
