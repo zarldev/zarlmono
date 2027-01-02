@@ -23,10 +23,12 @@ type Call struct {
 	Key, Parent, Name, Hint, Input, Output, Failure string
 	// ProgramDiagnostic is live-only. Older events and replay have no measured stage.
 	ProgramDiagnostic string `json:"-"`
-	TaskID            string
-	Kind              ActivityKind
-	Depth             int
-	Children          []int
+	// SkipReason records a live rejection before the nested executor was invoked.
+	SkipReason string `json:"-"`
+	TaskID     string
+	Kind       ActivityKind
+	Depth      int
+	Children   []int
 	// ChangeMessage indexes the recorded diff after this tool row. Zero means no link.
 	ChangeMessage int
 	Duration      time.Duration
@@ -70,6 +72,7 @@ type preview struct{ key string }
 type finish struct {
 	key, output, failure string
 	programDiagnostic    string
+	skipReason           string
 	process, exit        string
 	created              string
 	duration             time.Duration
@@ -217,6 +220,7 @@ func (t *Thread) project(event any) {
 			}
 			call.Failure, call.Duration, call.Done = e.failure, e.duration, true
 			call.ProgramDiagnostic = e.programDiagnostic
+			call.SkipReason = e.skipReason
 			call.Process, call.Exit = e.process, e.exit
 			if call.Kind == ActivityImage && e.failure == "" && generatedPNG.MatchString(e.created) {
 				call.ImagePath = e.created

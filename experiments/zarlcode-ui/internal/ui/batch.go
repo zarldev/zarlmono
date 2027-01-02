@@ -2,18 +2,28 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	f "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
 func (g ActivityRow) outcome() string {
+	var parts []string
 	if g.Failures > 0 {
-		if g.Running > 0 {
-			return fmt.Sprintf("%d failed · running", g.Failures)
-		}
-		return fmt.Sprintf("%d failed", g.Failures)
+		parts = append(parts, fmt.Sprintf("%d failed", g.Failures))
+	} else if g.Status == ActivityStates.FAILED {
+		parts = append(parts, "program failed")
 	}
-	return g.Status.String()
+	if g.Skipped > 0 {
+		parts = append(parts, fmt.Sprintf("%d skipped", g.Skipped))
+	}
+	if g.Running > 0 || g.Status == ActivityStates.RUNNING {
+		parts = append(parts, "running")
+	}
+	if len(parts) == 0 {
+		return g.Status.String()
+	}
+	return strings.Join(parts, " · ")
 }
 
 // The virtual list is shared, but its occurrence handles are local to one

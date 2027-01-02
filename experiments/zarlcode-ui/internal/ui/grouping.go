@@ -23,6 +23,7 @@ type ActivityRow struct {
 	Members  []int  // header only: recorded occurrence IDs, in start order
 	Summary  string // short description of the operations, excluding wrappers
 	Failures int
+	Skipped  int
 	Running  int
 }
 
@@ -97,9 +98,16 @@ func GroupActivity(entries []ActivityEntry) []ActivityRow {
 		}
 		h := &rows[headers[root]]
 		h.Members = append(h.Members, e.ID)
-		if callFailed(e.Call) {
+		if e.ID == root && e.Call.Name == "program" {
+			continue // The wrapper has its own outcome, not another operation.
+		}
+		h.Count++
+		switch {
+		case e.Call.SkipReason != "":
+			h.Skipped++
+		case callFailed(e.Call):
 			h.Failures++
-		} else if !e.Call.Done {
+		case !e.Call.Done:
 			h.Running++
 		}
 	}
@@ -109,15 +117,14 @@ func GroupActivity(entries []ActivityEntry) []ActivityRow {
 			continue
 		}
 		h.Header = true
-		h.Count = len(h.Members)
-		if entries[idx].Call.Name == "program" {
-			h.Count--
-		}
+		root := entries[idx].Call
 		switch {
-		case h.Failures > 0:
+		case h.Failures > 0 || callFailed(root):
 			h.Status = ActivityStates.FAILED
-		case h.Running > 0:
+		case h.Running > 0 || !root.Done:
 			h.Status = ActivityStates.RUNNING
+		case h.Skipped > 0:
+			h.Status = ActivityStates.SKIPPED
 		default:
 			h.Status = ActivityStates.DONE
 		}

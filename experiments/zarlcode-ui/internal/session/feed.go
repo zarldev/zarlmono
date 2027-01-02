@@ -221,10 +221,6 @@ func (s *feed) OnToolCompleted(ctx context.Context, e runner.ToolCompleted) {
 }
 func (s *feed) OnToolFailed(ctx context.Context, e runner.ToolFailed) {
 	s.TurnRecorder.OnToolFailed(ctx, e)
-	s.projectRuntime(platformruntime.Event{
-		Kind: platformruntime.EventToolFinished, TaskID: string(e.TaskID), InvocationID: string(e.ExecutionID),
-		CapabilityID: e.ToolName, Status: "failed", Duration: e.Duration.Round(time.Millisecond),
-	})
 	event := finish{
 		key:      executionKey(string(e.TaskID), e.ExecutionID, e.ToolID),
 		output:   displayText(e.RawOutput),
@@ -236,6 +232,15 @@ func (s *feed) OnToolFailed(ctx context.Context, e runner.ToolFailed) {
 	if diagnostic, ok := any(e).(interface{ ProgramFailureSummary() string }); ok {
 		event.programDiagnostic = diagnostic.ProgramFailureSummary()
 	}
+	status := "failed"
+	if nested, ok := any(e).(interface{ NestedCallSkipped() bool }); ok && nested.NestedCallSkipped() {
+		event.skipReason, event.failure = event.failure, ""
+		status = "skipped"
+	}
+	s.projectRuntime(platformruntime.Event{
+		Kind: platformruntime.EventToolFinished, TaskID: string(e.TaskID), InvocationID: string(e.ExecutionID),
+		CapabilityID: e.ToolName, Status: status, Duration: event.duration,
+	})
 	s.finish(event, e.Effects)
 }
 func (s *feed) finish(event finish, effects []tools.Effect) {

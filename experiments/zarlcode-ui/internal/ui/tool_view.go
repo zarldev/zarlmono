@@ -94,10 +94,12 @@ func (c *chats) renderFold(name string, ids []int) {
 	t := &s.thread
 	key := ids[0]
 	if len(ids) > 1 {
-		failed, running, changes := 0, 0, 0
+		failed, skipped, running, changes := 0, 0, 0, 0
 		for _, id := range ids {
 			call := t.Tool(id)
 			switch {
+			case call.SkipReason != "":
+				skipped++
 			case callFailed(call):
 				failed++
 			case !call.Done:
@@ -112,7 +114,7 @@ func (c *chats) renderFold(name string, ids []int) {
 			title = fmt.Sprintf("%s × %d", friendlyName(name), len(ids))
 		}
 		mark := "▸ "
-		open := disclosure(s.display.open, key, failed+running > 0)
+		open := disclosure(s.display.open, key, failed+skipped+running > 0)
 		if open {
 			mark = "▾ "
 		}
@@ -122,13 +124,16 @@ func (c *chats) renderFold(name string, ids []int) {
 			parts = append(parts, fmt.Sprintf("%d failed", failed))
 			color = salmon
 		}
+		if skipped > 0 {
+			parts = append(parts, fmt.Sprintf("%d skipped", skipped))
+		}
 		if running > 0 {
 			parts = append(parts, fmt.Sprintf("%d running", running))
 			if failed == 0 {
 				color = amber
 			}
 		}
-		if failed+running == 0 {
+		if failed+skipped+running == 0 {
 			parts = append(parts, "done")
 		}
 		if changes > 0 {
@@ -159,7 +164,7 @@ func disclosure(overrides map[int]bool, id int, automatic bool) bool {
 }
 
 func (s *conversation) groupOpen(g ActivityRow) bool {
-	return disclosure(s.disclosed, g.Group, g.Failures+g.Running > 0)
+	return disclosure(s.disclosed, g.Group, g.Status != ActivityStates.DONE)
 }
 
 func (c *chats) addCallDetails(id int) {

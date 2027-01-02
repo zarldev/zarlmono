@@ -26,13 +26,15 @@ func (c *chats) openChecks() {
 // These buckets describe the check classifier’s process evidence, not test
 // results, output text, or coverage. Restored calls may lack exit metadata.
 type checkTally struct {
-	zero, nonzero, running, timedOut, unknown int
+	zero, nonzero, running, timedOut, skipped, unknown int
 }
 
 func (t *checkTally) record(check session.Check) {
 	switch check.Status {
 	case "running":
 		t.running++
+	case "skipped":
+		t.skipped++
 	case "timed out":
 		t.timedOut++
 	default:
@@ -51,7 +53,7 @@ func (t *checkTally) record(check session.Check) {
 }
 
 func (t checkTally) total() int {
-	return t.zero + t.nonzero + t.running + t.timedOut + t.unknown
+	return t.zero + t.nonzero + t.running + t.timedOut + t.skipped + t.unknown
 }
 
 func (c *chats) checkDetail(rows *detailRows) (string, int) {
@@ -90,6 +92,9 @@ func (c *chats) checkDetail(rows *detailRows) (string, int) {
 	rows.rows = append(rows.rows, line{call: id, heading: true, tint: steel, text: fmt.Sprintf("↗ Inspect #%d", id)})
 	rows.title(chosen.Status)
 	rows.checkPreview("$ " + chosen.Command)
+	if occurrence.SkipReason != "" {
+		rows.checkPreview(occurrence.SkipReason)
+	}
 	if occurrence.Failure != "" {
 		rows.title("Tool error")
 		rows.checkPreview(occurrence.Failure)

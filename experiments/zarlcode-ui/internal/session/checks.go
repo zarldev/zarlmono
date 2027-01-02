@@ -33,6 +33,8 @@ func (call Call) Check() (Check, bool) {
 
 func (call Call) checkStatus(background bool) string {
 	switch {
+	case call.SkipReason != "":
+		return "skipped"
 	case call.Failure != "":
 		return "tool failed · exit unknown"
 	case background || call.Process != "":

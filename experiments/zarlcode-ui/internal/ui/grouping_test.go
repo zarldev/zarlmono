@@ -43,6 +43,43 @@ func TestGroupActivity(t *testing.T) {
 	}
 }
 
+func TestGroupActivityCountsOnlyOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name, root        string
+		failures, skipped int
+	}{
+		{name: "deadline during first command", root: "program", failures: 1, skipped: 5},
+		{name: "budget rejected before dispatch", root: "program", skipped: 6},
+		{name: "script failed after successful commands", root: "program"},
+		{name: "first standalone command failed", root: "bash", failures: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []ui.ActivityEntry{{Who: "tool", ID: 1, Call: session.Call{Name: tc.root, Key: "first", Done: true, Failure: "budget"}}}
+			parent := ""
+			if tc.root == "program" {
+				parent = "first"
+			}
+			for i := range 6 {
+				if parent == "" && i == 0 {
+					continue // The first standalone bash is itself an operation.
+				}
+				call := session.Call{Name: "bash", Parent: parent, Done: true}
+				switch {
+				case i < tc.failures:
+					call.Failure = "budget"
+				case i < tc.failures+tc.skipped:
+					call.SkipReason = "budget"
+				}
+				entries = append(entries, ui.ActivityEntry{Who: "tool", ID: len(entries) + 1, Call: call})
+			}
+			row := ui.GroupActivity(entries)[0]
+			if !row.Header || row.Count != 6 || row.Status != ui.ActivityStates.FAILED || row.Failures != tc.failures || row.Skipped != tc.skipped {
+				t.Fatalf("header = %+v, want 6 operations, %d failed, %d skipped", row, tc.failures, tc.skipped)
+			}
+		})
+	}
+}
+
 func TestGroupActivityRestoredParentAndReusedKey(t *testing.T) {
 	entries := []ui.ActivityEntry{
 		{Who: "tool", ID: 1, Call: session.Call{Name: "program", Key: "reused", Done: true}},

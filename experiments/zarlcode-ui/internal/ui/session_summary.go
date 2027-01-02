@@ -85,6 +85,9 @@ func (c *chats) sessionSummary(rows *detailRows) {
 		rows.summaryLink(summaryChecksLink, fmt.Sprintf("↗ Recognized checks · %d", checks.total()))
 		rows.plain(fmt.Sprintf("Exit 0: %d · Nonzero exit: %d\nRunning: %d · Timed out: %d\nMissing exit evidence: %d",
 			checks.zero, checks.nonzero, checks.running, checks.timedOut, checks.unknown))
+		if checks.skipped > 0 {
+			rows.plain(fmt.Sprintf("Skipped: %d", checks.skipped))
+		}
 		rows.add("Exit status only; no per-file coverage inferred.", muted, false)
 	}
 

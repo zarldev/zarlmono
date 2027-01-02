@@ -149,6 +149,14 @@ type ToolFailed struct {
 	ProgramFailure tools.ProgramFailure `json:"-"`
 }
 
+// NestedCallSkipped reports a measured program rejection or interruption before
+// dispatch. Missing measurements and failures of the program itself don't count.
+func (e ToolFailed) NestedCallSkipped() bool {
+	f := e.ProgramFailure
+	return (e.ParentExecutionID != "" || e.ParentToolID != "") && f.AttemptedCalls == 0 &&
+		(f.Stage == tools.ProgramFailureStages.DISPATCH || f.Stage == tools.ProgramFailureStages.CALLVALIDATION)
+}
+
 // ProgramFailureSummary reports only measured program diagnostics. It returns
 // an empty string for ordinary failures and events without live measurements.
 // A returned result can itself be a failure; it is not evidence of success.
@@ -161,8 +169,12 @@ func (e ToolFailed) ProgramFailureSummary() string {
 	if e.ParentExecutionID != "" || e.ParentToolID != "" {
 		scope = "Nested call"
 	}
+	outcome := "failed"
+	if e.NestedCallSkipped() {
+		outcome = "skipped"
+	}
 	stage := strings.ReplaceAll(f.Stage.String(), "_", " ")
-	text := fmt.Sprintf("%s failed during %s. Calls attempted: %d; results returned (including failures): %d.", scope, stage, f.AttemptedCalls, f.ReturnedCalls)
+	text := fmt.Sprintf("%s %s during %s. Calls attempted: %d; results returned (including failures): %d.", scope, outcome, stage, f.AttemptedCalls, f.ReturnedCalls)
 	if f.SerializedBytes > 0 {
 		text += fmt.Sprintf(" Serialized: %d bytes.", f.SerializedBytes)
 	}

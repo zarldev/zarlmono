@@ -306,7 +306,9 @@ func (d *detailRows) tool(call session.Call, tab InspectorTab, output string) {
 		d.add("running · output on completion", amber, false)
 		return
 	}
-	if call.Failure != "" {
+	if call.SkipReason != "" {
+		d.add("Skipped before dispatch: "+call.SkipReason, muted, false)
+	} else if call.Failure != "" {
 		d.add(call.Failure, salmon, true)
 		if call.ProgramDiagnostic != "" {
 			d.add(call.ProgramDiagnostic, amber, false)

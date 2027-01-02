@@ -236,7 +236,7 @@ func (r *runner) bashBuiltin(_ *starlark.Thread, args starlark.Tuple, kwargs []s
 
 func (r *runner) singleCall(name tools.ToolName, params tools.ToolParameters) (starlark.Value, error) {
 	nc := nestedCall{Name: name, Args: params, Sequence: r.reserveSequence()}
-	if errObj := r.source.findAllowed(r.ctx, nc); errObj != nil {
+	if errObj := r.source.preflightNested(r.ctx, nc); errObj != nil {
 		r.executeNested(nc, errObj)
 		return nil, r.setScriptError(errObj)
 	}
@@ -314,7 +314,7 @@ func (r *runner) callManyBuiltin(thread *starlark.Thread, args starlark.Tuple, k
 		calls[i].Sequence = seqs[i]
 	}
 	for _, call := range calls {
-		if errObj := r.source.findAllowed(r.ctx, call); errObj != nil {
+		if errObj := r.source.preflightNested(r.ctx, call); errObj != nil {
 			for _, rejected := range calls {
 				r.executeNested(rejected, errObj)
 			}

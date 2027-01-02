@@ -294,6 +294,7 @@ func TestProgramGuidanceFollowsWorkflowAndRoster(t *testing.T) {
 			}
 			for _, phrase := range []string{
 				"prefer one `call_many` for independent foreground checks",
+				"Run long checks directly with standalone `bash`",
 				"runs the entire list in order",
 				"Standalone or background commands stay direct",
 				"For dependencies use separate `bash(command)` calls",

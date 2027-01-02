@@ -8,15 +8,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zarldev/zarlmono/zkit/agent/coderunner"
 	"github.com/zarldev/zarlmono/zkit/agent/taskscope"
 	"github.com/zarldev/zarlmono/zkit/agent/tools/program"
 	"github.com/zarldev/zarlmono/zkit/ai/tools"
 	"github.com/zarldev/zarlmono/zkit/ai/tools/code"
+	"github.com/zarldev/zarlmono/zkit/options"
 )
 
-func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
+func shellBatchSource(t *testing.T, enabled bool, opts ...options.Option[program.Source]) (*program.Source, string) {
 	t.Helper()
 	root := t.TempDir()
 	ws, err := code.NewWorkspace(root)
@@ -27,7 +29,7 @@ func shellBatchSource(t *testing.T, enabled bool) (*program.Source, string) {
 	reg := tools.NewRegistry()
 	coderunner.RegisterStandardTools(reg, ws, nil)
 	manifest := program.NewManifest(t.Context(), reg, program.Features{ForegroundBash: enabled, AnchorEdit: true})
-	src, err := program.NewSource(reg, program.WithManifest(manifest))
+	src, err := program.NewSource(reg, append([]options.Option[program.Source]{program.WithManifest(manifest)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 				}
 			}
 			manifest := program.NewManifest(t.Context(), reg, program.Features{ForegroundBash: tc.enabled})
-			limits := program.Limits{MaxToolCalls: tc.budget, MaxParallelCalls: tc.budget}
+			limits := program.Limits{MaxToolCalls: tc.budget, MaxParallelCalls: tc.budget, Timeout: 90 * time.Second}
 			src, err := program.NewSource(reg, program.WithManifest(manifest), program.WithLimits(limits))
 			if err != nil {
 				t.Fatal(err)
@@ -77,7 +79,10 @@ func TestProgramShellExampleFollowsCapability(t *testing.T) {
 			if !strings.Contains(description, "results stay in input order") || !strings.Contains(description, "check ok") {
 				t.Fatal("missing result ordering or dependency guidance")
 			}
-			for _, phrase := range []string{"- bash(", "call_many runs the entire list in order", "[exit 0]", "no timeout"} {
+			if !strings.Contains(description, "90s shared wall time") {
+				t.Fatalf("missing configured shared deadline: %s", description)
+			}
+			for _, phrase := range []string{"- bash(", "call_many runs the entire list in order", "[exit 0]", "no timeout", "standalone bash"} {
 				if strings.Contains(description, phrase) != tc.enabled {
 					t.Fatalf("unexpected shell guidance for %s: %s", tc.name, description)
 				}
@@ -175,6 +180,68 @@ func TestCallManyBashPreflight(t *testing.T) {
 				t.Fatalf("first shell must not start: %v", err)
 			}
 		})
+	}
+}
+
+func TestProgramPreflightsBashTimeoutAgainstSharedBudget(t *testing.T) {
+	const mark = `printf ran > marker`
+	for _, tc := range []struct {
+		name   string
+		limit  time.Duration
+		script string
+		want   string
+	}{
+		{
+			name:   "single call default budget",
+			script: `emit(call('bash', {'command':'` + mark + `', 'timeout_seconds':180}))`,
+			want:   "timeout_seconds=180 exceeds the shared program budget of 60s",
+		},
+		{
+			name:   "bash builtin custom fractional budget",
+			limit:  2500 * time.Millisecond,
+			script: `emit(bash('` + mark + `', timeout_seconds=3))`,
+			want:   "timeout_seconds=3 exceeds the shared program budget of 2.5s",
+		},
+		{
+			name:  "later ordered call rejects entire batch",
+			limit: 10 * time.Second,
+			script: `emit(call_many([
+{'name':'bash', 'args':{'command':'` + mark + `'}},
+{'name':'read', 'args':{'path':'marker'}},
+{'name':'bash', 'args':{'command':'pwd', 'timeout_seconds':11.0}}]))`,
+			want: "timeout_seconds=11 exceeds the shared program budget of 10s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, root := shellBatchSource(t, true, program.WithLimits(program.Limits{Timeout: tc.limit}))
+			res, err := src.Execute(t.Context(), tools.ToolCall{ID: "blocked", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": tc.script}})
+			if err != nil || res.Success || res.Err == nil || res.Err.Kind != tools.Kinds.BUDGET {
+				t.Fatalf("expected timeout budget rejection: %v, %v", res, err)
+			}
+			if !strings.Contains(res.Error, tc.want) || !strings.Contains(res.Error, "use standalone bash") {
+				t.Fatalf("missing actionable deadline diagnostic: %s", res.Error)
+			}
+			if failure := res.ProgramFailure; failure.Stage != tools.ProgramFailureStages.CALLVALIDATION || failure.AttemptedCalls != 0 || len(res.Effects) != 0 {
+				t.Fatalf("rejection was not preflight: %+v, effects=%v", failure, res.Effects)
+			}
+			if _, err := os.Stat(filepath.Join(root, "marker")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("no shell should start: %v", err)
+			}
+		})
+	}
+}
+
+func TestProgramAllowsBashTimeoutsWithinSharedBudget(t *testing.T) {
+	src, _ := shellBatchSource(t, true, program.WithLimits(program.Limits{Timeout: 90 * time.Second}))
+	const script = `
+rs = call_many([
+  {'name':'bash','args':{'command':'pwd','timeout_seconds':90}},
+  {'name':'bash','args':{'command':'pwd','timeout_seconds':0}},
+  {'name':'bash','args':{'command':'pwd'}}])
+emit(all([r['ok'] and r['data'].strip().endswith('[exit 0]') for r in rs]))`
+	res, err := src.Execute(t.Context(), tools.ToolCall{ID: "allowed", ToolName: program.ToolName, Arguments: tools.ToolParameters{"script": script}})
+	if err != nil || !res.Success || res.Data.(program.Result).Output != true {
+		t.Fatalf("at-limit and default timeouts should dispatch: %v, %v", res, err)
 	}
 }
 
